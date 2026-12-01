@@ -5,6 +5,7 @@ import { MdOutlineForum, MdCropSquare, MdClose, MdFileDownload, MdOpenInNew, MdR
 import { useT } from '@/lib/i18n'
 import { useStore } from '@/store'
 import { Chip, IconButton } from './ui'
+import { AppIcon } from './AppIcon'
 import { Menu, type MenuItem } from './Menu'
 import { confirmAsk } from '@/lib/confirm'
 import { basename } from '@/lib/paths'
@@ -82,6 +83,8 @@ export function TitleBar() {
   const project = useStore((s) => s.project)
   const chatOpen = useStore((s) => s.chatOpen)
   const hub = useStore(isHubLayout)
+  const mode = useStore((s) => s.themeMode)
+  const setEditorFull = useStore((s) => s.setEditorFull)
   const editorFull = useStore((s) => s.editorFull)          // el chat es solo del «Modo agentes»: en el modo normal (terminal) no hay botón
   const projectName = project?.split(/[\\/]/).filter(Boolean).pop()
 
@@ -92,6 +95,7 @@ export function TitleBar() {
   return (
     <div className="drag relative flex h-[34px] shrink-0 items-center justify-between bg-bg pl-3 pr-1" onDoubleClick={() => window.api.window.toggleMaximize()}>
       <div className="flex items-center gap-1">
+        <button title={t('ed.fullWidth.t')} onClick={() => setEditorFull(!editorFull)} className={`no-drag grid size-6 shrink-0 place-items-center rounded transition-colors hover:bg-ov/10 hover:text-text ${editorFull ? 'opacity-100' : 'opacity-70'}`}><AppIcon src={`${import.meta.env.BASE_URL}icons/logo-contorno${mode === 'light' ? '-light' : ''}.svg`} color={editorFull ? 'var(--color-accent)' : 'var(--color-muted)'} alt="Tutti" size={16} /></button>
         <Chip label={t('title.file.file')} open={!!fileMenu} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setFileMenu(new DOMRect(r.left, r.bottom, 260, 0)) }} />
         <Chip label={t('title.terminal')} active={shell} open={!!termMenu} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setTermMenu(new DOMRect(r.left, r.bottom, 220, 0)) }} title={t('title.terminalTip')} />
       </div>

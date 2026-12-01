@@ -90,7 +90,7 @@ export async function sendCodex(target: WebContents, req: ChatSendRequest): Prom
       skipGitRepoCheck: true,
       sandboxMode: SANDBOX[req.mode],
       approvalPolicy: 'never' as const,
-      modelReasoningEffort: req.effort === 'max' ? 'xhigh' as const : req.effort,
+      modelReasoningEffort: req.effort,          // el SDK ya admite «max»; los niveles que se ofrecen son los que declara cada modelo
       webSearchMode: 'live' as const
     }
     const thread = req.session ? codex.resumeThread(req.session, options) : codex.startThread(options)

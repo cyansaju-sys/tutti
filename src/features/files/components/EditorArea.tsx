@@ -262,9 +262,14 @@ export function EditorArea({ embedded = false }: { embedded?: boolean }) {
           <div className={clsx('selectable min-h-0 min-w-0 flex-1 overflow-auto px-4 py-5', side ? 'order-2 border-l border-line' : 'cursor-text')}>
             <div className="mx-auto max-w-5xl">
               {meta.length > 0 && (
-                <div className="mb-3 flex flex-wrap gap-1.5">
-                  {meta.map(([k, v]) => <span key={k} className="rounded-full bg-ov/[0.07] px-2.5 py-0.5 text-[10px] text-muted"><b className="font-semibold text-accent">{k}</b> {v}</span>)}
-                </div>
+                <dl className="mb-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-md border border-line bg-ov/[0.04] px-3 py-2.5 text-[11.5px] leading-relaxed">
+                  {meta.map(([k, v]) => (
+                    <div key={k} className="contents">
+                      <dt className="font-mono text-[10.5px] uppercase tracking-wide text-accent">{k}</dt>
+                      <dd className="min-w-0 break-words text-text/85">{v}</dd>
+                    </div>
+                  ))}
+                </dl>
               )}
               {body.trim() ? <Markdown text={body} /> : <p className="text-[12px] text-muted">{t('ctx.emptyView')}</p>}
             </div>
