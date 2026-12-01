@@ -1,8 +1,7 @@
 import { clsx } from 'clsx'
 import { Fragment, useEffect, useState } from 'react'
 import { Menu } from '@/components/Menu'
-import { MdAdd, MdDeleteOutline, MdFilterList, MdFlag, MdMailOutline, MdFullscreen, MdFullscreenExit, MdKeyboardArrowDown, MdMoreHoriz, MdClose, MdCreateNewFolder, MdPlayArrow, MdSearch, MdTerminal } from 'react-icons/md'
-import { AppIcon } from '@/components/AppIcon'
+import { MdOutlineSmartToy, MdOutlineFolderOpen, MdAdd, MdDeleteOutline, MdFilterList, MdFlag, MdMailOutline, MdFullscreen, MdFullscreenExit, MdKeyboardArrowDown, MdMoreHoriz, MdClose, MdCreateNewFolder, MdPlayArrow, MdSearch, MdTerminal } from 'react-icons/md'
 import { FileIcon } from '@/components/FileIcon'
 import { AgentIcon } from './AgentIcon'
 import { useStore, type Pane } from '@/store'
@@ -20,6 +19,7 @@ import { PlayRolesDialog } from '@/features/files/views/FilesView'
 
 /** Pestaña de un agente en la barra superior: solo se ve el cuerpo del activo (los demás siguen vivos, ocultos). */
 const SHOWN_PROJECTS = 5
+const LINK = 'flex items-center gap-2.5 rounded-lg border border-line px-3 py-2 text-left text-[12.5px] text-text transition-colors hover:border-accent hover:bg-accent-bg'
 
 export function PaneTab({ pane, active }: { pane: Pane; active: boolean }) {
   const t = useT()
@@ -67,7 +67,7 @@ export function AgentsArea() {
   const t = useT()
   const panes = useStore((s) => s.panes)
   const set = useStore((s) => s.set)
-  const mode = useStore((s) => s.themeMode)
+  const setEditorFull = useStore((s) => s.setEditorFull)
   const project = useStore((s) => s.project)
   const recentAll = useStore((s) => s.recentProjects)
   const recent = recentAll.filter((p) => p !== project)
@@ -110,54 +110,57 @@ export function AgentsArea() {
   return (
     <div className="min-h-0 min-w-0 flex-1 overflow-hidden rounded-lg border border-line bg-surface">
       {panes.length === 0 ? (
-        <div className="flex h-full flex-col items-center overflow-y-auto px-6 py-8">
-          <div className="my-auto flex w-full max-w-[780px] flex-wrap items-center justify-center gap-x-12 gap-y-8">
-            <div className="flex w-[300px] max-w-full flex-col items-center">
-              <AppIcon src={`${import.meta.env.BASE_URL}icons/logo-contorno${mode === 'light' ? '-light' : ''}.svg`} color={mode === 'light' ? 'var(--color-accent)' : 'var(--color-accent-dim)'} alt="Tutti" size={120} />
-              <p className="mt-3 text-[12px] text-muted">{t('pane.pickAgent')}</p>
-              <QuickStart />
+        <div className="flex h-full overflow-y-auto px-10 py-10">
+          <div className="m-auto w-full max-w-[920px]">
+            <h1 className="m-0 text-[26px] font-semibold text-text">Tutti</h1>
+            <div className="mt-6 grid grid-cols-1 gap-x-16 gap-y-8 md:grid-cols-[1fr_1fr]">
+              <div className="min-w-0">
+                <h2 className="m-0 mb-3 text-[15px] font-semibold text-text">{t('pane.start')}</h2>
+                <div className="flex flex-col gap-1.5">
+                  <button onClick={() => setEditorFull(true)} className={LINK}><MdOutlineSmartToy size={17} className="text-accent" />{t('pane.openAgentMode')}</button>
+                  <button onClick={() => void openOther()} className={LINK}><MdOutlineFolderOpen size={17} className="text-accent" />{t('pane.openProject')}</button>
+                </div>
+
+                <h2 className="m-0 mb-3 mt-8 text-[15px] font-semibold text-text">{t('pane.recent')}</h2>
+                {recent.length === 0 ? (
+                  <p className="m-0 text-[12px] text-muted">{t('pane.projectsEmpty')}</p>
+                ) : (
+                  <div className="flex flex-col gap-0.5">
+                    {(allProjects ? recent : recent.slice(0, SHOWN_PROJECTS)).map((path) => (
+                      <div key={path} title={path} onClick={() => setProject(path)}
+                        className="group flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1.5 transition-colors hover:bg-accent-bg">
+                        <FileIcon name={path.split(/[\\/]/).filter(Boolean).pop() ?? path} project />
+                        <div className="flex min-w-0 flex-1 items-baseline gap-2 text-[12px]">
+                          <span className="shrink-0 text-text">{path.split(/[\\/]/).filter(Boolean).pop() ?? path}</span>
+                          <span className="min-w-0 truncate text-[10px] text-muted">{path}</span>
+                        </div>
+                        <button title={t('pane.removeRecent')} onClick={(e) => { e.stopPropagation(); removeRecent(path) }}
+                          className="grid size-5 shrink-0 place-items-center rounded text-muted opacity-0 transition-colors hover:bg-line hover:text-text group-hover:opacity-100">
+                          <MdClose size={13} />
+                        </button>
+                      </div>
+                    ))}
+                    {recent.length > SHOWN_PROJECTS && (
+                      <button onClick={() => setAllProjects((v) => !v)} className="mt-0.5 self-start rounded-md px-2.5 py-0.5 text-[11px] text-accent transition-colors hover:bg-accent-bg">
+                        {allProjects ? t('pane.showLess') : t('pane.showMore', { n: recent.length - SHOWN_PROJECTS })}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="min-w-0">
+                <h2 className="m-0 text-[15px] font-semibold text-text">{t('pane.terminalAgents')}</h2>
+                <QuickStart />
+                <h2 className="m-0 mb-3 mt-8 text-[15px] font-semibold text-text">{t('pane.shortcuts')}</h2>
+                <div className="flex flex-col gap-2">
+                  {([['Ctrl + Shift + N', 'pane.hintOpenAgent'], ['Ctrl + Shift + T', 'pane.hintOpenTerminal'], ['Ctrl + Shift + B', 'pane.hintHideSidebar']] as const).map(([keys, what]) => (
+                    <div key={keys} className="flex items-center justify-between gap-6 text-[12px] text-muted"><span>{t(what)}</span><Kbd>{keys}</Kbd></div>
+                  ))}
+                </div>
+              </div>
             </div>
 
-            <div className="w-[380px] max-w-full">
-              <div className="mb-2 flex items-center justify-between px-1">
-                <span className="text-[11px] font-medium uppercase tracking-wide text-muted">{t('pane.projects')}</span>
-                <button onClick={() => void openOther()} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] text-accent transition-colors hover:bg-accent-bg">
-                  <MdCreateNewFolder size={14} /> {t('pane.openOther')}
-                </button>
-              </div>
-              {recent.length === 0 ? (
-                <p className="px-1 py-2 text-[11px] text-muted">{t('pane.projectsEmpty')}</p>
-              ) : (
-                <div className="flex flex-col gap-0.5">
-                  {(allProjects ? recent : recent.slice(0, SHOWN_PROJECTS)).map((path) => (
-                    <div key={path} title={path} onClick={() => setProject(path)}
-                      className="group flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1.5 transition-colors hover:bg-accent-bg">
-                      <FileIcon name={path.split(/[\\/]/).filter(Boolean).pop() ?? path} project />
-                      <div className="flex min-w-0 flex-1 items-baseline gap-2 text-[12px]">
-                        <span className="shrink-0 text-text">{path.split(/[\\/]/).filter(Boolean).pop() ?? path}</span>
-                        <span className="min-w-0 truncate text-[10px] text-muted">{path}</span>
-                      </div>
-                      <button title={t('pane.removeRecent')} onClick={(e) => { e.stopPropagation(); removeRecent(path) }}
-                        className="grid size-5 shrink-0 place-items-center rounded text-muted opacity-0 transition-colors hover:bg-line hover:text-text group-hover:opacity-100">
-                        <MdClose size={13} />
-                      </button>
-                    </div>
-                  ))}
-                  {recent.length > SHOWN_PROJECTS && (
-                    <button onClick={() => setAllProjects((v) => !v)} className="mt-0.5 self-start rounded-md px-2.5 py-0.5 text-[11px] text-accent transition-colors hover:bg-accent-bg">
-                      {allProjects ? t('pane.showLess') : t('pane.showMore', { n: recent.length - SHOWN_PROJECTS })}
-                    </button>
-                  )}
-                </div>
-              )}
-              <div className="mt-6 flex w-full flex-col gap-1.5 border-t border-line pt-4">
-                {([['Ctrl + Shift + N', 'pane.hintOpenAgent'], ['Ctrl + Shift + T', 'pane.hintOpenTerminal'], ['Ctrl + Shift + B', 'pane.hintHideSidebar']] as const).map(([keys, what]) => (
-                  <div key={keys} className="flex items-center justify-between gap-6 text-[11px] text-muted">
-                    <span>{t(what)}</span><Kbd>{keys}</Kbd>
-                  </div>
-                ))}
-              </div>
-            </div>
           </div>
         </div>
       ) : (
@@ -328,7 +331,7 @@ function QuickStart() {
   const resumable = sessions.map((x) => ({ x, agent: agents.find((a) => a.command === x.command), args: resumeArgs(x.command, x.id) })).filter((r) => r.agent && r.args).slice(0, 4)
   const btn = 'flex min-w-0 items-center gap-2 rounded-lg border border-line px-3 py-2 text-left text-[12px] transition-colors hover:border-accent hover:bg-accent-bg'
   return (
-    <div className="mt-4 flex w-full flex-col gap-4">
+    <div className="mt-3 flex w-full flex-col gap-4">
       <div className="grid grid-cols-2 gap-1.5">
         {agents.slice(0, 5).map((a) => (
           <button key={a.command + a.name} onClick={() => void openAgent(a)} title={a.path} className={btn}>

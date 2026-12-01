@@ -20,6 +20,7 @@ const IS_TEMPLATE = /Lo que escribas aquí lo leen|What you write here is read b
 export function AgentsContext({ project, version, onChanged }: { project: string; version: string; onChanged: () => void }) {
   const t = useT()
   const toast = useStore((s) => s.toast)
+  const editorFull = useStore((s) => s.editorFull)          // en «Modo agentes» se redacta en segundo plano; en el modo normal, en una terminal
   const [sources, setSources] = useState<ContextSource[]>([])
   const [show, setShow] = useState(false)
   const [writing, setWriting] = useState('')
@@ -33,6 +34,15 @@ export function AgentsContext({ project, version, onChanged }: { project: string
     if (writing) return
     const current = await window.api.context.open(project)
     if (current.text.trim() && !IS_TEMPLATE.test(current.text) && !(await confirmAsk(t('ctx.replace')))) return
+    if (!editorFull) {          // modo normal: el agente se abre en una terminal con la tarea y escribe él mismo el archivo
+      const st = useStore.getState()
+      const list = st.agents.length ? st.agents : await window.api.agents.detect()
+      const agent = list.find((a) => a.command === 'claude') ?? list[0]
+      if (!agent) { toast(t('ctx.noAgent'), 'error'); return }
+      if (current.file.includes('.tutti')) await window.api.context.init(project, 'steering')
+      await st.openAgent(agent, [], { cwd: project, title: `${agent.name} · ${t('ctx.generate')}`, prompt: t('ctx.terminalPrompt', { file: current.file }) })
+      return
+    }
     setWriting(t('git.anAgent'))
     const off = window.api.context.onAgent(setWriting)
     const res = await window.api.context.generate(project)

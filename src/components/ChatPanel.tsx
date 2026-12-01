@@ -135,11 +135,19 @@ export function ChatPanel({ fill = false, slot = 0, hub = false, greet = false }
     if (auth) { setText(''); setSlash(null); void useStore.getState().openAgent({ name: 'Claude Code', command: 'claude' }, ['auth', auth[1]], { cwd: project ?? undefined, title: `Claude Code · ${auth[1]}` }); return }
     if (text.trim() === '/clear') { setText(''); setSlash(null); chat.clear(); return }
     if (text.trim() === '/new') { setText(''); setSlash(null); chat.newTab(chat.agent); return }          // «/new» de Codex: otra conversación
-    if ((!text.trim() && !images.length) || chat.running) return
+    if ((!text.trim() && !images.length) || (chat.running && images.length)) return          // respondiendo, las imágenes no se pueden dejar en espera
     setSlash(null)
     const fileRef = file && project ? `@${toPosix(relative(project, file))}\n` : ''
     const sel = chat.selection && project && !hideSel ? chat.selection : null
     const body = sel ? selectionMessage('claude', toPosix(relative(project!, sel.path)), sel.startLine, sel.endLine, sel.text) + text.trim() : fileRef + text.trim()
+    if (chat.running) {          // respondiendo: el mensaje espera su turno y se envía solo al terminar (varios se juntan en uno)
+      const st = store.getState()
+      const shown = sel ? `${selectionRef('claude', toPosix(relative(project!, sel.path)), sel.startLine, sel.endLine)}\n${text.trim()}` : fileRef ? fileRef + text.trim() : body
+      chat.queue(st.queued ? `${st.queued}\n\n${body}` : body, st.queued ? `${st.queuedShown ?? st.queued}\n\n${shown}` : shown)
+      hist.current.i = -1
+      setText('')
+      return
+    }
     chat.send(body, { project, model: current?.value ?? model, effort, mode, thinking: current?.thinking, images: images.length ? images : undefined, shown: sel ? `${selectionRef('claude', toPosix(relative(project!, sel.path)), sel.startLine, sel.endLine)}\n${text.trim()}` : fileRef ? fileRef + text.trim() : undefined })
     hist.current.i = -1
     setText(''); setImages([])
@@ -378,9 +386,15 @@ export function ChatPanel({ fill = false, slot = 0, hub = false, greet = false }
               <button title={t('chat.dropSelection')} onClick={() => setDismissed(file)} className="no-drag grid size-4 shrink-0 place-items-center hover:text-text"><MdClose size={13} /></button>
             </div>
           )}
+          {chat.queued && (
+            <div className="group mx-2 mt-2 flex items-start gap-2 rounded-md border border-line bg-ov/[0.04] px-2.5 py-1.5 text-[12px] text-text">
+              <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{(chat.queuedShown ?? chat.queued).slice(0, 240)}</span>
+              <button title={t('chat.queueCancel')} onClick={() => store.setState({ queued: null, queuedShown: null })} className="no-drag grid size-4 shrink-0 place-items-center rounded text-muted opacity-0 transition-colors hover:bg-line hover:text-text group-hover:opacity-100"><MdClose size={12} /></button>
+            </div>
+          )}
           <div className="relative">
             <div ref={marks} aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-3 pb-2 pt-2.5 text-[12px] leading-[1.35] text-transparent [scrollbar-gutter:stable] pr-14">{mentions(text)}</div>
-          <textarea ref={input} rows={1} onPaste={(e) => { const files = [...e.clipboardData.items].filter((i) => i.kind === 'file' && i.type.startsWith('image/')).map((i) => i.getAsFile()).filter((f): f is File => !!f); if (files.length) { e.preventDefault(); void attach(files) } }} onScroll={(e) => { if (marks.current) marks.current.scrollTop = e.currentTarget.scrollTop }} value={text} onChange={(e) => onType(e.target.value)} onKeyDown={(e) => { if (recall(e)) return; if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() } else if (e.key === 'Tab' && !e.shiftKey && !text && chat.suggestion) { e.preventDefault(); const s = chat.takeSuggestion(); if (s) onType(s) } else if (e.key === 'Tab' && e.shiftKey) { e.preventDefault(); setMode(MODES[(MODES.findIndex((m) => m.id === mode) + 1) % MODES.length].id) } }} placeholder={chat.suggestion ? `${chat.suggestion}   ⇥ Tab` : t('chat.placeholder')}
+          <textarea ref={input} rows={1} onPaste={(e) => { const files = [...e.clipboardData.items].filter((i) => i.kind === 'file' && i.type.startsWith('image/')).map((i) => i.getAsFile()).filter((f): f is File => !!f); if (files.length) { e.preventDefault(); void attach(files) } }} onScroll={(e) => { if (marks.current) marks.current.scrollTop = e.currentTarget.scrollTop }} value={text} onChange={(e) => onType(e.target.value)} onKeyDown={(e) => { if (recall(e)) return; if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() } else if (e.key === 'Tab' && !e.shiftKey && !text && chat.suggestion) { e.preventDefault(); const s = chat.takeSuggestion(); if (s) onType(s) } else if (e.key === 'Tab' && e.shiftKey) { e.preventDefault(); setMode(MODES[(MODES.findIndex((m) => m.id === mode) + 1) % MODES.length].id) } }} placeholder={chat.running ? t('chat.queuePlaceholder') : chat.suggestion ? `${chat.suggestion}   ⇥ Tab` : t('chat.placeholder')}
             className="relative block max-h-[140px] w-full resize-none bg-transparent px-3 pb-2 pr-14 pt-2.5 text-[12px] leading-[1.35] text-text outline-none [scrollbar-gutter:stable] placeholder:text-muted" />
             <div className="absolute right-1.5 top-1.5 flex items-center gap-0.5">
               <button onClick={nextMicLang} title={t('chat.micLang')}
@@ -404,9 +418,9 @@ export function ChatPanel({ fill = false, slot = 0, hub = false, greet = false }
                 className="no-drag flex h-[22px] items-center gap-1 rounded-md px-1.5 text-[11px] text-muted transition-colors hover:text-text">
                 {MODES.find((m) => m.id === mode)?.icon}{t(`chat.mode.${mode}` as never)}
               </button>
-              {chat.running
+              {chat.running && !text.trim()
                 ? <button title={t('chat.stop')} onClick={chat.cancel} className="no-drag grid size-[22px] place-items-center rounded-md bg-accent text-bg transition-[filter] hover:brightness-110"><MdStop size={14} /></button>
-                : <button title={t('chat.send')} onClick={submit} disabled={!text.trim() && !images.length} className="no-drag grid size-[22px] place-items-center rounded-md bg-accent text-bg transition-[filter] hover:brightness-110 disabled:cursor-default disabled:opacity-40 disabled:hover:brightness-100"><MdArrowUpward size={14} /></button>}
+                : <button title={t(chat.running ? 'chat.queueTip' : 'chat.send')} onClick={submit} disabled={!text.trim() && !images.length} className="no-drag grid size-[22px] place-items-center rounded-md bg-accent text-bg transition-[filter] hover:brightness-110 disabled:cursor-default disabled:opacity-40 disabled:hover:brightness-100"><MdArrowUpward size={14} /></button>}
             </div>
           </div>
         </div>

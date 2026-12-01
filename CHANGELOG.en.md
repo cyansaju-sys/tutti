@@ -2,6 +2,18 @@
 
 Each version has its own `## x.y.z` section with sentences written for people who use the app. Tutti shows them once, the first time it opens after updating. This file is the English version of CHANGELOG.md.
 
+## 1.5.12
+
+### Changes
+
+- **Queued messages:** you can type and send while the chat is replying. The message waits in a box above the input (with an X to remove it) and is sent by itself when the reply finishes; if there are several, they are joined into one.
+- **New start screen:** the welcome screen follows VS Code's style: **Start** with **Open in Agents mode** and **Open another project…**, recent projects, terminal agents and shortcuts, all centered.
+- **Agents mode button:** the Tutti logo in the title bar, before **File**, turns Agents mode on or off. It is no longer in the editor settings.
+- **Tutti tab in normal mode:** what you ask an agent for (specs, hooks, skills, steering, roles, roadmap, AGENTS.md…) opens in a terminal instead of forcing Agents mode.
+- **`.agents` folder:** if the project already uses `.agents`, agents write there and no longer also create a duplicate `.tutti`.
+- **`.md` header:** the header fields (`name`, `description`…) show as a key/value card instead of pills.
+- **Codex:** the **max** reasoning level is sent as is, and the Claude and Codex libraries were updated.
+
 ## 1.5.11
 
 ### Changes

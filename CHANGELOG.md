@@ -2,6 +2,18 @@
 
 Cada versión lleva su sección `## x.y.z` con frases pensadas para quien usa la app. Tutti las muestra una vez, la primera vez que se abre tras actualizar.
 
+## 1.5.12
+
+### Cambios
+
+- **Mensajes en cola:** puedes escribir y enviar mientras el chat responde. El mensaje espera en un recuadro encima de la caja (con una X para quitarlo) y se envía solo al terminar la respuesta; si hay varios, se juntan en uno.
+- **Inicio renovado:** la pantalla de bienvenida sigue el estilo de la de VS Code: **Inicio** con **Abrir en Modo agentes** y **Abrir otro proyecto…**, los proyectos recientes, los agentes de terminal y los atajos, todo centrado.
+- **Botón del Modo agentes:** el logo de Tutti en la barra de título, antes de **Archivo**, activa o desactiva el Modo agentes. Ya no está en los ajustes del editor.
+- **Pestaña Tutti en modo normal:** lo que pides a un agente (specs, hooks, skills, steering, roles, roadmap, AGENTS.md…) se abre en una terminal en vez de forzar el Modo agentes.
+- **Carpeta `.agents`:** si el proyecto ya usa `.agents`, los agentes escriben ahí y ya no crean además una `.tutti` duplicada.
+- **Cabecera de los `.md`:** los campos del encabezado (`name`, `description`…) se ven como una tarjeta de clave y valor en lugar de píldoras.
+- **Codex:** el nivel de razonamiento **max** se envía tal cual, y se actualizaron las librerías de Claude y Codex.
+
 ## 1.5.11
 
 ### Cambios
