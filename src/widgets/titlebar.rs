@@ -13,6 +13,8 @@ const BUTTON_SIZE: egui::Vec2 = vec2(30.0, 22.0);
 /// Lo que la barra le pide a la aplicación.
 pub enum Action {
     OpenFolder,
+    NewTerminal,
+    ToggleTerminal,
 }
 
 #[derive(Clone, Copy)]
@@ -25,7 +27,7 @@ enum Icon {
 
 /// Barra de título al estilo de la app anterior: logo y menús a la izquierda,
 /// nombre del proyecto centrado y los controles de ventana a la derecha.
-pub fn show(ui: &mut egui::Ui, project: Option<&str>) -> Option<Action> {
+pub fn show(ui: &mut egui::Ui, project: Option<&str>, terminal_open: bool) -> Option<Action> {
     let ctx = ui.ctx().clone();
     let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
 
@@ -51,13 +53,13 @@ pub fn show(ui: &mut egui::Ui, project: Option<&str>) -> Option<Action> {
         );
     }
 
-    let action = left(ui, &ctx, bar);
+    let action = left(ui, &ctx, bar, terminal_open);
     controls(ui, &ctx, bar, maximized);
     action
 }
 
 /// Logo + menús «Archivo» y «Terminal».
-fn left(ui: &mut egui::Ui, ctx: &egui::Context, bar: Rect) -> Option<Action> {
+fn left(ui: &mut egui::Ui, ctx: &egui::Context, bar: Rect, terminal_open: bool) -> Option<Action> {
     let mut action = None;
     let area = Rect::from_min_max(
         pos2(bar.left() + 12.0, bar.top()),
@@ -68,8 +70,8 @@ fn left(ui: &mut egui::Ui, ctx: &egui::Context, bar: Rect) -> Option<Action> {
             .max_rect(area)
             .layout(Layout::left_to_right(Align::Center)),
     );
-    row.spacing_mut().item_spacing.x = 4.0;
-    row.spacing_mut().button_padding = vec2(8.0, 2.0);
+    row.spacing_mut().item_spacing.x = 1.0;
+    row.spacing_mut().button_padding = vec2(6.0, 2.0);
 
     // Logo: el SVG de la app anterior, teñido como el resto de iconos de la barra.
     let logo = egui::Image::from_bytes(
@@ -94,9 +96,18 @@ fn left(ui: &mut egui::Ui, ctx: &egui::Context, bar: Rect) -> Option<Action> {
         }
     });
     menu::dropdown(&mut row, "Terminal", 220.0, |ui| {
-        menu::item(ui, "Nueva terminal", None, false);
+        if menu::item(ui, "Nueva terminal", None, true).clicked() {
+            action = Some(Action::NewTerminal);
+        }
         menu::separator(ui);
-        menu::item(ui, "Abrir terminal", None, false);
+        let label = if terminal_open {
+            "Cerrar terminales"
+        } else {
+            "Abrir terminal"
+        };
+        if menu::item(ui, label, None, true).clicked() {
+            action = Some(Action::ToggleTerminal);
+        }
     });
     action
 }
