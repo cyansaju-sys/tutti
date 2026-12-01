@@ -1,8 +1,0 @@
-{
-  "compilerOptions": {
-    "composite": true, "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler", "resolveJsonModule": true, "strict": true,
-    "skipLibCheck": true, "esModuleInterop": true, "types": ["node"], "noEmit": false, "emitDeclarationOnly": true,
-    "outDir": "./node_modules/.tmp/node", "paths": { "@/*": ["./src/*"] }, "baseUrl": "."
-  },
-  "include": ["electron.vite.config.ts", "test/capture.ts", "src/backend/**/*", "src/harnes/**/*", "src/preload/**/*", "src/shared/**/*", "src/shared/locales/*.json"]
-}

@@ -3,8 +3,11 @@ node_modules/
 out/
 dist/
 release/
+target/
 *.log
 
+# Legacy (app Electron)
+/legacy/
 # Entornos / secretos
 .env
 .env.*
@@ -13,6 +16,8 @@ release/
 .idea/
 .vscode/
 .DS_Store
-release/
 __pycache__/
 *.pyc
+
+# Índice local de codegraph
+.codegraph/
