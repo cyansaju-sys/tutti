@@ -5,7 +5,12 @@ edition = "2024"
 description = "Tutti"
 license = "MIT"
 
+[features]
+# Recarga en caliente (`dx serve --hot-patch --features hot`): el código cambia sin reiniciar la app.
+hot = ["dep:dioxus-devtools"]
+
 [dependencies]
+dioxus-devtools = { version = "0.7", optional = true }
 eframe = "0.38.0"
 egui_extras = { version = "0.38.0", features = ["svg"] }
 include_dir = "0.7.4"

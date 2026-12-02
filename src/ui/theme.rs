@@ -31,13 +31,13 @@ fn fonts(ctx: &egui::Context) {
     defs.font_data.insert(
         "dejavu-mono".into(),
         std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
-            "../assets/fonts/DejaVuSansMono.ttf"
+            "../../assets/fonts/DejaVuSansMono.ttf"
         ))),
     );
     defs.font_data.insert(
         "nerd-symbols".into(),
         std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
-            "../assets/fonts/SymbolsNerdFontMono-Regular.ttf"
+            "../../assets/fonts/SymbolsNerdFontMono-Regular.ttf"
         ))),
     );
     let mono = defs

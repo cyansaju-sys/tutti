@@ -3,10 +3,10 @@ use eframe::egui::{
     UiBuilder, ViewportCommand, pos2, vec2,
 };
 
-use super::menu;
-use crate::theme::{BG, DANGER, MUTED, TEXT, overlay};
+use crate::ui::theme::{BG, DANGER, MUTED, TEXT, overlay};
+use crate::widgets::menu;
 
-const LOGO_SVG: &str = include_str!("../../assets/logo.svg");
+const LOGO_SVG: &str = include_str!("../../../assets/logo.svg");
 const HEIGHT: f32 = 34.0;
 const BUTTON_SIZE: egui::Vec2 = vec2(30.0, 22.0);
 

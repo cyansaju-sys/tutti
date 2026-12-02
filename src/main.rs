@@ -1,6 +1,6 @@
 mod app;
-mod icons;
-mod theme;
+mod functions;
+mod ui;
 mod widgets;
 
 use eframe::egui;
@@ -18,8 +18,17 @@ fn main() -> eframe::Result {
         "Tutti",
         options,
         Box::new(|cc| {
-            theme::apply(&cc.egui_ctx);
+            ui::theme::apply(&cc.egui_ctx);
             egui_extras::install_image_loaders(&cc.egui_ctx);
+            #[cfg(feature = "hot")]
+            {
+                // Al aplicarse un parche se redibuja la ventana al momento.
+                let ctx = cc.egui_ctx.clone();
+                dioxus_devtools::connect_subsecond();
+                dioxus_devtools::subsecond::register_handler(std::sync::Arc::new(move || {
+                    ctx.request_repaint();
+                }));
+            }
             Ok(Box::new(app::App::default()))
         }),
     )

@@ -6,7 +6,7 @@ use eframe::egui::{
 };
 use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
 
-use crate::theme::{ACCENT, ACCENT_BG, DANGER, LINE, MUTED, TEXT, overlay};
+use crate::ui::theme::{ACCENT, ACCENT_BG, DANGER, LINE, MUTED, TEXT, overlay};
 
 /// Por encima de este tamaño no se carga el archivo.
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -94,6 +94,17 @@ impl Doc {
 pub struct FileEditor {
     docs: Vec<Doc>,
     active: usize,
+    /// La pestaña extra (la del formulario de creación de Tutti) está en primer plano.
+    extra_active: bool,
+}
+
+/// Lo que pasó en la fila de pestañas con la pestaña extra.
+#[derive(Default)]
+pub struct Shown {
+    /// Está en primer plano: quien la dibuje debe rellenar el resto del espacio.
+    pub extra_active: bool,
+    /// Se cerró con su ×.
+    pub extra_closed: bool,
 }
 
 impl FileEditor {
@@ -125,8 +136,14 @@ impl FileEditor {
         *self = Self::default();
     }
 
+    /// Pone en primer plano la pestaña extra.
+    pub fn show_extra(&mut self) {
+        self.extra_active = true;
+    }
+
     /// Abre el archivo en una pestaña nueva o activa la que ya lo tenga.
     pub fn open(&mut self, path: PathBuf) {
+        self.extra_active = false;
         if let Some(i) = self.docs.iter().position(|d| d.path == path) {
             self.active = i;
         } else {
@@ -165,9 +182,14 @@ impl FileEditor {
         true
     }
 
-    /// `root` sirve para mostrar la ruta relativa al proyecto.
-    pub fn ui(&mut self, ui: &mut Ui, root: Option<&Path>) {
-        if self.docs.is_empty() {
+    /// `root` sirve para mostrar la ruta relativa al proyecto. `extra` es el título de una pestaña más
+    /// (con su propio contenido), que va al final de la fila.
+    pub fn ui(&mut self, ui: &mut Ui, root: Option<&Path>, extra: Option<&str>) -> Shown {
+        let mut shown = Shown::default();
+        if extra.is_none() {
+            self.extra_active = false;
+        }
+        if self.docs.is_empty() && extra.is_none() {
             let rect = ui.max_rect();
             ui.painter().text(
                 rect.center(),
@@ -176,10 +198,14 @@ impl FileEditor {
                 FontId::proportional(12.0),
                 MUTED,
             );
-            return;
+            return shown;
         }
 
-        self.tabs(ui);
+        shown.extra_closed = self.tabs(ui, extra);
+        if extra.is_some() && (self.extra_active || self.docs.is_empty()) && !shown.extra_closed {
+            shown.extra_active = true;
+            return shown;
+        }
         let doc = &mut self.docs[self.active];
         Self::crumbs(ui, doc, root);
 
@@ -189,7 +215,7 @@ impl FileEditor {
                 ui.add_space(14.0);
                 ui.label(RichText::new(reason).size(12.0).color(MUTED));
             });
-            return;
+            return shown;
         }
 
         let save = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
@@ -197,10 +223,12 @@ impl FileEditor {
             doc.save();
         }
         Self::body(ui, doc);
+        shown
     }
 
     /// Fila de pestañas: un carril con fondo suave y la activa levantada dentro, como la app anterior.
-    fn tabs(&mut self, ui: &mut Ui) {
+    /// Devuelve `true` si se cerró la pestaña extra.
+    fn tabs(&mut self, ui: &mut Ui, extra: Option<&str>) -> bool {
         let (row, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), TABS_HEIGHT), Sense::hover());
         ui.painter()
@@ -208,13 +236,24 @@ impl FileEditor {
 
         let font = FontId::proportional(12.0);
         // Anchos de cada pestaña: icono de cierre + nombre + punto de «sin guardar».
-        let widths: Vec<f32> = self
+        // Las pestañas: los archivos y, al final, la extra (nombre y si tiene cambios sin guardar).
+        let entries: Vec<(String, bool)> = self
             .docs
             .iter()
-            .map(|d| {
+            .map(|d| (d.name(), d.dirty))
+            .chain(extra.map(|e| (e.to_owned(), false)))
+            .collect();
+        let active_index = if extra.is_some() && (self.extra_active || self.docs.is_empty()) {
+            self.docs.len()
+        } else {
+            self.active
+        };
+        let widths: Vec<f32> = entries
+            .iter()
+            .map(|(name, _)| {
                 let w = ui
                     .painter()
-                    .layout_no_wrap(d.name(), font.clone(), TEXT)
+                    .layout_no_wrap(name.clone(), font.clone(), TEXT)
                     .size()
                     .x;
                 (w + 38.0).max(70.0)
@@ -245,13 +284,13 @@ impl FileEditor {
                     ui.allocate_exact_size(vec2(total, TAB_HEIGHT + 4.0), Sense::hover());
                 ui.painter().rect_filled(track, 8.0, overlay(13));
                 let mut x = track.left() + 2.0;
-                for (i, doc) in self.docs.iter().enumerate() {
+                for (i, (name, dirty)) in entries.iter().enumerate() {
                     let tab = Rect::from_min_size(
                         pos2(x, track.top() + 2.0),
                         vec2(widths[i], TAB_HEIGHT),
                     );
                     x += widths[i] + 2.0;
-                    let active = i == self.active;
+                    let active = i == active_index;
                     let response = ui.interact(tab, Id::unique(("editor-tab", i)), Sense::click());
                     let painter = ui.painter();
                     if active {
@@ -275,7 +314,7 @@ impl FileEditor {
                     painter.text(
                         pos2(tab.left() + 10.0, tab.center().y),
                         Align2::LEFT_CENTER,
-                        doc.name(),
+                        name,
                         font.clone(),
                         color,
                     );
@@ -286,7 +325,7 @@ impl FileEditor {
                     );
                     let x_response =
                         ui.interact(x_rect, Id::unique(("editor-tab-close", i)), Sense::click());
-                    if doc.dirty && !response.hovered() {
+                    if *dirty && !response.hovered() {
                         ui.painter().circle_filled(x_rect.center(), 3.0, color);
                     } else if response.hovered() || active {
                         if x_response.hovered() {
@@ -309,11 +348,20 @@ impl FileEditor {
             });
 
         if let Some(i) = select {
-            self.active = i;
+            if i == self.docs.len() && extra.is_some() {
+                self.extra_active = true;
+            } else {
+                self.active = i;
+                self.extra_active = false;
+            }
         }
         if let Some(i) = close {
+            if i == self.docs.len() && extra.is_some() {
+                return true;
+            }
             self.close(i);
         }
+        false
     }
 
     /// Barra con la ruta (carpetas › archivo) y, a la derecha, el lenguaje.

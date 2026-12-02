@@ -1,0 +1,66 @@
+//! Preferencias de la interfaz que se recuerdan entre sesiones (lo que en la app anterior era `localStorage`).
+//! Las preferencias de la interfaz se guardan en `ui-state.json`, dentro de la carpeta de configuración de Tutti (`TUTTI_CONFIG_DIR` o `~/.config/tutti`).
+
+use std::path::PathBuf;
+
+fn config_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("TUTTI_CONFIG_DIR") {
+        return Some(PathBuf::from(dir));
+    }
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("tutti"))
+}
+
+type Map = serde_json::Map<String, serde_json::Value>;
+
+fn read_file(name: &str) -> Map {
+    config_dir()
+        .and_then(|d| std::fs::read_to_string(d.join(name)).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn write_file(name: &str, map: &Map) {
+    let Some(dir) = config_dir() else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(text) = serde_json::to_string_pretty(map) {
+        let _ = std::fs::write(dir.join(name), text);
+    }
+}
+
+/// El valor guardado con esa clave, si lo hay.
+pub fn get(key: &str) -> Option<String> {
+    read_file("ui-state.json")
+        .get(key)?
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// Guarda un valor; si no se puede escribir, no pasa nada (no se recuerda).
+pub fn set(key: &str, value: &str) {
+    let mut map = read_file("ui-state.json");
+    map.insert(key.to_owned(), value.into());
+    write_file("ui-state.json", &map);
+}
+
+/// El proyecto que se dejó abierto: el ajuste `project` de `settings.json`, el mismo archivo que usaba la app anterior.
+pub fn last_project() -> Option<PathBuf> {
+    let path = PathBuf::from(read_file("settings.json").get("project")?.as_str()?);
+    path.is_dir().then_some(path)
+}
+
+/// Recuerda el proyecto abierto y lo pone el primero de los recientes (máximo 10), sin tocar el resto de ajustes.
+pub fn remember_project(project: &std::path::Path) {
+    let mut map = read_file("settings.json");
+    let text = project.to_string_lossy().into_owned();
+    let mut recent: Vec<serde_json::Value> = vec![text.clone().into()];
+    if let Some(old) = map.get("recent_projects").and_then(|v| v.as_array()) {
+        recent.extend(old.iter().filter(|p| p.as_str() != Some(&text)).cloned());
+    }
+    recent.truncate(10);
+    map.insert("project".to_owned(), text.into());
+    map.insert("recent_projects".to_owned(), recent.into());
+    write_file("settings.json", &map);
+}

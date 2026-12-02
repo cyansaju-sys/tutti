@@ -3,14 +3,15 @@ use eframe::egui::{
 };
 use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
 
-use crate::theme::{BG, LINE, MUTED, PANEL, SURFACE, TERMINAL};
+use crate::ui::theme::{BG, LINE, MUTED, PANEL, SURFACE, TERMINAL};
 use crate::widgets::file_editor::FileEditor;
-use crate::widgets::file_tree::{FileTree, TreeEvent};
+use crate::widgets::file_tree::{Action as TreeAction, FileTree, TreeEvent};
 use crate::widgets::footer::{self, Footer};
 use crate::widgets::resize;
 use crate::widgets::sidebar::{Sidebar, Tab};
 use crate::widgets::terminal::Terminals;
 use crate::widgets::titlebar::{self, Action};
+use crate::widgets::tutti::TuttiView;
 
 /// Una zona de la ventana como «tarjeta»: fondo propio, borde fino y esquinas redondeadas (`rounded-lg border border-line`).
 fn card(ui: &mut Ui, fill: Color32, add: impl FnOnce(&mut Ui)) {
@@ -35,13 +36,35 @@ fn gap(left: i8, right: i8, top: i8, bottom: i8) -> Frame {
     })
 }
 
-#[derive(Default)]
 pub struct App {
     tree: FileTree,
+    /// Sección Tutti: acordeón con lo que hay en la carpeta `.tutti` del proyecto.
+    tutti: TuttiView,
     editor: FileEditor,
     sidebar: Sidebar,
     terminals: Terminals,
     footer: Footer,
+    /// El formulario de Tutti estaba abierto en el fotograma anterior.
+    form_tab: bool,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        let mut tree = FileTree::default();
+        // Se abre el proyecto que se dejó abierto la última vez.
+        if let Some(project) = crate::functions::storage::last_project() {
+            tree.set_root(project);
+        }
+        Self {
+            tree,
+            tutti: TuttiView::default(),
+            editor: FileEditor::default(),
+            sidebar: Sidebar::default(),
+            terminals: Terminals::default(),
+            footer: Footer::default(),
+            form_tab: false,
+        }
+    }
 }
 
 impl App {
@@ -87,6 +110,7 @@ impl App {
         }
         if let Some(dir) = rfd::FileDialog::new().pick_folder() {
             self.editor.clear();
+            crate::functions::storage::remember_project(&dir);
             self.tree.set_root(dir);
         }
     }
@@ -98,6 +122,16 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // Con la recarga en caliente, cada fotograma pasa por el código más reciente.
+        #[cfg(feature = "hot")]
+        dioxus_devtools::subsecond::call(|| self.draw(ui));
+        #[cfg(not(feature = "hot"))]
+        self.draw(ui);
+    }
+}
+
+impl App {
+    fn draw(&mut self, ui: &mut egui::Ui) {
         // Cerrar la ventana con cambios sin guardar: se pregunta antes.
         if ui.input(|i| i.viewport().close_requested()) && !self.confirm_discard() {
             ui.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -147,6 +181,7 @@ impl eframe::App for App {
                         let section = Rect::from_min_max(pos2(bar.right(), rect.top()), rect.max);
                         ui.scope_builder(UiBuilder::new().max_rect(section), |ui| {
                             let tab = self.sidebar.tab;
+                            ui.spacing_mut().item_spacing.y = 0.0;
                             ui.add_space(8.0);
                             ui.horizontal(|ui| {
                                 ui.add_space(14.0);
@@ -156,10 +191,15 @@ impl eframe::App for App {
                                         .color(MUTED.gamma_multiply(0.75)),
                                 );
                             });
-                            ui.add_space(4.0);
                             // Por ahora solo el explorador tiene contenido; el resto de secciones están vacías.
+                            let selected = self.editor.path();
                             if tab == Tab::Files && self.tree.root().is_some() {
-                                tree_event = self.tree.ui(ui, self.editor.path());
+                                tree_event = self.tree.ui(ui, selected, TreeAction::ALL);
+                            } else if tab == Tab::Tutti {
+                                self.tutti.set_project(self.tree.root());
+                                if let Some(file) = self.tutti.ui(ui) {
+                                    tree_event = Some(TreeEvent::OpenFile(file));
+                                }
                             }
                         });
                     }
@@ -197,7 +237,22 @@ impl eframe::App for App {
         egui::CentralPanel::default()
             .frame(gap(3, 4, 1, bottom))
             .show(ui, |ui| {
-                card(ui, SURFACE, |ui| self.editor.ui(ui, self.tree.root()));
+                card(ui, SURFACE, |ui| {
+                    // El formulario de creación de Tutti es una pestaña más del editor.
+                    let title = self.tutti.form_title();
+                    if title.is_some() && !self.form_tab {
+                        self.editor.show_extra(); // acaba de abrirse: se pone delante
+                    }
+                    self.form_tab = title.is_some();
+                    let shown = self.editor.ui(ui, self.tree.root(), title);
+                    if shown.extra_closed {
+                        self.tutti.cancel_form();
+                    } else if shown.extra_active
+                        && let Some(file) = self.tutti.form_ui(ui)
+                    {
+                        self.editor.open(file);
+                    }
+                });
             });
         resize::handles(ui);
     }

@@ -1,6 +1,6 @@
 use eframe::egui::{self, Image, ImageSource, Rect, Sense, Ui, vec2};
 
-use crate::theme::{ACCENT_BG, LINE};
+use crate::ui::theme::{ACCENT_BG, LINE};
 
 const BAR_WIDTH: f32 = 48.0;
 const BUTTON: f32 = 36.0;
@@ -58,13 +58,13 @@ impl Tab {
 
     fn icon(self) -> ImageSource<'static> {
         match self {
-            Tab::Files => egui::include_image!("../../assets/sidebar/files.svg"),
-            Tab::Tutti => egui::include_image!("../../assets/sidebar/tutti.svg"),
-            Tab::Agents => egui::include_image!("../../assets/sidebar/agents.svg"),
-            Tab::Search => egui::include_image!("../../assets/sidebar/search.svg"),
-            Tab::Git => egui::include_image!("../../assets/sidebar/git.svg"),
-            Tab::Powers => egui::include_image!("../../assets/sidebar/mcp.svg"),
-            Tab::Ai => egui::include_image!("../../assets/sidebar/ai.svg"),
+            Tab::Files => egui::include_image!("../../../assets/sidebar/files.svg"),
+            Tab::Tutti => egui::include_image!("../../../assets/sidebar/tutti.svg"),
+            Tab::Agents => egui::include_image!("../../../assets/sidebar/agents.svg"),
+            Tab::Search => egui::include_image!("../../../assets/sidebar/search.svg"),
+            Tab::Git => egui::include_image!("../../../assets/sidebar/git.svg"),
+            Tab::Powers => egui::include_image!("../../../assets/sidebar/mcp.svg"),
+            Tab::Ai => egui::include_image!("../../../assets/sidebar/ai.svg"),
         }
     }
 }

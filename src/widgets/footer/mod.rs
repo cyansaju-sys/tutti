@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 
-use crate::theme::{ACCENT, DANGER, LINE, MUTED, TEXT, overlay};
+use crate::ui::theme::{ACCENT, DANGER, LINE, MUTED, TEXT, overlay};
 
 pub const HEIGHT: f32 = 24.0;
 

@@ -6,8 +6,11 @@ use eframe::egui::{
     TextEdit, Ui, pos2, vec2,
 };
 
-use crate::icons;
-use crate::theme::{ACCENT, ACCENT_BG, MUTED, TEXT, overlay};
+use crate::ui::glyphs::{
+    chevron, icon_collapse, icon_new_file, icon_new_folder, icon_open_folder, icon_refresh,
+};
+use crate::ui::icons;
+use crate::ui::theme::{ACCENT, ACCENT_BG, MUTED, TEXT, overlay};
 
 const ROW_HEIGHT: f32 = 24.0;
 const INDENT: f32 = 12.0;
@@ -27,6 +30,27 @@ struct Entry {
 pub enum TreeEvent {
     OpenFile(PathBuf),
     OpenFolder,
+}
+
+/// Botones de la cabecera del explorador.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    OpenFolder,
+    Collapse,
+    Refresh,
+    NewFolder,
+    NewFile,
+}
+
+impl Action {
+    /// Todos los botones (explorador de archivos).
+    pub const ALL: &'static [Action] = &[
+        Action::OpenFolder,
+        Action::Collapse,
+        Action::Refresh,
+        Action::NewFolder,
+        Action::NewFile,
+    ];
 }
 
 /// Nombre que se está escribiendo para un archivo o carpeta nuevos (en la raíz del proyecto).
@@ -116,13 +140,18 @@ impl FileTree {
     }
 
     /// Dibuja cabecera y árbol; devuelve lo que haya pedido el usuario.
-    pub fn ui(&mut self, ui: &mut Ui, _selected: Option<&Path>) -> Option<TreeEvent> {
+    pub fn ui(
+        &mut self,
+        ui: &mut Ui,
+        _selected: Option<&Path>,
+        actions: &[Action],
+    ) -> Option<TreeEvent> {
         let root = self.root.clone()?;
         let mut event = None;
         ui.spacing_mut().item_spacing.y = 0.0; // sin hueco entre la cabecera y el árbol
         // Los botones de la cabecera solo se ven con el ratón sobre el explorador (o creando algo).
         let hovered = ui.rect_contains_pointer(ui.max_rect()) || self.creating.is_some();
-        self.header(ui, &root, hovered, &mut event);
+        self.header(ui, &root, hovered, actions, &mut event);
 
         if self.root_open {
             ScrollArea::both()
@@ -147,6 +176,7 @@ impl FileTree {
         ui: &mut Ui,
         root: &Path,
         show_actions: bool,
+        shown: &[Action],
         event: &mut Option<TreeEvent>,
     ) {
         let (rect, _) =
@@ -158,14 +188,17 @@ impl FileTree {
 
         // Botones, de derecha a izquierda.
         let mut x = rect.right() - 8.0;
-        let actions: [(&str, fn(&egui::Painter, Pos2, egui::Color32)); 5] = [
-            ("Abrir otra carpeta", icon_open_folder),
-            ("Contraer carpetas", icon_collapse),
-            ("Actualizar", icon_refresh),
-            ("Nueva carpeta", icon_new_folder),
-            ("Nuevo archivo", icon_new_file),
+        let actions: [(Action, &str, fn(&egui::Painter, Pos2, egui::Color32)); 5] = [
+            (Action::OpenFolder, "Abrir otra carpeta", icon_open_folder),
+            (Action::Collapse, "Contraer carpetas", icon_collapse),
+            (Action::Refresh, "Actualizar", icon_refresh),
+            (Action::NewFolder, "Nueva carpeta", icon_new_folder),
+            (Action::NewFile, "Nuevo archivo", icon_new_file),
         ];
-        for (i, (tip, paint)) in actions.iter().enumerate() {
+        for (i, (action, tip, paint)) in actions.iter().enumerate() {
+            if !shown.contains(action) {
+                continue;
+            }
             let r = Rect::from_center_size(
                 pos2(x - BUTTON / 2.0, rect.center().y),
                 vec2(BUTTON, BUTTON),
@@ -183,19 +216,18 @@ impl FileTree {
             };
             paint(ui.painter(), r.center(), color);
             if response.on_hover_text(*tip).clicked() {
-                match i {
-                    0 => *event = Some(TreeEvent::OpenFolder),
-                    1 => self.expanded.clear(),
-                    2 => self.reload(),
-                    3 | 4 => {
+                match action {
+                    Action::OpenFolder => *event = Some(TreeEvent::OpenFolder),
+                    Action::Collapse => self.expanded.clear(),
+                    Action::Refresh => self.reload(),
+                    Action::NewFolder | Action::NewFile => {
                         self.root_open = true;
                         self.creating = Some(Creating {
-                            is_dir: i == 3,
+                            is_dir: *action == Action::NewFolder,
                             name: String::new(),
                             error: None,
                         });
                     }
-                    _ => {}
                 }
             }
         }
@@ -295,7 +327,7 @@ impl FileTree {
                 Align2::LEFT_TOP,
                 error,
                 FontId::proportional(11.0),
-                crate::theme::DANGER,
+                crate::ui::theme::DANGER,
             );
         }
 
@@ -412,106 +444,4 @@ impl FileTree {
             }
         }
     }
-}
-
-/// Flechita de carpeta (▸ cerrada, ▾ abierta), dibujada con trazos.
-fn chevron(painter: &egui::Painter, c: Pos2, open: bool, color: egui::Color32) {
-    let stroke = Stroke::new(1.3, color);
-    let (a, b, d) = if open {
-        (
-            pos2(c.x - 3.0, c.y - 1.5),
-            pos2(c.x, c.y + 1.5),
-            pos2(c.x + 3.0, c.y - 1.5),
-        )
-    } else {
-        (
-            pos2(c.x - 1.5, c.y - 3.0),
-            pos2(c.x + 1.5, c.y),
-            pos2(c.x - 1.5, c.y + 3.0),
-        )
-    };
-    painter.line_segment([a, b], stroke);
-    painter.line_segment([b, d], stroke);
-}
-
-/// Los iconos de los botones se dibujaron para 16 px; se escalan al tamaño de los de las filas.
-const ICON_SCALE: f32 = ICON / 16.0;
-
-fn sc(x: f32, y: f32) -> egui::Vec2 {
-    vec2(x * ICON_SCALE, y * ICON_SCALE)
-}
-
-fn s(color: egui::Color32) -> Stroke {
-    Stroke::new(1.3, color)
-}
-
-fn plus(p: &egui::Painter, c: Pos2, color: egui::Color32) {
-    p.line_segment([c + sc(-2.5, 0.0), c + sc(2.5, 0.0)], s(color));
-    p.line_segment([c + sc(0.0, -2.5), c + sc(0.0, 2.5)], s(color));
-}
-
-fn icon_new_file(p: &egui::Painter, c: Pos2, color: egui::Color32) {
-    let pts = vec![
-        c + sc(-4.5, -6.0),
-        c + sc(1.5, -6.0),
-        c + sc(5.0, -2.5),
-        c + sc(5.0, 6.0),
-        c + sc(-4.5, 6.0),
-    ];
-    p.add(egui::Shape::closed_line(pts, s(color)));
-    plus(p, c + sc(0.0, 1.5), color);
-}
-
-fn icon_new_folder(p: &egui::Painter, c: Pos2, color: egui::Color32) {
-    let pts = vec![
-        c + sc(-6.5, -4.5),
-        c + sc(-2.5, -4.5),
-        c + sc(-1.0, -2.5),
-        c + sc(6.5, -2.5),
-        c + sc(6.5, 5.0),
-        c + sc(-6.5, 5.0),
-    ];
-    p.add(egui::Shape::closed_line(pts, s(color)));
-    plus(p, c + sc(0.0, 1.5), color);
-}
-
-fn icon_refresh(p: &egui::Painter, c: Pos2, color: egui::Color32) {
-    let r = 5.5 * ICON_SCALE;
-    let pts: Vec<Pos2> = (0..=18)
-        .map(|i| {
-            let a = -0.4 + std::f32::consts::TAU * 0.82 * (i as f32 / 18.0);
-            c + sc(r * a.cos(), r * a.sin())
-        })
-        .collect();
-    let end = *pts.last().unwrap();
-    p.add(egui::Shape::line(pts, s(color)));
-    p.line_segment([end, end + sc(-3.0, -0.5)], s(color));
-    p.line_segment([end, end + sc(0.5, -3.2)], s(color));
-}
-
-fn icon_collapse(p: &egui::Painter, c: Pos2, color: egui::Color32) {
-    // Dos flechas que se juntan hacia el centro.
-    p.line_segment([c + sc(-4.0, -5.0), c + sc(0.0, -1.5)], s(color));
-    p.line_segment([c + sc(0.0, -1.5), c + sc(4.0, -5.0)], s(color));
-    p.line_segment([c + sc(-4.0, 5.0), c + sc(0.0, 1.5)], s(color));
-    p.line_segment([c + sc(0.0, 1.5), c + sc(4.0, 5.0)], s(color));
-}
-
-fn icon_open_folder(p: &egui::Painter, c: Pos2, color: egui::Color32) {
-    let back = vec![
-        c + sc(-6.5, 4.5),
-        c + sc(-6.5, -4.5),
-        c + sc(-2.5, -4.5),
-        c + sc(-1.0, -2.5),
-        c + sc(4.5, -2.5),
-        c + sc(4.5, -0.5),
-    ];
-    p.add(egui::Shape::line(back, s(color)));
-    let front = vec![
-        c + sc(-6.5, 4.5),
-        c + sc(-4.0, -0.5),
-        c + sc(7.0, -0.5),
-        c + sc(4.5, 4.5),
-    ];
-    p.add(egui::Shape::closed_line(front, s(color)));
 }

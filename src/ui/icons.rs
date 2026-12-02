@@ -8,7 +8,7 @@ use eframe::egui::{ImageSource, load::Bytes};
 use include_dir::{Dir, include_dir};
 
 static ICONS: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/assets/icons/mocha");
-const THEME: &str = include_str!("../assets/icons/theme.json");
+const THEME: &str = include_str!("../../assets/icons/theme.json");
 
 /// Carpetas y archivos propios de Tutti y de los agentes, que el tema no asigna.
 const OWN_FOLDERS: [(&str, &str); 11] = [

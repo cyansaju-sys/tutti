@@ -1,6 +1,6 @@
 use eframe::egui::{self, Align2, FontId, Response, Sense, Stroke, Ui, UiKind, vec2};
 
-use crate::theme::{ACCENT, ACCENT_BG, MUTED, TEXT, overlay};
+use crate::ui::theme::{ACCENT, ACCENT_BG, MUTED, TEXT, overlay};
 
 const ROW_HEIGHT: f32 = 24.0;
 

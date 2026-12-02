@@ -10,7 +10,7 @@ use eframe::egui::{
 };
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
-use crate::theme::{ACCENT, ACCENT_BG, DANGER, MUTED, TERMINAL, TERMINAL_BAR, TEXT, overlay};
+use crate::ui::theme::{ACCENT, ACCENT_BG, DANGER, MUTED, TERMINAL, TERMINAL_BAR, TEXT, overlay};
 
 const FONT_SIZE: f32 = 12.0;
 /// Fondo del texto seleccionado.
@@ -224,19 +224,19 @@ impl Terminal {
         let has_selection = self.selected_text().is_some();
         response.context_menu(|ui| {
             ui.set_width(170.0);
-            if has_selection && super::menu::item(ui, "Copiar", None, true).clicked() {
+            if has_selection && crate::widgets::menu::item(ui, "Copiar", None, true).clicked() {
                 if let Some(text) = self.selected_text() {
                     ui.ctx().copy_text(text);
                 }
                 self.selection = None;
             }
-            if super::menu::item(ui, "Pegar", None, true).clicked() {
+            if crate::widgets::menu::item(ui, "Pegar", None, true).clicked() {
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
                 self.focus_next = true;
             }
-            super::menu::separator(ui);
-            if super::menu::item(ui, "Seleccionar todo", None, true).clicked() {
+            crate::widgets::menu::separator(ui);
+            if crate::widgets::menu::item(ui, "Seleccionar todo", None, true).clicked() {
                 self.select_all();
                 self.focus_next = true;
             }
