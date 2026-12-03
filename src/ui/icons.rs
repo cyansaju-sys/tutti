@@ -1,13 +1,43 @@
-//! Iconos de archivos y carpetas del juego «Catppuccin Icons» (MIT; ver assets/icons/NOTICE.md), paleta mocha.
+//! Iconos de archivos y carpetas del juego «Catppuccin Icons» (MIT; ver assets/icons/NOTICE.md), en sus cuatro paletas.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use eframe::egui::{ImageSource, load::Bytes};
 use include_dir::{Dir, include_dir};
 
-static ICONS: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/assets/icons/mocha");
+use crate::ui::theme;
+
+/// Las paletas que se pueden elegir: (id guardado, carpeta). Su nombre es `icons.{id}`.
+pub const FLAVORS: [(&str, &str); 5] = [
+    ("auto", "mocha"),
+    ("latte", "latte"),
+    ("frappe", "frappe"),
+    ("macchiato", "macchiato"),
+    ("mocha", "mocha"),
+];
+
+static LATTE: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/assets/icons/latte");
+static FRAPPE: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/assets/icons/frappe");
+static MACCHIATO: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/assets/icons/macchiato");
+static MOCHA: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/assets/icons/mocha");
+
+/// La paleta que se está pintando (posición en `FLAVORS`).
+static FLAVOR: AtomicUsize = AtomicUsize::new(0);
+
+pub fn flavor() -> usize {
+    FLAVOR.load(Ordering::Relaxed)
+}
+
+pub fn set_flavor(index: usize) {
+    FLAVOR.store(index.min(FLAVORS.len() - 1), Ordering::Relaxed);
+}
+
+pub fn flavor_index(id: &str) -> usize {
+    FLAVORS.iter().position(|f| f.0 == id).unwrap_or(0)
+}
 const THEME: &str = include_str!("../../assets/icons/theme.json");
 
 /// Carpetas y archivos propios de Tutti y de los agentes, que el tema no asigna.
@@ -99,13 +129,37 @@ fn icon_name(file_name: &str, dir: bool, root: bool) -> &'static str {
 
 /// Origen de imagen del icono de un archivo o carpeta (`open` = carpeta desplegada).
 pub fn source(file_name: &str, dir: bool, open: bool, root: bool) -> Option<ImageSource<'static>> {
+    source_in(flavor(), file_name, dir, open, root)
+}
+
+/// Lo mismo con una paleta concreta (las muestras del selector).
+pub fn source_in(
+    flavor: usize,
+    file_name: &str,
+    dir: bool,
+    open: bool,
+    root: bool,
+) -> Option<ImageSource<'static>> {
+    // «auto» sigue al tema: mocha en oscuro y latte en claro.
+    let (id, palette) = FLAVORS[flavor.min(FLAVORS.len() - 1)];
+    let palette = if id == "auto" && theme::is_light() {
+        "latte"
+    } else {
+        palette
+    };
+    let icons: &'static Dir<'static> = match palette {
+        "latte" => &LATTE,
+        "frappe" => &FRAPPE,
+        "macchiato" => &MACCHIATO,
+        _ => &MOCHA,
+    };
     let base = icon_name(file_name, dir, root);
     let file = (open && (dir || root))
-        .then(|| ICONS.get_file(format!("{base}_open.svg")))
+        .then(|| icons.get_file(format!("{base}_open.svg")))
         .flatten()
-        .or_else(|| ICONS.get_file(format!("{base}.svg")))?;
+        .or_else(|| icons.get_file(format!("{base}.svg")))?;
     Some(ImageSource::Bytes {
-        uri: Cow::Owned(format!("bytes://icons/{}", file.path().display())),
+        uri: Cow::Owned(format!("bytes://icons/{palette}/{}", file.path().display())),
         bytes: Bytes::Static(file.contents()),
     })
 }

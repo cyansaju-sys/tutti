@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use super::{Section, slug};
+use super::{Section, slug, steering};
 
 pub enum Input {
     Text(&'static str),
@@ -81,6 +81,15 @@ const HOOK: &[Field] = &[
 
 const STEERING: &[Field] = &[
     field("name", "Nombre", Input::Text("Estándares de la API"), ""),
+    field(
+        "scope",
+        "¿Dónde vale?",
+        Input::Choice(&[
+            ("project", "Este proyecto"),
+            ("global", "Todos mis proyectos"),
+        ]),
+        "",
+    ),
     field(
         "inclusion",
         "¿Cuándo se entrega?",
@@ -165,8 +174,38 @@ pub fn heading(s: Section, dir: &str) -> (&'static str, String) {
 
 /// Nota antes de los botones, si el formulario la lleva.
 pub fn note(s: Section) -> Option<&'static str> {
-    (s == Section::Hooks)
-        .then_some("El hook no se ejecuta hasta que permitas los hooks en este proyecto.")
+    match s {
+        Section::Hooks => {
+            Some("El hook no se ejecuta hasta que permitas los hooks en este proyecto.")
+        }
+        Section::Steering => Some(
+            "Dentro del texto puedes enlazar archivos reales con #[[file:ruta]], #[[file:ruta:12-28]] o #[[folder:ruta]]: se sustituyen por su contenido al entregarlo.",
+        ),
+        _ => None,
+    }
+}
+
+/// La explicación de un campo que cambia con lo elegido.
+pub fn choice_hint(key: &str, value: &str) -> Option<&'static str> {
+    Some(match (key, value) {
+        ("scope", "global") => {
+            "Se guarda en la configuración de Tutti, fuera de cualquier repositorio. Si el proyecto tiene un archivo con el mismo nombre, manda el del proyecto."
+        }
+        ("scope", _) => {
+            "Se guarda en .tutti/steering: se versiona con git y lo comparte el equipo."
+        }
+        ("inclusion", "always") => "Se entrega entero en cada sesión. Es el modo por defecto.",
+        ("inclusion", "fileMatch") => {
+            "Se entrega entero cuando hay cambios en archivos que coinciden con el patrón; si no, solo se lista con su ruta."
+        }
+        ("inclusion", "manual") => {
+            "No se copia: se lista con su ruta para que el agente la lea cuando la menciones."
+        }
+        ("inclusion", "auto") => {
+            "No se copia: se lista con su descripción para que el agente la lea cuando venga al caso."
+        }
+        _ => return None,
+    })
 }
 
 /// Texto del botón que crea.
@@ -180,6 +219,8 @@ pub fn submit_label(s: Section) -> &'static str {
 
 pub struct Form {
     pub section: Section,
+    /// El hook que se está editando: su archivo y posición.
+    pub editing: Option<(PathBuf, usize)>,
     values: HashMap<&'static str, String>,
     pub error: Option<String>,
     /// Ya se intentó crear: los campos que fallan se marcan.
@@ -199,15 +240,72 @@ impl Form {
             }
             Section::Steering => {
                 values.insert("inclusion", "always".to_owned());
+                values.insert("scope", "project".to_owned());
             }
             _ => {}
         }
         Self {
             section,
+            editing: None,
             values,
             error: None,
             tried: false,
             focus_first: true,
+        }
+    }
+
+    /// El formulario relleno con lo que dice un hook, para editarlo.
+    pub fn edit_hook(file: &Path, index: usize) -> Option<Self> {
+        let hook = super::hooks::read(file, index)?;
+        let mut form = Self::new(Section::Hooks);
+        form.editing = Some((file.to_path_buf(), index));
+        let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_owned();
+        for key in ["name", "description", "matcher"] {
+            form.values.insert(key, text(&hook[key]));
+        }
+        if let Some(trigger) = hook["trigger"].as_str() {
+            form.values.insert("trigger", trigger.to_owned());
+        }
+        let action = &hook["action"];
+        let kind = if action["type"] == "command" {
+            "command"
+        } else {
+            "agent"
+        };
+        form.values.insert("action", kind.to_owned());
+        form.values.insert("command", text(&action["command"]));
+        form.values.insert("prompt", text(&action["prompt"]));
+        if let Some(timeout) = hook["timeout"].as_u64() {
+            form.values.insert("timeout", timeout.to_string());
+        }
+        Some(form)
+    }
+
+    pub fn title(&self) -> &'static str {
+        match (self.section, &self.editing) {
+            (Section::Hooks, Some(_)) => "Editar hook",
+            (Section::Hooks, None) => "Nuevo hook",
+            (Section::Steering, _) => "Nuevo steering",
+            _ => "Nueva skill",
+        }
+    }
+
+    pub fn heading(&self, dir: &str) -> (&'static str, String) {
+        if self.editing.is_some() {
+            (
+                "Editar un hook",
+                "Los cambios se guardan en su archivo JSON; el resto de hooks del archivo y su interruptor no se tocan.".to_owned(),
+            )
+        } else {
+            heading(self.section, dir)
+        }
+    }
+
+    pub fn submit_label(&self) -> &'static str {
+        if self.editing.is_some() {
+            "Guardar cambios"
+        } else {
+            submit_label(self.section)
         }
     }
 
@@ -245,6 +343,10 @@ impl Form {
         }
         match self.section {
             Section::Hooks => {
+                let matcher = self.get("matcher").trim();
+                if !matcher.is_empty() && fancy_regex::Regex::new(matcher).is_err() {
+                    return Err(("matcher", "No es una expresión regular válida"));
+                }
                 if self.get("action") == "command" {
                     if self.get("command").trim().is_empty() {
                         return Err(("command", "Escribe el comando"));
@@ -289,7 +391,17 @@ impl Form {
     /// Valida y escribe el archivo nuevo en la carpeta de Tutti; devuelve el archivo creado.
     pub fn create(&self, root: &Path) -> Result<PathBuf, String> {
         self.validate().map_err(|(_, message)| message.to_owned())?;
-        let dir = root.join(self.section.folder());
+        if let Some((file, index)) = &self.editing {
+            super::hooks::replace(file, *index, self.hook_fields())
+                .ok_or("No se pudo leer el hook: revisa su archivo")?;
+            return Ok(file.clone());
+        }
+        // El steering global vive en la configuración de Tutti, fuera de los repositorios.
+        let dir = if self.section == Section::Steering && self.get("scope") == "global" {
+            steering::global_dir().ok_or("No hay carpeta de configuración")?
+        } else {
+            root.join(self.section.folder())
+        };
         let io = |e: std::io::Error| e.to_string();
         let name = self.get("name").trim();
         let id = slug(name);
@@ -313,8 +425,8 @@ impl Form {
         Ok(file)
     }
 
-    /// El archivo JSON de un hook (formato de Kiro): solo lleva los campos que se rellenaron.
-    fn hook_file(&self) -> String {
+    /// Los campos de un hook (formato de Kiro): solo los que se rellenaron.
+    fn hook_fields(&self) -> serde_json::Map<String, serde_json::Value> {
         let mut hook = serde_json::Map::new();
         hook.insert("name".into(), self.get("name").trim().into());
         let description = self.get("description").trim();
@@ -339,6 +451,11 @@ impl Form {
         if command && timeout != 60 {
             hook.insert("timeout".into(), timeout.into());
         }
+        hook
+    }
+
+    fn hook_file(&self) -> String {
+        let mut hook = self.hook_fields();
         hook.insert("enabled".into(), true.into());
         let root = serde_json::json!({ "version": "v1", "hooks": [hook] });
         serde_json::to_string_pretty(&root).unwrap_or_default() + "\n"
@@ -392,6 +509,40 @@ impl Form {
         };
         format!("---\nname: {id}\ndescription: {description}\n---\n{text}")
     }
+}
+
+/// Los tres archivos base (producto, tecnología y estructura), que se entregan siempre.
+const FOUNDATION: [(&str, &str); 3] = [
+    (
+        "product.md",
+        "# Producto\n\n## Propósito\n\n## Usuarios\n\n## Funciones clave\n\n## Objetivos\n",
+    ),
+    (
+        "tech.md",
+        "# Tecnología\n\n## Lenguajes y frameworks\n\n## Librerías y herramientas\n\n## Comandos (ejecutar, probar, compilar)\n\n## Restricciones técnicas\n",
+    ),
+    (
+        "structure.md",
+        "# Estructura\n\n## Organización de archivos\n\n## Convenciones de nombres\n\n## Patrones de importación\n\n## Arquitectura\n",
+    ),
+];
+
+/// Crea los que falten en `steering/` (los que existan no se tocan); devuelve product.md.
+pub fn create_foundation(project: &Path) -> Result<PathBuf, String> {
+    let dir = super::ensure_dir(project, "steering")?;
+    let mut created = false;
+    for (name, body) in FOUNDATION {
+        let file = dir.join(name);
+        if !file.exists() {
+            std::fs::write(file, format!("---\ninclusion: always\n---\n\n{body}"))
+                .map_err(|e| e.to_string())?;
+            created = true;
+        }
+    }
+    if !created {
+        return Err("Los archivos base ya existen".to_owned());
+    }
+    Ok(dir.join("product.md"))
 }
 
 /// Los patrones que escribió el usuario, uno por elemento.

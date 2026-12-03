@@ -1,26 +1,33 @@
-//! Sección Tutti: lo que hay en la carpeta `.tutti` del proyecto (docs, roadmap, specs, hooks, steering, skills)
-//! en un acordeón: solo una sección abierta a la vez; la abierta ocupa el alto que sobra y las demás quedan en su cabecera.
+//! Sección Tutti: lo que hay en la carpeta `.tutti` del proyecto (docs, roadmap, specs, hooks, steering,
+//! skills), los servidores MCP y el AGENTS.md, en un acordeón: solo una sección abierta a la vez; la
+//! abierta ocupa el alto que sobra y las demás quedan en su cabecera.
 
+mod agents;
 mod choice;
 mod form;
+mod mcp;
+mod parts;
+mod roadmap;
+mod sections;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align2, FontId, Image, Key, Pos2, Rect, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui,
-    UiBuilder, pos2, vec2,
+    self, FontId, Image, Pos2, Rect, ScrollArea, Sense, Stroke, TextEdit, Ui, UiBuilder, pos2, vec2,
 };
 
+use crate::functions::tutti::agents_md::{self, Pointer, Source};
 use crate::functions::tutti::forms::{self, Form};
-use crate::functions::tutti::{Data, Row, Section, create_item, plain, read_data, tutti_dir};
+use crate::functions::tutti::roadmap::Roadmap;
+use crate::functions::tutti::{Data, Section, create_spec, ensure_dir, read_data, tutti_dir};
+use crate::ui::dialog::{self, Kind};
 use crate::ui::glyphs::chevron;
-use crate::ui::icons;
-use crate::ui::theme::{ACCENT, ACCENT_BG, MUTED, TEXT, overlay};
+use crate::ui::theme::{ACCENT, ACCENT_BG, MUTED, TEXT};
+use crate::ui::{icons, input};
 
 const HEAD: f32 = 28.0;
-const ROW: f32 = 28.0;
 const ICON: f32 = 14.0;
 const REFRESH: Duration = Duration::from_secs(2);
 
@@ -33,11 +40,12 @@ impl Section {
             Section::Hooks => "Hooks",
             Section::Steering => "Steering",
             Section::Skills => "Skills",
+            Section::Mcp => "Servidores MCP",
             Section::Agents => "Instrucciones para agentes",
         }
     }
 
-    /// Texto del botón «+» (y del botón vacío); las instrucciones para agentes no añaden nada.
+    /// Texto del botón «+»; las instrucciones para agentes no añaden nada.
     fn add_tip(self) -> Option<&'static str> {
         match self {
             Section::Docs => Some("Nuevo documento"),
@@ -46,123 +54,182 @@ impl Section {
             Section::Hooks => Some("Nuevo hook"),
             Section::Steering => Some("Nuevo steering"),
             Section::Skills => Some("Nueva skill"),
+            Section::Mcp => Some("Añadir un servidor MCP"),
             Section::Agents => None,
         }
     }
 }
 
+/// El documento que se está creando.
 struct Creating {
-    section: Section,
+    /// Posición en `DOC_CATEGORIES`.
+    category: usize,
     name: String,
     error: Option<String>,
 }
 
+enum Dialog {
+    /// Nueva spec: lo que se quiere.
+    Spec {
+        text: String,
+        error: Option<String>,
+        fresh: bool,
+    },
+    /// Permitir los hooks del proyecto.
+    Trust,
+}
+
+impl Dialog {
+    fn spec(text: String) -> Self {
+        Dialog::Spec {
+            text,
+            error: None,
+            fresh: true,
+        }
+    }
+}
+
+#[derive(Default)]
 pub struct TuttiView {
     project: Option<PathBuf>,
-    open: Option<Section>,
+    /// Sección abierta; `None` hasta leer la guardada.
+    open: Option<Option<Section>>,
     data: Data,
+    roadmap: Option<Roadmap>,
+    pointer: Option<Pointer>,
+    sources: Vec<Source>,
+    show_sources: bool,
     loaded: Option<Instant>,
-    expanded: HashSet<PathBuf>,
+    /// Categorías y specs desplegadas.
+    expanded: HashSet<String>,
+    /// Fases del roadmap que se abrieron o cerraron (por defecto solo la actual está abierta).
+    toggled: HashSet<usize>,
     creating: Option<Creating>,
-    /// Formulario abierto para crear un hook, un steering o una skill.
+    /// Formulario abierto para un hook, un steering o una skill.
     form: Option<Form>,
     /// Sección cuyo diálogo «¿Cómo quieres crearlo?» está abierto.
     choice: Option<Section>,
-}
-
-impl Default for TuttiView {
-    fn default() -> Self {
-        Self {
-            project: None,
-            open: Self::saved_open(),
-            data: Data::default(),
-            loaded: None,
-            expanded: HashSet::new(),
-            creating: None,
-            form: None,
-            choice: None,
-        }
-    }
+    dialog: Option<Dialog>,
+    mcp: mcp::McpPanel,
+    notices: Vec<(bool, String)>,
+    /// Se ha reescrito algún archivo que puede estar abierto en el editor.
+    changed: bool,
 }
 
 /// Clave con la que la app anterior recordaba la sección abierta.
 const OPEN_KEY: &str = "tutti.tutti.open";
 
+/// El icono de un archivo o carpeta, centrado en `center`.
+fn file_icon(ui: &Ui, name: &str, dir: bool, open: bool, center: Pos2) {
+    if let Some(src) = icons::source(name, dir, open, false) {
+        let size = vec2(ICON, ICON);
+        Image::new(src)
+            .fit_to_exact_size(size)
+            .paint_at(ui, Rect::from_center_size(center, size));
+    }
+}
+
 impl TuttiView {
-    /// La sección abierta la última vez: Documentación si no hay nada guardado; vacío = todas cerradas.
-    fn saved_open() -> Option<Section> {
-        match crate::functions::storage::get(OPEN_KEY) {
-            None => Some(Section::Docs),
-            Some(id) => Section::ALL.into_iter().find(|s| s.id() == id),
-        }
+    /// La abierta la última vez: Documentación si no hay nada guardado; vacío = todas cerradas.
+    fn open_section(&mut self) -> Option<Section> {
+        *self
+            .open
+            .get_or_insert_with(|| match crate::functions::storage::get(OPEN_KEY) {
+                None => Some(Section::Docs),
+                Some(id) => Section::ALL.into_iter().find(|s| s.id() == id),
+            })
     }
 
     fn set_open(&mut self, open: Option<Section>) {
-        self.open = open;
+        self.open = Some(open);
         crate::functions::storage::set(OPEN_KEY, open.map_or("", Section::id));
+        self.loaded = None;
     }
 
     /// Cambia de proyecto (o lo cierra) y vuelve a leer.
     pub fn set_project(&mut self, project: Option<&Path>) {
         if self.project.as_deref() != project {
-            self.project = project.map(Path::to_path_buf);
-            self.expanded.clear();
-            self.creating = None;
-            self.form = None;
-            self.choice = None;
-            self.loaded = None;
+            let mut mcp = std::mem::take(&mut self.mcp);
+            mcp.set_project(project);
+            *self = Self {
+                project: project.map(Path::to_path_buf),
+                open: self.open,
+                mcp,
+                ..Self::default()
+            };
         }
     }
 
-    fn root(&self) -> Option<PathBuf> {
-        self.project.as_deref().map(tutti_dir)
+    /// Avisos (error, texto) pendientes de enseñar.
+    pub fn take_notices(&mut self) -> Vec<(bool, String)> {
+        let mut out = std::mem::take(&mut self.notices);
+        out.append(&mut self.mcp.notices);
+        out
+    }
+
+    /// Si se ha reescrito algún archivo desde la última vez.
+    pub fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
+    }
+
+    fn error(&mut self, text: String) {
+        self.notices.push((true, text));
     }
 
     fn refresh(&mut self) {
-        if let (Some(project), Some(root)) = (self.project.clone(), self.root()) {
-            self.data = read_data(&project, &root);
-            self.loaded = Some(Instant::now());
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        self.data = read_data(&project);
+        self.roadmap = Some(crate::functions::tutti::roadmap::state(&project));
+        self.pointer = Some(agents_md::state(&project));
+        // Contar el contexto puede preguntar a git: solo cuando se ve.
+        if self.open == Some(Some(Section::Agents)) {
+            self.sources = agents_md::sources(&project);
         }
+        self.loaded = Some(Instant::now());
     }
 
     fn count(&self, s: Section) -> Option<usize> {
-        let n = match s {
-            Section::Docs => self
-                .data
-                .docs
-                .iter()
-                .map(|r| if r.is_dir { r.children.len() } else { 1 })
-                .sum(),
-            Section::Specs => self.data.specs.len(),
-            Section::Hooks => self.data.hooks.len(),
-            Section::Steering => self.data.steering.len(),
-            Section::Skills => self.data.skills.len(),
-            Section::Roadmap | Section::Agents => return None,
-        };
-        (s != Section::Docs || n > 0).then_some(n)
+        match s {
+            Section::Docs => Some(self.data.doc_count()).filter(|&n| n > 0),
+            Section::Specs => Some(self.data.specs.len()),
+            Section::Hooks => Some(self.data.hooks.len()),
+            Section::Steering => Some(self.data.steering.len()),
+            Section::Skills => Some(self.data.skills.len()),
+            Section::Roadmap | Section::Mcp | Section::Agents => None,
+        }
     }
 
     /// Dibuja la sección; devuelve el archivo que se debe abrir en el editor.
     pub fn ui(&mut self, ui: &mut Ui) -> Option<PathBuf> {
-        let root = self.root()?;
+        let Some(project) = self.project.clone() else {
+            ui.add_space(8.0);
+            parts::note(
+                ui,
+                "Abre un proyecto para ver su carpeta .tutti",
+                MUTED.get(),
+            );
+            return None;
+        };
         let ctx = ui.ctx().clone();
+        let open = self.open_section();
         if self.loaded.is_none_or(|t| t.elapsed() > REFRESH) {
             self.refresh();
         }
         ctx.request_repaint_after(REFRESH);
 
-        if !root.exists() {
+        // Sin `.tutti` ni `.agents` no hay nada que enseñar: se ofrece crearlo, en medio.
+        if !tutti_dir(&project).exists() {
             let area = ui.available_rect_before_wrap();
             let button = Rect::from_center_size(
                 area.center(),
-                vec2(220.0_f32.min(area.width() - 24.0), 30.0),
+                vec2(220.0_f32.min(area.width() - 24.0), 28.0),
             );
-            let name = root
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            if dashed_button(ui, button, &format!("Crear {name}"), true) {
-                let _ = std::fs::create_dir_all(&root);
+            if parts::filled_button(ui, button, "Crear .tutti") {
+                if let Err(e) = ensure_dir(&project, "") {
+                    self.error(e);
+                }
                 self.refresh();
             }
             return None;
@@ -173,16 +240,15 @@ impl TuttiView {
         let n = Section::ALL.len() as f32;
         let mut y = area.top();
         for s in Section::ALL {
-            let is_open = self.open == Some(s);
-            let height = if is_open {
-                (area.height() - (n - 1.0) * HEAD).max(HEAD)
+            let height = if open == Some(s) {
+                (area.height() - (n - 1.0) * HEAD - 8.0).max(HEAD)
             } else {
                 HEAD
             };
             let rect = Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), height));
             y += height;
             ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
-                self.section(ui, &root, s, rect, &mut opened);
+                self.section(ui, s, rect, &mut opened);
             });
         }
         if let Some(s) = self.choice {
@@ -195,38 +261,124 @@ impl TuttiView {
                 None => {}
             }
         }
+        self.dialogs(&ctx, &mut opened);
+        self.mcp.dialogs(&ctx);
         opened
     }
 
-    fn section(
-        &mut self,
-        ui: &mut Ui,
-        root: &Path,
-        s: Section,
-        rect: Rect,
-        opened: &mut Option<PathBuf>,
-    ) {
-        let is_open = self.open == Some(s);
+    fn dialogs(&mut self, ctx: &egui::Context, opened: &mut Option<PathBuf>) {
+        let (Some(project), Some(open)) = (self.project.clone(), self.dialog.take()) else {
+            return;
+        };
+        self.dialog = match open {
+            Dialog::Trust => {
+                let (mut accept, mut cancel) = (false, false);
+                let closed = dialog::show(
+                    ctx,
+                    "tutti-trust",
+                    400.0,
+                    Some("Permitir hooks"),
+                    |ui| {
+                        dialog::text(
+                            ui,
+                            "Los hooks ejecutan comandos de este repositorio. Actívalos solo si confías en él.",
+                        );
+                        dialog::actions(ui, |ui| {
+                            accept = dialog::button(
+                                ui,
+                                "Permitir hooks en este proyecto",
+                                Kind::Primary,
+                                true,
+                            )
+                            .clicked();
+                            cancel = dialog::button(ui, "Cancelar", Kind::Ghost, true).clicked();
+                        });
+                    },
+                );
+                if accept {
+                    crate::functions::tutti::hooks::set_trusted(&project, true);
+                    self.refresh();
+                }
+                (!accept && !cancel && !closed).then_some(Dialog::Trust)
+            }
+            Dialog::Spec {
+                mut text,
+                mut error,
+                fresh,
+            } => {
+                let (mut create, mut cancel) = (false, false);
+                let closed = dialog::show(ctx, "tutti-spec", 520.0, Some("Nueva spec"), |ui| {
+                    dialog::text(
+                        ui,
+                        "Escribe qué quieres y se lo enviamos al agente: él crea en .tutti/specs la carpeta con los requisitos, el diseño y las tareas.",
+                    );
+                    let response = ui.add(
+                        input::styled(TextEdit::multiline(&mut text).desired_rows(1), "")
+                            .desired_width(f32::INFINITY),
+                    );
+                    if fresh {
+                        response.request_focus();
+                    }
+                    if let Some(error) = &error {
+                        ui.label(
+                            egui::RichText::new(error)
+                                .size(11.0)
+                                .color(crate::ui::theme::DANGER.get()),
+                        );
+                    }
+                    ui.label(
+                        egui::RichText::new(parts::NO_AGENT)
+                            .size(10.0)
+                            .color(MUTED.get()),
+                    );
+                    dialog::actions(ui, |ui| {
+                        dialog::button(ui, "Enviar al agente", Kind::Primary, false);
+                        create = dialog::button(
+                            ui,
+                            "Crear sin agente",
+                            Kind::Ghost,
+                            !text.trim().is_empty(),
+                        )
+                        .clicked();
+                        cancel = dialog::button(ui, "Cancelar", Kind::Ghost, true).clicked();
+                    });
+                });
+                if create {
+                    match create_spec(&project, &text) {
+                        Ok(file) => {
+                            *opened = Some(file);
+                            self.refresh();
+                            return;
+                        }
+                        Err(e) => error = Some(e),
+                    }
+                }
+                (!cancel && !closed).then_some(Dialog::Spec {
+                    text,
+                    error,
+                    fresh: false,
+                })
+            }
+        };
+    }
+
+    fn section(&mut self, ui: &mut Ui, s: Section, rect: Rect, opened: &mut Option<PathBuf>) {
+        let is_open = self.open == Some(Some(s));
         let head = Rect::from_min_size(rect.min, vec2(rect.width(), HEAD));
         let tip = s
             .add_tip()
-            .filter(|_| s != Section::Roadmap || self.data.roadmap.is_none());
+            .filter(|_| s != Section::Roadmap || self.roadmap.as_ref().is_some_and(|r| !r.exists));
         let (toggle, add) = header(ui, head, s, is_open, self.count(s), tip);
         if add {
             self.set_open(Some(s));
             self.refresh();
-            if s == Section::Roadmap {
-                self.create_roadmap(root, opened);
-            } else if forms::has_form(s) {
-                self.creating = None;
-                self.choice = Some(s);
-            } else {
-                self.form = None;
-                self.creating = Some(Creating {
-                    section: s,
-                    name: String::new(),
-                    error: None,
-                });
+            match s {
+                Section::Docs => self.start_doc(),
+                Section::Roadmap => self.create_roadmap(opened),
+                Section::Specs => self.dialog = Some(Dialog::spec(String::new())),
+                Section::Mcp => self.mcp.add(),
+                _ if forms::has_form(s) => self.choice = Some(s),
+                _ => {}
             }
         } else if toggle {
             self.set_open(if is_open { None } else { Some(s) });
@@ -236,218 +388,31 @@ impl TuttiView {
         }
         let body = Rect::from_min_max(pos2(rect.left(), head.bottom()), rect.max);
         ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
+            ui.set_clip_rect(body.intersect(ui.clip_rect()));
             ScrollArea::vertical()
                 .id_salt(("tutti-section", s as u8))
                 .auto_shrink([false, false])
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    if self.creating.as_ref().is_some_and(|c| c.section == s) {
-                        self.create_row(ui, root, opened);
+                    match s {
+                        Section::Docs => self.docs_body(ui, opened),
+                        Section::Roadmap => self.roadmap_body(ui, opened),
+                        Section::Specs => self.specs_body(ui, opened),
+                        Section::Hooks => self.hooks_body(ui, opened),
+                        Section::Steering => self.steering_body(ui, opened),
+                        Section::Skills => self.skills_body(ui, opened),
+                        Section::Mcp => self.mcp.body(ui),
+                        Section::Agents => self.agents_body(ui, opened),
                     }
-
-                    self.body(ui, s, opened);
                     ui.add_space(8.0);
                 });
         });
     }
 
-    fn body(&mut self, ui: &mut Ui, s: Section, opened: &mut Option<PathBuf>) {
-        let creating_here = self.creating.as_ref().is_some_and(|c| c.section == s)
-            || self.form.as_ref().is_some_and(|f| f.section == s);
-        match s {
-            Section::Agents => self.agents_body(ui, opened),
-            Section::Roadmap => {
-                if let Some(path) = self.data.roadmap.clone() {
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    if self
-                        .row(ui, &plain(name, path, false), 20.0, false)
-                        .clicked()
-                    {
-                        *opened = self.data.roadmap.clone();
-                    }
-                } else if !creating_here {
-                    Self::empty_note(ui);
-                }
-            }
-            _ => {
-                let rows = match s {
-                    Section::Docs => self.data.docs.clone(),
-                    Section::Specs => self.data.specs.clone(),
-                    Section::Hooks => self.data.hooks.clone(),
-                    Section::Steering => self.data.steering.clone(),
-                    _ => self.data.skills.clone(),
-                };
-                for r in &rows {
-                    self.tree_row(ui, r, 0, opened);
-                }
-                if rows.is_empty() && !creating_here {
-                    Self::empty_note(ui);
-                }
-            }
-        }
-    }
-
-    fn tree_row(&mut self, ui: &mut Ui, r: &Row, depth: usize, opened: &mut Option<PathBuf>) {
-        let group = !r.children.is_empty();
-        let open = self.expanded.contains(&r.path);
-        let left = 12.0 + depth as f32 * 16.0;
-        let resp = self.row(ui, r, left + if group { 0.0 } else { 8.0 }, group);
-        if group {
-            // la flecha va dentro de `row`; aquí solo se plega
-            if resp.clicked() && !self.expanded.remove(&r.path) {
-                self.expanded.insert(r.path.clone());
-            }
-            if open {
-                for c in &r.children {
-                    self.tree_row(ui, c, depth + 1, opened);
-                }
-            }
-        } else if resp.clicked() {
-            *opened = Some(r.target.clone());
-        }
-    }
-
-    /// Una fila de la sección: icono, nombre y etiqueta a la derecha. Con `group` lleva flecha.
-    fn row(&self, ui: &mut Ui, r: &Row, left: f32, group: bool) -> egui::Response {
-        let (slot, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-        if resp.hovered() {
-            ui.painter().rect_filled(slot, 4.0, ACCENT_BG);
-        }
-        let cy = slot.center().y;
-        let mut x = slot.left() + left;
-        if group {
-            chevron(
-                ui.painter(),
-                pos2(x + 7.0, cy),
-                self.expanded.contains(&r.path),
-                MUTED,
-            );
-            x += 16.0;
-        }
-        let open = group && self.expanded.contains(&r.path);
-        if !group || !r.name.is_empty() {
-            if let Some(src) = icons::source(&r.name, r.is_dir, open, false) {
-                Image::new(src)
-                    .fit_to_exact_size(vec2(ICON, ICON))
-                    .paint_at(
-                        ui,
-                        Rect::from_min_size(pos2(x, cy - ICON / 2.0), vec2(ICON, ICON)),
-                    );
-            }
-        }
-        x += ICON + 6.0;
-        let mut right = slot.right() - 8.0;
-        if let Some(badge) = &r.badge {
-            let g = ui
-                .painter()
-                .layout_no_wrap(badge.clone(), FontId::proportional(9.0), MUTED);
-            let pill = Rect::from_center_size(
-                pos2(right - (g.size().x + 12.0) / 2.0, cy),
-                vec2(g.size().x + 12.0, 15.0),
-            );
-            ui.painter().rect_filled(pill, 4.0, overlay(18));
-            ui.painter()
-                .galley(pill.center() - g.size() / 2.0, g, MUTED);
-            right = pill.left() - 6.0;
-        }
-        let color = if r.error {
-            crate::ui::theme::DANGER
-        } else {
-            TEXT
-        };
-        let galley = ui.painter().layout(
-            r.name.clone(),
-            FontId::proportional(12.0),
-            color,
-            (right - x).max(10.0),
-        );
-        // El texto se recorta al hueco que queda, para no pisar la etiqueta.
-        let clip = Rect::from_min_max(pos2(x, slot.top()), pos2(right, slot.bottom()));
-        ui.painter_at(clip)
-            .galley(pos2(x, cy - galley.size().y / 2.0), galley, color);
-        resp.on_hover_text(r.path.display().to_string())
-    }
-
-    /// Lo que se ve en una sección sin nada todavía.
-    fn empty_note(ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.add_space(14.0);
-            ui.label(egui::RichText::new("Vacío").size(11.0).color(MUTED));
-        });
-    }
-
-    fn agents_body(&mut self, ui: &mut Ui, opened: &mut Option<PathBuf>) {
-        let (status, file) = match &self.data.agents_md {
-            None => ("AGENTS.md no existe", None),
-            Some((f, false)) => ("AGENTS.md no apunta a .tutti", Some(f.clone())),
-            Some((f, true)) => ("AGENTS.md apunta a .tutti", Some(f.clone())),
-        };
-        ui.horizontal_wrapped(|ui| {
-            ui.add_space(8.0);
-            ui.label(
-                egui::RichText::new(
-                    "El archivo AGENTS.md: lo primero que leen los agentes de tu proyecto. Aquí apunta a .tutti para que sepan dónde está el resto.",
-                )
-                .size(11.0)
-                .color(MUTED),
-            );
-        });
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.add_space(8.0);
-            let ok = file.is_some() && status.contains("apunta a");
-            ui.label(egui::RichText::new(status).size(11.0).color(
-                if ok && !status.contains("no apunta") {
-                    ACCENT
-                } else {
-                    TEXT
-                },
-            ));
-        });
-        if let Some(file) = file {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.add_space(8.0);
-                if ui
-                    .add(
-                        egui::Label::new(
-                            egui::RichText::new("Abrir AGENTS.md")
-                                .size(11.0)
-                                .color(MUTED)
-                                .underline(),
-                        )
-                        .sense(Sense::click()),
-                    )
-                    .clicked()
-                {
-                    *opened = Some(file);
-                }
-            });
-        }
-    }
-
-    fn create_roadmap(&mut self, root: &Path, opened: &mut Option<PathBuf>) {
-        let file = root.join("roadmap.md");
-        if !file.exists() {
-            let _ = std::fs::create_dir_all(root);
-            let template = "# Roadmap\n\nUna fase por «##»; cada ítem es una spec. Empiézalo con su `nombre-del-cambio` (la carpeta en .tutti/specs) para vincularlo.\n\n## Fase 1 — Base\n\n- [ ] `primer-cambio` — qué entrega\n- [ ] `segundo-cambio` — qué entrega\n\n## Fase 2 — \n\n- [ ] \n";
-            let _ = std::fs::write(&file, template);
-        }
-        self.refresh();
-        *opened = Some(file);
-    }
-
     /// Título de la pestaña del formulario abierto, si lo hay.
     pub fn form_title(&self) -> Option<&'static str> {
-        self.form.as_ref().map(|f| match f.section {
-            Section::Hooks => "Nuevo hook",
-            Section::Steering => "Nuevo steering",
-            _ => "Nueva skill",
-        })
+        self.form.as_ref().map(Form::title)
     }
 
     /// Cierra el formulario sin crear nada.
@@ -455,96 +420,45 @@ impl TuttiView {
         self.form = None;
     }
 
-    /// El formulario de creación (hook, steering o skill), a pantalla completa; devuelve el archivo creado.
+    /// El formulario (hook, steering o skill) en la zona del editor; devuelve el archivo creado.
     pub fn form_ui(&mut self, ui: &mut Ui) -> Option<PathBuf> {
-        let root = self.root()?;
-        let dir = root
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let project = self.project.clone()?;
+        let dir = crate::functions::tutti::dir_name(&project);
         let f = self.form.as_mut()?;
-        match form::show(ui, f, &dir) {
-            form::Outcome::Editing => None,
+        let result = match form::show(ui, f, dir) {
+            form::Outcome::Editing => return None,
             form::Outcome::Cancel => {
                 self.form = None;
-                None
+                return None;
             }
             form::Outcome::Submit => {
                 f.tried = true;
-                match f.create(&root) {
-                    Ok(file) => {
-                        self.form = None;
-                        self.refresh();
-                        Some(file)
-                    }
-                    Err(e) => {
-                        f.error = Some(e);
-                        None
-                    }
+                if f.problem().is_some() {
+                    return None;
                 }
-            }
-        }
-    }
-
-    /// Fila con el campo de texto para el nombre de lo nuevo.
-    fn create_row(&mut self, ui: &mut Ui, root: &Path, opened: &mut Option<PathBuf>) {
-        let Some(c) = self.creating.as_mut() else {
-            return;
-        };
-        let (slot, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
-        let input = Rect::from_min_max(
-            pos2(slot.left() + 12.0, slot.top() + 2.0),
-            pos2(slot.right() - 4.0, slot.bottom() - 2.0),
-        );
-        let response = ui.put(
-            input,
-            TextEdit::singleline(&mut c.name)
-                .id(ui.scope_id().with("tutti-create"))
-                .hint_text(if c.section == Section::Skills {
-                    "Nombre de la skill"
+                // El steering global no toca el proyecto; lo demás crea `.tutti` la primera vez.
+                let global = f.section == Section::Steering && f.get("scope") == "global";
+                let ready = if global || f.editing.is_some() {
+                    Ok(tutti_dir(&project))
                 } else {
-                    "Nombre del archivo"
-                })
-                .font(FontId::proportional(12.0))
-                .text_color(TEXT)
-                .frame(egui::Frame::NONE.fill(overlay(20)).corner_radius(3.0))
-                .margin(egui::Margin::symmetric(6, 1)),
-        );
-        if !response.has_focus() && !response.lost_focus() {
-            response.request_focus();
-        }
-        if let Some(error) = &c.error {
-            ui.painter().text(
-                pos2(input.left(), slot.bottom() + 2.0),
-                Align2::LEFT_TOP,
-                error,
-                FontId::proportional(11.0),
-                crate::ui::theme::DANGER,
-            );
-        }
-        let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-        let escape = ui.input(|i| i.key_pressed(Key::Escape));
-        if escape || (response.lost_focus() && !enter) {
-            self.creating = None;
-            return;
-        }
-        if !enter {
-            return;
-        }
-        let name = c.name.trim().to_owned();
-        if name.is_empty() {
-            self.creating = None;
-            return;
-        }
-        match create_item(root, c.section, &name) {
+                    ensure_dir(&project, "")
+                };
+                ready.and_then(|root| f.create(&root))
+            }
+            form::Outcome::Foundation => forms::create_foundation(&project),
+        };
+        match result {
             Ok(file) => {
-                self.creating = None;
+                self.form = None;
+                self.changed = true;
                 self.refresh();
-                *opened = Some(file);
+                Some(file)
             }
             Err(e) => {
-                c.error = Some(e);
-                response.request_focus();
+                if let Some(f) = &mut self.form {
+                    f.error = Some(e);
+                }
+                None
             }
         }
     }
@@ -573,10 +487,10 @@ fn header(
             Sense::click(),
         );
         let color = if resp.hovered() {
-            ui.painter().rect_filled(r, 6.0, ACCENT_BG);
-            ACCENT
+            ui.painter().rect_filled(r, 6.0, ACCENT_BG.get());
+            ACCENT.get()
         } else {
-            MUTED
+            MUTED.get()
         };
         let c = r.center();
         let stroke = Stroke::new(1.3, color);
@@ -592,69 +506,42 @@ fn header(
         ui.scope_id().with(("tutti-head", s as u8)),
         Sense::click(),
     );
-    let color = if resp.hovered() { ACCENT } else { TEXT };
+    let color = if resp.hovered() {
+        ACCENT.get()
+    } else {
+        TEXT.get()
+    };
     chevron(
         ui.painter(),
         pos2(rect.left() + 10.0, rect.center().y),
         open,
-        if resp.hovered() { ACCENT } else { MUTED },
+        if resp.hovered() {
+            ACCENT.get()
+        } else {
+            MUTED.get()
+        },
     );
-    let galley =
-        ui.painter()
-            .layout_no_wrap(s.title().to_owned(), FontId::proportional(12.0), color);
     let tx = rect.left() + 22.0;
+    let number = count.map(|n| {
+        ui.painter()
+            .layout_no_wrap(n.to_string(), FontId::proportional(10.0), ACCENT.get())
+    });
+    let reserved = number.as_ref().map_or(0.0, |g| g.size().x + 20.0);
+    let galley = parts::elided(ui, s.title(), 12.0, color, right - tx - reserved);
     let ty = rect.center().y - galley.size().y / 2.0;
     let width = galley.size().x;
     ui.painter().galley(pos2(tx, ty), galley.clone(), color);
     // Falso negrita, como el título del explorador.
     ui.painter().galley(pos2(tx + 0.5, ty), galley, color);
-    if let Some(n) = count {
-        let g = ui
-            .painter()
-            .layout_no_wrap(n.to_string(), FontId::proportional(10.0), ACCENT);
+    if let Some(g) = number {
         let pill = Rect::from_min_size(
             pos2(tx + width + 6.0, rect.center().y - 8.0),
             vec2(g.size().x + 14.0, 16.0),
         );
         ui.painter()
-            .rect_filled(pill, 8.0, ACCENT.gamma_multiply(0.25));
+            .rect_filled(pill, 8.0, ACCENT.get().gamma_multiply(0.25));
         ui.painter()
-            .galley(pill.center() - g.size() / 2.0, g, ACCENT);
+            .galley(pill.center() - g.size() / 2.0, g, ACCENT.get());
     }
     (resp.clicked(), add_clicked)
-}
-
-/// Botón de borde discontinuo (lo que hay donde todavía no hay nada). Devuelve si se pulsó.
-fn dashed_button(ui: &mut Ui, rect: Rect, text: &str, enabled: bool) -> bool {
-    let resp = ui.interact(
-        rect,
-        ui.scope_id().with(("tutti-dashed", text)),
-        Sense::click(),
-    );
-    let hovered = resp.hovered() && enabled;
-    let (border, fg) = if hovered {
-        (ACCENT, ACCENT)
-    } else {
-        (crate::ui::theme::LINE, MUTED)
-    };
-    if hovered {
-        ui.painter().rect_filled(rect, 6.0, ACCENT_BG);
-    }
-    let pts: Vec<Pos2> = vec![
-        rect.left_top(),
-        rect.right_top(),
-        rect.right_bottom(),
-        rect.left_bottom(),
-        rect.left_top(),
-    ];
-    ui.painter()
-        .extend(Shape::dashed_line(&pts, Stroke::new(1.0, border), 4.0, 3.0));
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        text,
-        FontId::proportional(12.0),
-        fg,
-    );
-    resp.clicked()
 }

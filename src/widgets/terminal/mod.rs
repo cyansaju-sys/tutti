@@ -1,6 +1,6 @@
 use std::io::{Read, Write};
 use std::num::NonZeroU16;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -10,14 +10,17 @@ use eframe::egui::{
 };
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
+use crate::functions::prefs;
+use crate::functions::problems::Problem;
+use crate::ui::palette;
+use crate::ui::theme;
 use crate::ui::theme::{ACCENT, ACCENT_BG, DANGER, MUTED, TERMINAL, TERMINAL_BAR, TEXT, overlay};
 
 const FONT_SIZE: f32 = 12.0;
-/// Fondo del texto seleccionado.
-const SELECTION: Color32 = Color32::from_rgb(0x2b, 0x3a, 0x52);
 const SCROLLBACK: usize = 5000;
 const HEADER_HEIGHT: f32 = 38.0;
 const LIST_WIDTH: f32 = 150.0;
+const LIST_MIN_WIDTH: f32 = 100.0;
 const ROW_HEIGHT: f32 = 26.0;
 
 /// Una sesión de shell: un pty, un emulador de terminal (vt100) y un hilo que lee la salida.
@@ -48,16 +51,7 @@ impl Terminal {
             .openpty(size)
             .map_err(|e| e.to_string())?;
 
-        let shell = std::env::var("SHELL")
-            .ok()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| {
-                if cfg!(windows) {
-                    "cmd.exe".into()
-                } else {
-                    "/bin/sh".into()
-                }
-            });
+        let shell = prefs::shell();
         let shell_name = Path::new(&shell)
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -176,10 +170,16 @@ impl Terminal {
         }
     }
 
+    fn id(&self) -> Id {
+        Id::unique(("term", self.title.as_str()))
+    }
+
     /// Dibuja la terminal en todo el espacio disponible y le pasa el teclado si tiene el foco.
     pub fn ui(&mut self, ui: &mut Ui) {
         let font = FontId::monospace(FONT_SIZE);
-        let probe = ui.painter().layout_no_wrap("M".into(), font.clone(), TEXT);
+        let probe = ui
+            .painter()
+            .layout_no_wrap("M".into(), font.clone(), TEXT.get());
         let (cell_w, cell_h) = (probe.size().x, probe.size().y.ceil());
 
         // Se reserva todo el espacio: así el panel recuerda la altura a la que se estira.
@@ -193,7 +193,7 @@ impl Terminal {
         // Sin el borde superior ni el inferior: ahí está el tirador que ajusta la altura del panel.
         let response = ui.interact(
             outer.shrink2(vec2(0.0, 5.0)),
-            Id::unique(("term", self.title.as_str())),
+            self.id(),
             Sense::click_and_drag(),
         );
         if response.clicked() || response.drag_started() || self.focus_next {
@@ -292,7 +292,7 @@ impl Terminal {
                     return;
                 };
                 let rect = Rect::from_min_max(at(row, start), at(row, end) + vec2(0.0, cell_h));
-                if bg != TERMINAL {
+                if bg != TERMINAL.get() {
                     painter.rect_filled(rect, 0.0, bg);
                 }
                 if !run.trim().is_empty() {
@@ -316,7 +316,11 @@ impl Terminal {
                 let mut fg = convert(cell.fgcolor(), true);
                 let mut bg = convert(cell.bgcolor(), false);
                 if cell.bold() && matches!(cell.fgcolor(), vt100::Color::Default) {
-                    fg = Color32::WHITE;
+                    fg = if theme::is_light() {
+                        TEXT.get()
+                    } else {
+                        Color32::WHITE
+                    };
                 }
                 if cell.dim() {
                     fg = fg.gamma_multiply(0.6);
@@ -327,7 +331,7 @@ impl Terminal {
                 if let Some((a, b)) = selection {
                     let (start, end) = if a <= b { (a, b) } else { (b, a) };
                     if (row, col) >= start && (row, col) <= end {
-                        bg = SELECTION;
+                        bg = palette::current().selection;
                     }
                 }
                 let style = (fg, bg, cell.underline());
@@ -368,11 +372,16 @@ impl Terminal {
                     .request_repaint_after(std::time::Duration::from_millis(265));
                 if blink {
                     let bar = Rect::from_min_size(origin + vec2(0.0, 1.0), vec2(2.0, cell_h - 2.0));
-                    painter.rect_filled(bar, 0.0, ACCENT);
+                    painter.rect_filled(bar, 0.0, ACCENT.get());
                 }
             } else {
                 let r = Rect::from_min_size(origin, vec2(cell_w, cell_h));
-                painter.rect_stroke(r, 0.0, Stroke::new(1.0, MUTED), egui::StrokeKind::Inside);
+                painter.rect_stroke(
+                    r,
+                    0.0,
+                    Stroke::new(1.0, MUTED.get()),
+                    egui::StrokeKind::Inside,
+                );
             }
         }
         if scrolled {
@@ -381,7 +390,7 @@ impl Terminal {
                 Align2::RIGHT_TOP,
                 "↑ historial",
                 FontId::proportional(11.0),
-                MUTED,
+                MUTED.get(),
             );
         }
     }
@@ -528,9 +537,9 @@ fn convert(color: vt100::Color, foreground: bool) -> Color32 {
     match color {
         vt100::Color::Default => {
             if foreground {
-                TEXT
+                TEXT.get()
             } else {
-                TERMINAL
+                TERMINAL.get()
             }
         }
         vt100::Color::Rgb(r, g, b) => Color32::from_rgb(r, g, b),
@@ -557,9 +566,33 @@ fn indexed(i: u8) -> Color32 {
         (0x70, 0xdc, 0xc8),
         (0xe6, 0xe8, 0xef),
     ];
+    // Los 16 básicos del tema claro de la app anterior.
+    const ANSI_LIGHT: [(u8, u8, u8); 16] = [
+        (0x27, 0x2c, 0x3b),
+        (0xc9, 0x2c, 0x47),
+        (0x17, 0x80, 0x3f),
+        (0x8f, 0x5f, 0x00),
+        (0x1f, 0x5f, 0xd1),
+        (0x82, 0x50, 0xdf),
+        (0x0f, 0x7f, 0x6f),
+        (0x64, 0x6a, 0x80),
+        (0x64, 0x6a, 0x80),
+        (0xe0, 0x45, 0x5f),
+        (0x1f, 0x9a, 0x4d),
+        (0xa8, 0x70, 0x00),
+        (0x3a, 0x74, 0xe0),
+        (0x9a, 0x66, 0xea),
+        (0x1a, 0x98, 0x86),
+        (0x8a, 0x90, 0xa6),
+    ];
     match i {
         0..=15 => {
-            let (r, g, b) = ANSI[i as usize];
+            let table = if theme::is_light() {
+                &ANSI_LIGHT
+            } else {
+                &ANSI
+            };
+            let (r, g, b) = table[i as usize];
             Color32::from_rgb(r, g, b)
         }
         16..=231 => {
@@ -574,6 +607,36 @@ fn indexed(i: u8) -> Color32 {
     }
 }
 
+/// La lista de problemas; pulsar uno devuelve su archivo.
+fn problem_list(ui: &mut Ui, rect: Rect, cwd: &Path, problems: &[Problem]) -> Option<PathBuf> {
+    let mut opened = None;
+    ui.scope_builder(UiBuilder::new().max_rect(rect.shrink(6.0)), |ui| {
+        if problems.is_empty() {
+            ui.label(
+                egui::RichText::new("No hay problemas en el proyecto.")
+                    .size(11.0)
+                    .color(MUTED.get()),
+            );
+            return;
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("problems")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for p in problems {
+                    let file = p.path.strip_prefix(cwd).unwrap_or(&p.path).display();
+                    let line = p.line.map(|n| format!(" [Ln {n}]")).unwrap_or_default();
+                    let kind = if p.warning { "Aviso" } else { "Error" };
+                    let text = format!("{kind} · {file} — {}{line}", p.message);
+                    if crate::widgets::menu::item(ui, &text, None, true).clicked() {
+                        opened = Some(p.path.clone());
+                    }
+                }
+            });
+    });
+    opened
+}
+
 /// Panel inferior con varias terminales en pestañas.
 #[derive(Default)]
 pub struct Terminals {
@@ -583,7 +646,11 @@ pub struct Terminals {
     pub open: bool,
     /// Panel maximizado (ocupa todo el alto de la zona de trabajo).
     pub maximized: bool,
+    /// Ancho de la lista de terminales elegido arrastrando su borde.
+    list_width: Option<f32>,
     error: Option<String>,
+    /// Se está viendo la pestaña «Problemas» en vez de la terminal.
+    show_problems: bool,
 }
 
 impl Terminals {
@@ -595,6 +662,7 @@ impl Terminals {
                 self.active = self.items.len() - 1;
                 self.open = true;
                 self.error = None;
+                self.show_problems = false;
             }
             Err(e) => {
                 self.error = Some(format!("No se pudo abrir la terminal: {e}"));
@@ -605,16 +673,51 @@ impl Terminals {
 
     /// Muestra u oculta el panel; las sesiones siguen vivas mientras está oculto.
     pub fn toggle(&mut self, ctx: &egui::Context, cwd: &Path) {
-        if self.open {
+        if self.open && !self.show_problems {
             self.open = false;
         } else if self.items.is_empty() {
             self.add(ctx, cwd);
         } else {
             self.open = true;
+            self.show_problems = false;
         }
     }
 
-    pub fn ui(&mut self, ui: &mut Ui, cwd: &Path) {
+    /// Cierra todas las sesiones (al soltarlas se mata su proceso) y el panel.
+    pub fn close_all(&mut self) {
+        self.items.clear();
+        self.active = 0;
+        self.open = false;
+    }
+
+    /// ¿Hay alguna sesión abierta?
+    pub fn any(&self) -> bool {
+        !self.items.is_empty()
+    }
+
+    /// Abre la pestaña «Problemas»; si ya se ve, vuelve a la terminal o cierra el panel.
+    pub fn toggle_problems(&mut self) {
+        if self.open && self.show_problems {
+            self.show_problems = false;
+            self.open = !self.items.is_empty();
+        } else {
+            self.show_problems = true;
+            self.open = true;
+        }
+    }
+
+    /// ¿El teclado lo tiene la terminal que se ve?
+    pub fn has_focus(&self, ctx: &egui::Context) -> bool {
+        self.open
+            && !self.show_problems
+            && self
+                .items
+                .get(self.active)
+                .is_some_and(|t| ctx.memory(|m| m.has_focus(t.id())))
+    }
+
+    /// Devuelve el archivo del problema pulsado.
+    pub fn ui(&mut self, ui: &mut Ui, cwd: &Path, problems: &[Problem]) -> Option<PathBuf> {
         // Las sesiones cuyo shell terminó se cierran solas; si fue con error, se avisa.
         let mut i = 0;
         while i < self.items.len() {
@@ -634,9 +737,9 @@ impl Terminals {
             }
         }
         self.active = self.active.min(self.items.len().saturating_sub(1));
-        if self.items.is_empty() && self.error.is_none() {
+        if self.items.is_empty() && self.error.is_none() && !self.show_problems {
             self.open = false;
-            return;
+            return None;
         }
 
         let (full, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
@@ -651,13 +754,19 @@ impl Terminals {
                 sw: 0,
                 se: 0,
             },
-            TERMINAL_BAR,
+            TERMINAL_BAR.get(),
         );
         self.header(ui, header, cwd);
+        if self.show_problems {
+            return problem_list(ui, body, cwd, problems);
+        }
 
         // Con más de una terminal aparece la lista a la derecha, como en VS Code.
         let list_width = if self.items.len() > 1 {
-            LIST_WIDTH
+            let max = (body.width() / 2.0).max(LIST_MIN_WIDTH);
+            self.list_width
+                .unwrap_or(LIST_WIDTH)
+                .clamp(LIST_MIN_WIDTH, max)
         } else {
             0.0
         };
@@ -674,12 +783,28 @@ impl Terminals {
                 Align2::LEFT_TOP,
                 error,
                 FontId::proportional(12.0),
-                DANGER,
+                DANGER.get(),
             );
         }
         if let Some(t) = self.items.get_mut(self.active) {
             ui.scope_builder(UiBuilder::new().max_rect(term_rect), |ui| t.ui(ui));
         }
+
+        // Va al final para quedar por encima de la terminal y de la lista.
+        if list_width > 0.0 {
+            let edge = Rect::from_center_size(
+                pos2(term_rect.right(), body.center().y),
+                vec2(6.0, body.height()),
+            );
+            let response = ui.interact(edge, Id::unique("term-list-resize"), Sense::drag());
+            if response.hovered() || response.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            if let Some(pointer) = response.interact_pointer_pos() {
+                self.list_width = Some(body.right() - pointer.x);
+            }
+        }
+        None
     }
 
     /// Cabecera: «Problemas | Terminal» a la izquierda; shell activo, «+» y cerrar a la derecha.
@@ -691,11 +816,11 @@ impl Terminals {
             Stroke::new(1.0, overlay(36)),
         );
 
-        // Selector de pestañas del panel (solo «Terminal» tiene contenido por ahora).
+        // Selector de pestañas del panel.
         let font = FontId::proportional(12.0);
         let measure = |ui: &Ui, text: &str| {
             ui.painter()
-                .layout_no_wrap(text.to_owned(), font.clone(), TEXT)
+                .layout_no_wrap(text.to_owned(), font.clone(), TEXT.get())
                 .size()
                 .x
         };
@@ -718,21 +843,36 @@ impl Terminals {
             problems.right_top() + vec2(0.0, 0.0),
             vec2(w_terminal, 22.0),
         );
-        ui.painter().rect_filled(terminal, 4.0, ACCENT_BG);
-        ui.painter().text(
-            problems.center(),
-            Align2::CENTER_CENTER,
-            "Problemas",
-            font.clone(),
-            MUTED,
-        );
-        ui.painter().text(
-            terminal.center(),
-            Align2::CENTER_CENTER,
-            "Terminal",
-            font.clone(),
-            TEXT,
-        );
+        let mut pick = None;
+        for (area, label, is_problems) in
+            [(problems, "Problemas", true), (terminal, "Terminal", false)]
+        {
+            let response = ui.interact(area, Id::unique(("panel-tab", label)), Sense::click());
+            let active = self.show_problems == is_problems;
+            if active {
+                ui.painter().rect_filled(area, 4.0, ACCENT_BG.get());
+            }
+            ui.painter().text(
+                area.center(),
+                Align2::CENTER_CENTER,
+                label,
+                font.clone(),
+                if active || response.hovered() {
+                    TEXT.get()
+                } else {
+                    MUTED.get()
+                },
+            );
+            if response.clicked() {
+                pick = Some(is_problems);
+            }
+        }
+        match pick {
+            Some(true) => self.show_problems = true,
+            Some(false) if self.items.is_empty() => self.add(ui.ctx(), cwd),
+            Some(false) => self.show_problems = false,
+            None => {}
+        }
 
         // Acciones a la derecha, de fuera adentro.
         let x = std::cell::Cell::new(rect.right() - 10.0);
@@ -744,9 +884,9 @@ impl Terminals {
                 let response = ui.interact(r, Id::unique(("term-header", id)), Sense::click());
                 let color = if response.hovered() {
                     ui.painter().rect_filled(r, 4.0, overlay(26));
-                    TEXT
+                    TEXT.get()
                 } else {
-                    MUTED
+                    MUTED.get()
                 };
                 paint(ui.painter(), r.center(), color);
                 response.on_hover_text(tip).clicked()
@@ -821,15 +961,21 @@ impl Terminals {
             self.add(ui.ctx(), cwd);
         }
         if let Some(t) = self.items.get(self.active) {
-            let label = ui.painter().layout_no_wrap(t.shell.clone(), font, TEXT);
+            let label = ui
+                .painter()
+                .layout_no_wrap(t.shell.clone(), font, TEXT.get());
             let right = x.get() - 2.0;
             let left = right - label.size().x;
             ui.painter().galley(
                 pos2(left, rect.center().y - label.size().y / 2.0),
                 label,
-                TEXT,
+                TEXT.get(),
             );
-            terminal_icon(ui.painter(), pos2(left - 14.0, rect.center().y), MUTED);
+            terminal_icon(
+                ui.painter(),
+                pos2(left - 14.0, rect.center().y),
+                MUTED.get(),
+            );
         }
     }
 
@@ -846,23 +992,38 @@ impl Terminals {
             );
             let response = ui.interact(row, Id::unique(("term-row", i)), Sense::click());
             if i == self.active {
-                ui.painter().rect_filled(row, 0.0, ACCENT_BG);
+                ui.painter().rect_filled(row, 0.0, ACCENT_BG.get());
             } else if response.hovered() {
                 ui.painter().rect_filled(row, 0.0, overlay(15));
             }
-            terminal_icon(ui.painter(), pos2(row.left() + 16.0, row.center().y), MUTED);
+            terminal_icon(
+                ui.painter(),
+                pos2(row.left() + 16.0, row.center().y),
+                MUTED.get(),
+            );
             ui.painter().text(
                 pos2(row.left() + 30.0, row.center().y),
                 Align2::LEFT_CENTER,
                 &t.shell,
                 FontId::proportional(12.0),
-                if i == self.active { TEXT } else { MUTED },
+                if i == self.active {
+                    TEXT.get()
+                } else {
+                    MUTED.get()
+                },
             );
             let x_rect =
                 Rect::from_center_size(pos2(row.right() - 14.0, row.center().y), vec2(16.0, 16.0));
             let x_response = ui.interact(x_rect, Id::unique(("term-row-close", i)), Sense::click());
             if response.hovered() {
-                let s = Stroke::new(1.2, if x_response.hovered() { DANGER } else { MUTED });
+                let s = Stroke::new(
+                    1.2,
+                    if x_response.hovered() {
+                        DANGER.get()
+                    } else {
+                        MUTED.get()
+                    },
+                );
                 let c = x_rect.center();
                 ui.painter()
                     .line_segment([c + vec2(-3.0, -3.0), c + vec2(3.0, 3.0)], s);

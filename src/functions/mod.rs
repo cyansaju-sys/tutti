@@ -1,2 +1,11 @@
+pub mod appearance;
+pub mod files;
+pub mod git;
+pub mod highlight;
+pub mod lsp;
+pub mod markdown;
+pub mod mcp;
+pub mod prefs;
+pub mod problems;
 pub mod storage;
 pub mod tutti;

@@ -1,5 +1,6 @@
 mod app;
 mod functions;
+mod i18n;
 mod ui;
 mod widgets;
 
@@ -10,6 +11,8 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("Tutti")
             .with_decorations(false)
+            // Transparente para que se vean las esquinas redondeadas.
+            .with_transparent(true)
             .with_inner_size([1100.0, 700.0])
             .with_min_inner_size([480.0, 320.0]),
         ..Default::default()
@@ -29,6 +32,7 @@ fn main() -> eframe::Result {
                     ctx.request_repaint();
                 }));
             }
+            i18n::init();
             Ok(Box::new(app::App::default()))
         }),
     )

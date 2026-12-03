@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-fn config_dir() -> Option<PathBuf> {
+pub fn config_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("TUTTI_CONFIG_DIR") {
         return Some(PathBuf::from(dir));
     }
@@ -30,6 +30,24 @@ fn write_file(name: &str, map: &Map) {
     }
 }
 
+/// Un ajuste de `settings.json` (el archivo que compartimos con la app anterior).
+pub fn setting(key: &str) -> Option<serde_json::Value> {
+    read_file("settings.json").remove(key)
+}
+
+/// Guarda un ajuste sin tocar los demás. El archivo puede llevar claves de MCP: solo lo lee su dueño.
+pub fn set_setting(key: &str, value: serde_json::Value) {
+    let mut map = read_file("settings.json");
+    map.insert(key.to_owned(), value);
+    write_file("settings.json", &map);
+    #[cfg(unix)]
+    if let Some(dir) = config_dir() {
+        use std::os::unix::fs::PermissionsExt;
+        let only_owner = std::fs::Permissions::from_mode(0o600);
+        let _ = std::fs::set_permissions(dir.join("settings.json"), only_owner);
+    }
+}
+
 /// El valor guardado con esa clave, si lo hay.
 pub fn get(key: &str) -> Option<String> {
     read_file("ui-state.json")
@@ -49,6 +67,27 @@ pub fn set(key: &str, value: &str) {
 pub fn last_project() -> Option<PathBuf> {
     let path = PathBuf::from(read_file("settings.json").get("project")?.as_str()?);
     path.is_dir().then_some(path)
+}
+
+/// Los proyectos abiertos hace poco, el último primero.
+pub fn recent_projects() -> Vec<PathBuf> {
+    read_file("settings.json")
+        .get("recent_projects")
+        .and_then(|v| v.as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|p| p.as_str().map(PathBuf::from))
+                .filter(|p| p.is_dir())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Se cerró la carpeta: la próxima vez no se abre ninguna.
+pub fn forget_project() {
+    let mut map = read_file("settings.json");
+    map.remove("project");
+    write_file("settings.json", &map);
 }
 
 /// Recuerda el proyecto abierto y lo pone el primero de los recientes (máximo 10), sin tocar el resto de ajustes.

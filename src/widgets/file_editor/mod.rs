@@ -1,25 +1,63 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{
-    self, Align, Align2, FontId, Id, Key, KeyboardShortcut, Layout, Modifiers, PointerButton, Rect,
-    RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2,
+    self, Align, Align2, FontId, Id, Image, Key, KeyboardShortcut, Layout, Modifiers,
+    PointerButton, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2,
 };
-use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
 
-use crate::ui::theme::{ACCENT, ACCENT_BG, DANGER, LINE, MUTED, TEXT, overlay};
+use crate::functions::git::conflicts::{self, Choice};
+use crate::functions::git::diff::{self as git_diff, Row};
+use crate::functions::git::{Mark, ago};
+use crate::functions::highlight::{Highlighter, Span};
+use crate::functions::prefs;
+use crate::functions::problems::Problem;
+use crate::i18n::{t, tv};
+use crate::ui::dialog::{Answer, Confirm};
+use crate::ui::theme::{
+    ACCENT, ACCENT_BG, DANGER, GIT_ADDED, GIT_STAGED, LINE, MUTED, OK, TEXT, WARNING, overlay,
+};
+use crate::ui::{code, icons, theme};
+use crate::widgets::git::{self as git_widgets, FileInfo};
+use crate::widgets::markdown;
 
 /// Por encima de este tamaño no se carga el archivo.
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 const TABS_HEIGHT: f32 = 32.0;
 const TAB_HEIGHT: f32 = 22.0;
+/// Icono del tipo de archivo en cada pestaña.
+const TAB_ICON: f32 = 14.0;
 const CRUMBS_HEIGHT: f32 = 22.0;
 const GUTTER: f32 = 44.0;
 const FONT_SIZE: f32 = 12.5;
+/// Minimapa: ancho de la columna y tamaño de cada línea y carácter en miniatura.
+const MAP_WIDTH: f32 = 120.0;
+const MAP_LINE: f32 = 3.0;
+const MAP_CHAR: f32 = 1.3;
+/// Con el editor más estrecho que esto no se muestra el minimapa.
+const MAP_MIN_EDITOR: f32 = 360.0;
 
 enum Content {
     Text,
+    /// Comparación de dos versiones (solo se lee).
+    Diff {
+        label: String,
+        rows: Vec<Row>,
+    },
+    /// El grafo de commits: lo dibuja la aplicación.
+    Graph,
     /// Lo que no se puede editar, con el motivo.
     Unsupported(String),
+}
+
+/// Cómo se ve un Markdown.
+#[derive(Clone, Copy, PartialEq)]
+enum View {
+    Source,
+    Preview,
+    /// El código a un lado y la vista previa al otro.
+    Side,
 }
 
 /// Un archivo abierto en una pestaña.
@@ -31,6 +69,23 @@ struct Doc {
     /// Columna con los números de línea; solo se rehace si cambia el número de líneas.
     numbers: String,
     numbered_lines: usize,
+    /// Desplazamiento vertical pedido desde el minimapa; se aplica al dibujar.
+    scroll_to: Option<f32>,
+    /// Líneas (desde 1) con error o aviso; `true` si es aviso.
+    marks: Vec<(usize, bool)>,
+    /// Se guardó y aún no se ha avisado al servidor del lenguaje.
+    just_saved: bool,
+    /// Nombre de la pestaña cuando no es el del archivo.
+    title: Option<String>,
+    /// Marcas de git del margen y quién cambió cada línea.
+    git: Option<Arc<FileInfo>>,
+    /// Conflicto de fusión que se está viendo.
+    conflict: usize,
+    row_height: f32,
+    /// Colores de sintaxis, si se conoce el lenguaje.
+    highlighter: Option<Highlighter>,
+    /// Solo cambia en los Markdown; el resto es siempre código.
+    view: View,
     /// Último fallo al guardar.
     error: Option<String>,
 }
@@ -39,40 +94,84 @@ impl Doc {
     fn load(path: PathBuf) -> Self {
         let mut text = String::new();
         let content = match std::fs::metadata(&path) {
-            Err(e) => Content::Unsupported(format!("No se pudo leer: {e}")),
-            Ok(m) if m.len() > MAX_BYTES => Content::Unsupported(format!(
-                "Archivo demasiado grande ({:.1} MB).",
-                m.len() as f64 / 1_048_576.0
+            Err(e) => Content::Unsupported(tv("ed.readFailed", &[("error", &e.to_string())])),
+            Ok(m) if m.len() > MAX_BYTES => Content::Unsupported(tv(
+                "ed.tooLarge",
+                &[("size", &format!("{:.1}", m.len() as f64 / 1_048_576.0))],
             )),
             Ok(_) => match std::fs::read(&path) {
-                Err(e) => Content::Unsupported(format!("No se pudo leer: {e}")),
+                Err(e) => Content::Unsupported(tv("ed.readFailed", &[("error", &e.to_string())])),
                 Ok(bytes) => match String::from_utf8(bytes) {
                     Ok(s) if !s.contains('\0') => {
                         text = s;
                         Content::Text
                     }
-                    _ => Content::Unsupported(
-                        "Archivo binario o que no es UTF-8: no se puede editar.".into(),
-                    ),
+                    _ => Content::Unsupported(t("ed.notText").into()),
                 },
             },
         };
+        // Los .md se abren en vista previa (si el ajuste lo pide), salvo los vacíos: se abren
+        // para escribir.
+        let view = if is_markdown(&path) && !text.trim().is_empty() && prefs::md_preview() {
+            View::Preview
+        } else {
+            View::Source
+        };
         Self {
+            view,
+            title: None,
+            git: None,
+            conflict: 0,
+            row_height: FONT_SIZE * 1.2,
+            marks: Vec::new(),
+            just_saved: false,
+            highlighter: Highlighter::for_path(&path),
             path,
             content,
             text,
             dirty: false,
             numbers: String::new(),
             numbered_lines: 0,
+            scroll_to: None,
             error: None,
         }
     }
 
-    fn name(&self) -> String {
+    /// Una pestaña que no es un archivo del disco.
+    fn virtual_tab(path: PathBuf, title: String, content: Content) -> Self {
+        Self {
+            path,
+            content,
+            title: Some(title),
+            git: None,
+            conflict: 0,
+            row_height: FONT_SIZE * 1.2,
+            text: String::new(),
+            dirty: false,
+            numbers: String::new(),
+            numbered_lines: 0,
+            scroll_to: None,
+            marks: Vec::new(),
+            just_saved: false,
+            highlighter: None,
+            view: View::Source,
+            error: None,
+        }
+    }
+
+    fn is_virtual(&self) -> bool {
+        matches!(self.content, Content::Diff { .. } | Content::Graph)
+    }
+
+    fn file_name(&self) -> String {
         self.path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default()
+    }
+
+    fn name(&self) -> String {
+        self.title.clone().unwrap_or_else(|| self.file_name())
     }
 
     fn save(&mut self) {
@@ -82,9 +181,10 @@ impl Doc {
         match std::fs::write(&self.path, &self.text) {
             Ok(()) => {
                 self.dirty = false;
+                self.just_saved = true;
                 self.error = None;
             }
-            Err(e) => self.error = Some(format!("No se pudo guardar: {e}")),
+            Err(e) => self.error = Some(tv("ed.saveError", &[("error", &e.to_string())])),
         }
     }
 }
@@ -96,6 +196,10 @@ pub struct FileEditor {
     active: usize,
     /// La pestaña extra (la del formulario de creación de Tutti) está en primer plano.
     extra_active: bool,
+    /// Archivo con cambios que se quiere cerrar, y la pregunta.
+    closing: Option<(PathBuf, Confirm)>,
+    /// Archivo que se quiere devolver a lo guardado en disco, y la pregunta.
+    reverting: Option<(PathBuf, Confirm)>,
 }
 
 /// Lo que pasó en la fila de pestañas con la pestaña extra.
@@ -105,13 +209,11 @@ pub struct Shown {
     pub extra_active: bool,
     /// Se cerró con su ×.
     pub extra_closed: bool,
+    /// Delante está el grafo de commits: hay que dibujarlo en el resto del espacio.
+    pub graph_active: bool,
 }
 
 impl FileEditor {
-    pub fn path(&self) -> Option<&Path> {
-        self.docs.get(self.active).map(|d| d.path.as_path())
-    }
-
     /// ¿Hay algún archivo con cambios sin guardar?
     pub fn dirty(&self) -> bool {
         self.docs.iter().any(|d| d.dirty)
@@ -124,6 +226,141 @@ impl FileEditor {
             .filter(|d| d.dirty)
             .map(Doc::name)
             .collect()
+    }
+
+    /// Archivos de texto abiertos, con su contenido actual.
+    pub fn texts(&self) -> impl Iterator<Item = (&Path, &str)> {
+        self.docs
+            .iter()
+            .filter(|d| matches!(d.content, Content::Text))
+            .map(|d| (d.path.as_path(), d.text.as_str()))
+    }
+
+    /// Los archivos guardados desde la última vez que se preguntó.
+    pub fn take_saved(&mut self) -> Vec<PathBuf> {
+        self.docs
+            .iter_mut()
+            .filter_map(|d| std::mem::take(&mut d.just_saved).then(|| d.path.clone()))
+            .collect()
+    }
+
+    /// Marca en cada archivo las líneas con problemas.
+    pub fn set_problems(&mut self, problems: &[Problem]) {
+        for d in &mut self.docs {
+            d.marks = problems
+                .iter()
+                .filter(|p| p.path == d.path)
+                .filter_map(|p| Some((p.line?, p.warning)))
+                .collect();
+        }
+    }
+
+    /// Relee del disco lo que no tiene cambios sin guardar; cierra lo que ya no existe.
+    pub fn reload_clean(&mut self) {
+        let active = self
+            .docs
+            .get(self.active)
+            .map(|d| (d.path.clone(), d.title.clone()));
+        self.docs
+            .retain(|d| d.dirty || d.is_virtual() || d.path.exists());
+        for d in self.docs.iter_mut().filter(|d| !d.dirty && !d.is_virtual()) {
+            let view = d.view;
+            *d = Doc::load(std::mem::take(&mut d.path));
+            d.view = view;
+        }
+        self.active = active
+            .and_then(|(path, title)| {
+                self.docs
+                    .iter()
+                    .position(|d| d.path == path && d.title == title)
+            })
+            .unwrap_or(0);
+    }
+
+    /// Las pestañas siguen a su archivo cuando se renombra o se mueve (él o una carpeta que lo contiene).
+    pub fn rename_paths(&mut self, from: &Path, to: &Path) {
+        for doc in &mut self.docs {
+            let Ok(rest) = doc.path.strip_prefix(from) else {
+                continue;
+            };
+            doc.path = if rest.as_os_str().is_empty() {
+                to.to_path_buf()
+            } else {
+                to.join(rest)
+            };
+            if !doc.is_virtual() {
+                doc.highlighter = Highlighter::for_path(&doc.path);
+                doc.git = None;
+            }
+        }
+    }
+
+    /// Cierra lo que se borró. Con cambios sin guardar se queda abierto, para no perderlos.
+    pub fn drop_paths(&mut self, removed: &Path) {
+        let gone = |d: &Doc| !d.dirty && !d.is_virtual() && d.path.starts_with(removed);
+        while let Some(index) = self.docs.iter().position(gone) {
+            self.remove(index);
+        }
+    }
+
+    /// ¿Delante hay alguna pestaña?
+    pub fn has_tab(&self) -> bool {
+        !self.docs.is_empty() && !self.extra_active
+    }
+
+    pub fn save_active(&mut self) {
+        if let Some(doc) = self.docs.get_mut(self.active) {
+            doc.save();
+        }
+    }
+
+    pub fn close_active(&mut self, ctx: &egui::Context) {
+        self.close(ctx, self.active);
+    }
+
+    /// Vuelve a lo guardado en disco; con cambios, antes pregunta.
+    pub fn revert_active(&mut self, ctx: &egui::Context) {
+        let Some(doc) = self.docs.get(self.active) else {
+            return;
+        };
+        if !matches!(doc.content, Content::Text) {
+            return;
+        }
+        if !doc.dirty {
+            return self.reload(self.active);
+        }
+        let message = tv("title.file.revertAsk", &[("title", &doc.name())]);
+        let question = Confirm::new(message, t("title.file.revertYes")).danger();
+        self.reverting = Some((doc.path.clone(), question));
+        ctx.request_repaint();
+    }
+
+    fn reload(&mut self, index: usize) {
+        let doc = &mut self.docs[index];
+        let view = doc.view;
+        *doc = Doc::load(std::mem::take(&mut doc.path));
+        doc.view = view;
+    }
+
+    fn reverting_dialog(&mut self, ctx: &egui::Context) {
+        let Some((_, question)) = &mut self.reverting else {
+            return;
+        };
+        let Some(answer) = question.show(ctx) else {
+            return;
+        };
+        let Some((path, _)) = self.reverting.take() else {
+            return;
+        };
+        let found = self
+            .docs
+            .iter()
+            .position(|d| d.path == path && !d.is_virtual());
+        if let Some(index) = found
+            && answer == Answer::Accept
+        {
+            self.reload(index);
+        }
     }
 
     pub fn save_all(&mut self) {
@@ -144,7 +381,11 @@ impl FileEditor {
     /// Abre el archivo en una pestaña nueva o activa la que ya lo tenga.
     pub fn open(&mut self, path: PathBuf) {
         self.extra_active = false;
-        if let Some(i) = self.docs.iter().position(|d| d.path == path) {
+        if let Some(i) = self
+            .docs
+            .iter()
+            .position(|d| d.path == path && !d.is_virtual())
+        {
             self.active = i;
         } else {
             self.docs.push(Doc::load(path));
@@ -152,51 +393,135 @@ impl FileEditor {
         }
     }
 
-    /// Cierra una pestaña; si tiene cambios, pregunta antes. Devuelve `false` si se cancela.
-    fn close(&mut self, index: usize) -> bool {
-        let Some(doc) = self.docs.get_mut(index) else {
-            return true;
-        };
-        if doc.dirty {
-            let answer = MessageDialog::new()
-                .set_level(MessageLevel::Warning)
-                .set_title("Cambios sin guardar")
-                .set_description(format!("¿Guardar los cambios de «{}»?", doc.name()))
-                .set_buttons(MessageButtons::YesNoCancel)
-                .show();
-            match answer {
-                MessageDialogResult::Yes => {
-                    doc.save();
-                    if doc.dirty {
-                        return false; // no se pudo guardar: se queda abierta
-                    }
-                }
-                MessageDialogResult::No => {}
-                _ => return false,
+    fn open_virtual(&mut self, doc: Doc) {
+        self.extra_active = false;
+        let same = |d: &Doc| d.is_virtual() && d.path == doc.path && d.title == doc.title;
+        match self.docs.iter().position(same) {
+            Some(i) => {
+                self.docs[i] = doc;
+                self.active = i;
+            }
+            None => {
+                self.docs.push(doc);
+                self.active = self.docs.len() - 1;
             }
         }
+    }
+
+    pub fn open_diff(&mut self, path: PathBuf, label: String, before: &str, after: &str) {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let content = Content::Diff {
+            rows: git_diff::rows(before, after),
+            label: label.clone(),
+        };
+        self.open_virtual(Doc::virtual_tab(path, format!("{name} ({label})"), content));
+    }
+
+    pub fn open_graph(&mut self) {
+        let path = PathBuf::from("Commits");
+        self.open_virtual(Doc::virtual_tab(path, "Commits".into(), Content::Graph));
+    }
+
+    /// El archivo de texto que se está viendo.
+    pub fn text_path(&self) -> Option<&Path> {
+        let doc = self.docs.get(self.active)?;
+        (matches!(doc.content, Content::Text) && !self.extra_active).then_some(&doc.path)
+    }
+
+    pub fn set_git(&mut self, info: Option<Arc<FileInfo>>) {
+        if let Some(doc) = self.docs.get_mut(self.active) {
+            doc.git = info;
+        }
+    }
+
+    /// Cierra una pestaña; si tiene cambios, antes pregunta qué hacer con ellos.
+    fn close(&mut self, ctx: &egui::Context, index: usize) {
+        let Some(doc) = self.docs.get(index) else {
+            return;
+        };
+        if !doc.dirty {
+            return self.remove(index);
+        }
+        let question = Confirm::new(tv("ed.saveAsk", &[("name", &doc.name())]), t("us.save"))
+            .title(t("pb.unsaved"))
+            .alternative(t("pb.dontSave"));
+        self.closing = Some((doc.path.clone(), question));
+        ctx.request_repaint();
+    }
+
+    fn remove(&mut self, index: usize) {
         self.docs.remove(index);
         if self.active > index || self.active >= self.docs.len() {
             self.active = self.active.saturating_sub(1);
         }
-        true
+    }
+
+    fn closing_dialog(&mut self, ctx: &egui::Context) {
+        let Some((_, question)) = &mut self.closing else {
+            return;
+        };
+        let Some(answer) = question.show(ctx) else {
+            return;
+        };
+        let Some((path, _)) = self.closing.take() else {
+            return;
+        };
+        let found = self
+            .docs
+            .iter()
+            .position(|d| d.path == path && !d.is_virtual());
+        let Some(index) = found else {
+            return;
+        };
+        match answer {
+            Answer::Accept => {
+                self.docs[index].save();
+                if !self.docs[index].dirty {
+                    self.remove(index); // si no se pudo guardar, se queda abierta
+                }
+            }
+            Answer::Alternative => self.remove(index),
+            Answer::Cancel => {}
+        }
     }
 
     /// `root` sirve para mostrar la ruta relativa al proyecto. `extra` es el título de una pestaña más
-    /// (con su propio contenido), que va al final de la fila.
-    pub fn ui(&mut self, ui: &mut Ui, root: Option<&Path>, extra: Option<&str>) -> Shown {
+    /// (con su propio contenido), que va al final de la fila. `shortcuts` es falso cuando el teclado es
+    /// de otro (la terminal usa Ctrl+W para borrar una palabra).
+    pub fn ui(
+        &mut self,
+        ui: &mut Ui,
+        root: Option<&Path>,
+        extra: Option<&str>,
+        shortcuts: bool,
+    ) -> Shown {
         let mut shown = Shown::default();
+        self.closing_dialog(ui.ctx());
+        self.reverting_dialog(ui.ctx());
         if extra.is_none() {
             self.extra_active = false;
+        }
+        // Ctrl+W cierra la pestaña en primer plano. Se consume antes de dibujar el texto, que si no
+        // lo toma como «borrar palabra».
+        let close = KeyboardShortcut::new(Modifiers::COMMAND, Key::W);
+        if shortcuts && ui.input_mut(|i| i.consume_shortcut(&close)) {
+            if extra.is_some() && (self.extra_active || self.docs.is_empty()) {
+                shown.extra_closed = true;
+                return shown;
+            }
+            self.close(ui.ctx(), self.active);
         }
         if self.docs.is_empty() && extra.is_none() {
             let rect = ui.max_rect();
             ui.painter().text(
                 rect.center(),
                 Align2::CENTER_CENTER,
-                "Selecciona un archivo",
+                t("ed.pick"),
                 FontId::proportional(12.0),
-                MUTED,
+                MUTED.get(),
             );
             return shown;
         }
@@ -206,14 +531,26 @@ impl FileEditor {
             shown.extra_active = true;
             return shown;
         }
+        // La × de la última pestaña acaba de dejar la lista vacía: no queda nada que dibujar.
+        if self.docs.is_empty() {
+            return shown;
+        }
         let doc = &mut self.docs[self.active];
+        if matches!(doc.content, Content::Graph) {
+            shown.graph_active = true;
+            return shown;
+        }
         Self::crumbs(ui, doc, root);
+        if let Content::Diff { label, rows } = &doc.content {
+            git_widgets::diff::show(ui, rows, label);
+            return shown;
+        }
 
         if let Content::Unsupported(reason) = &doc.content {
             ui.add_space(16.0);
             ui.horizontal(|ui| {
                 ui.add_space(14.0);
-                ui.label(RichText::new(reason).size(12.0).color(MUTED));
+                ui.label(RichText::new(reason).size(12.0).color(MUTED.get()));
             });
             return shown;
         }
@@ -222,7 +559,31 @@ impl FileEditor {
         if ui.input_mut(|i| i.consume_shortcut(&save)) {
             doc.save();
         }
-        Self::body(ui, doc);
+        let folder = doc.path.parent().unwrap_or(Path::new(".")).to_path_buf();
+        let folder = folder.as_path();
+        if doc.view != View::Preview {
+            conflict_bar(ui, doc);
+        }
+        match doc.view {
+            View::Source => Self::body(ui, doc),
+            View::Preview => {
+                ui.push_id(&doc.path, |ui| markdown::show(ui, &doc.text, folder));
+            }
+            View::Side => {
+                let area = ui.available_rect_before_wrap();
+                let (left, right) = area.split_left_right_at_x(area.center().x);
+                let child = |ui: &mut Ui, rect| {
+                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                    child.set_clip_rect(rect.intersect(ui.clip_rect()));
+                    child
+                };
+                Self::body(&mut child(ui, left), doc);
+                let mut preview = child(ui, right);
+                preview.push_id(&doc.path, |ui| markdown::show(ui, &doc.text, folder));
+                ui.painter()
+                    .vline(right.left(), right.y_range(), Stroke::new(1.0, LINE.get()));
+            }
+        }
         shown
     }
 
@@ -231,8 +592,11 @@ impl FileEditor {
     fn tabs(&mut self, ui: &mut Ui, extra: Option<&str>) -> bool {
         let (row, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), TABS_HEIGHT), Sense::hover());
-        ui.painter()
-            .hline(row.x_range(), row.bottom() - 0.5, Stroke::new(1.0, LINE));
+        ui.painter().hline(
+            row.x_range(),
+            row.bottom() - 0.5,
+            Stroke::new(1.0, LINE.get()),
+        );
 
         let font = FontId::proportional(12.0);
         // Anchos de cada pestaña: icono de cierre + nombre + punto de «sin guardar».
@@ -248,18 +612,24 @@ impl FileEditor {
         } else {
             self.active
         };
+        // La pestaña extra no es un archivo: va sin icono.
+        let files = self.docs.len();
+        let icon_space = |i: usize| if i < files { TAB_ICON + 5.0 } else { 0.0 };
         let widths: Vec<f32> = entries
             .iter()
-            .map(|(name, _)| {
+            .enumerate()
+            .map(|(i, (name, _))| {
                 let w = ui
                     .painter()
-                    .layout_no_wrap(name.clone(), font.clone(), TEXT)
+                    .layout_no_wrap(name.clone(), font.clone(), TEXT.get())
                     .size()
                     .x;
-                (w + 38.0).max(70.0)
+                (w + 38.0 + icon_space(i)).max(70.0)
             })
             .collect();
 
+        // El icono sale del nombre del archivo, aunque la pestaña se titule de otra forma.
+        let icon_names: Vec<String> = self.docs.iter().map(Doc::file_name).collect();
         let mut close = None;
         let mut select = None;
         // El carril (pestañas + 2 px de relleno) centrado en vertical, sin contar la línea de abajo.
@@ -294,30 +664,41 @@ impl FileEditor {
                     let response = ui.interact(tab, Id::unique(("editor-tab", i)), Sense::click());
                     let painter = ui.painter();
                     if active {
-                        painter.rect_filled(tab, 6.0, ACCENT_BG);
+                        painter.rect_filled(tab, 6.0, ACCENT_BG.get());
                         painter.rect_stroke(
                             tab,
                             6.0,
-                            Stroke::new(1.0, ACCENT.gamma_multiply(0.3)),
+                            Stroke::new(1.0, ACCENT.get().gamma_multiply(0.3)),
                             StrokeKind::Inside,
                         );
                     } else if response.hovered() {
                         painter.rect_filled(tab, 6.0, overlay(13));
                     }
                     let color = if active {
-                        ACCENT
+                        ACCENT.get()
                     } else if response.hovered() {
-                        TEXT
+                        TEXT.get()
                     } else {
-                        MUTED
+                        MUTED.get()
                     };
                     painter.text(
-                        pos2(tab.left() + 10.0, tab.center().y),
+                        pos2(tab.left() + 10.0 + icon_space(i), tab.center().y),
                         Align2::LEFT_CENTER,
                         name,
                         font.clone(),
                         color,
                     );
+                    if i < files
+                        && let Some(src) = icons::source(&icon_names[i], false, false, false)
+                    {
+                        let icon = Rect::from_min_size(
+                            pos2(tab.left() + 8.0, tab.center().y - TAB_ICON / 2.0),
+                            vec2(TAB_ICON, TAB_ICON),
+                        );
+                        Image::new(src)
+                            .fit_to_exact_size(icon.size())
+                            .paint_at(ui, icon);
+                    }
                     // Cierre (×) o, si hay cambios sin guardar y no se pasa el ratón, un punto.
                     let x_rect = Rect::from_center_size(
                         pos2(tab.right() - 13.0, tab.center().y),
@@ -331,7 +712,11 @@ impl FileEditor {
                         if x_response.hovered() {
                             ui.painter().rect_filled(x_rect, 4.0, overlay(26));
                         }
-                        let c = if x_response.hovered() { DANGER } else { color };
+                        let c = if x_response.hovered() {
+                            DANGER.get()
+                        } else {
+                            color
+                        };
                         let s = Stroke::new(1.2, c);
                         let m = x_rect.center();
                         ui.painter()
@@ -359,17 +744,21 @@ impl FileEditor {
             if i == self.docs.len() && extra.is_some() {
                 return true;
             }
-            self.close(i);
+            self.close(ui.ctx(), i);
         }
         false
     }
 
     /// Barra con la ruta (carpetas › archivo) y, a la derecha, el lenguaje.
-    fn crumbs(ui: &mut Ui, doc: &Doc, root: Option<&Path>) {
+    fn crumbs(ui: &mut Ui, doc: &mut Doc, root: Option<&Path>) {
         let (rect, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), CRUMBS_HEIGHT), Sense::hover());
         let p = ui.painter();
-        p.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
+        p.hline(
+            rect.x_range(),
+            rect.bottom() - 0.5,
+            Stroke::new(1.0, LINE.get()),
+        );
 
         let shown = root
             .and_then(|r| doc.path.strip_prefix(r).ok())
@@ -384,16 +773,19 @@ impl FileEditor {
         let y = (rect.top() + rect.bottom() - 1.0) / 2.0;
         for (i, part) in parts.iter().enumerate() {
             let last = i + 1 == parts.len();
-            let galley =
-                p.layout_no_wrap(part.clone(), font.clone(), if last { TEXT } else { MUTED });
+            let galley = p.layout_no_wrap(
+                part.clone(),
+                font.clone(),
+                if last { TEXT.get() } else { MUTED.get() },
+            );
             let w = galley.size().x;
-            p.galley(pos2(x, y - galley.size().y / 2.0), galley, TEXT);
+            p.galley(pos2(x, y - galley.size().y / 2.0), galley, TEXT.get());
             x += w + 4.0;
             if !last {
                 // Hueco igual a ambos lados del «›», medido con el ancho real del símbolo.
-                let sep = p.layout_no_wrap("›".into(), font.clone(), LINE);
+                let sep = p.layout_no_wrap("›".into(), font.clone(), LINE.get());
                 let sep_w = sep.size().x;
-                p.galley(pos2(x, y - sep.size().y / 2.0), sep, LINE);
+                p.galley(pos2(x, y - sep.size().y / 2.0), sep, LINE.get());
                 x += sep_w + 4.0;
             }
         }
@@ -403,14 +795,21 @@ impl FileEditor {
         } else {
             language(&doc.path).to_owned()
         };
-        let color = if doc.error.is_some() { DANGER } else { MUTED };
-        p.text(
+        let color = if doc.error.is_some() {
+            DANGER.get()
+        } else {
+            MUTED.get()
+        };
+        let label = p.text(
             pos2(rect.right() - 12.0, y),
             Align2::RIGHT_CENTER,
             right,
             FontId::proportional(10.0),
             color,
         );
+        if is_markdown(&doc.path) && matches!(doc.content, Content::Text) {
+            view_buttons(ui, pos2(label.left() - 8.0, y), &mut doc.view);
+        }
     }
 
     fn body(ui: &mut Ui, doc: &mut Doc) {
@@ -423,48 +822,445 @@ impl FileEditor {
             doc.numbered_lines = lines;
         }
         let longest = doc.text.lines().map(str::len).max().unwrap_or(0) as f32;
-        let font = FontId::monospace(FONT_SIZE);
+        let font = FontId::new(FONT_SIZE, theme::editor_family(ui.ctx()));
         let viewport_rows = (ui.available_height() / (FONT_SIZE * 1.2)).ceil() as usize;
         let salt = doc.path.clone();
 
-        ScrollArea::both()
+        let area = ui.available_rect_before_wrap();
+        let map_width = if area.width() >= MAP_MIN_EDITOR {
+            MAP_WIDTH
+        } else {
+            0.0
+        };
+        let (text_area, map_area) = area.split_left_right_at_x(area.right() - map_width);
+
+        let mut scroll = ScrollArea::both()
             .auto_shrink([false, false])
-            .id_salt(("file-editor", &salt))
-            .show(ui, |ui| {
-                ui.add_space(4.0);
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    ui.allocate_ui_with_layout(
-                        vec2(GUTTER, 0.0),
-                        Layout::top_down(Align::Max),
-                        |ui| {
-                            ui.set_width(GUTTER);
-                            ui.label(
-                                RichText::new(&doc.numbers)
-                                    .font(font.clone())
-                                    .color(MUTED.gamma_multiply(0.6)),
-                            );
-                        },
-                    );
-                    ui.add_space(12.0);
-                    let width = ui.available_width().max(longest * 7.8 + 48.0);
-                    let response = ui.add(
-                        TextEdit::multiline(&mut doc.text)
-                            .id_salt(("file-text", &salt))
-                            .font(font)
-                            .text_color(TEXT)
-                            .frame(egui::Frame::NONE)
-                            .margin(egui::Margin::ZERO)
-                            .lock_focus(true)
-                            .desired_width(width)
-                            .desired_rows(viewport_rows.max(lines)),
-                    );
-                    if response.changed() {
-                        doc.dirty = true;
-                        doc.error = None;
-                    }
+            .id_salt(("file-editor", &salt));
+        if let Some(y) = doc.scroll_to.take() {
+            scroll = scroll.vertical_scroll_offset(y);
+        }
+        let mut text_ui = ui.new_child(egui::UiBuilder::new().max_rect(text_area));
+        let mut row_height = FONT_SIZE * 1.2;
+        let output = scroll.show(&mut text_ui, |ui| {
+            ui.add_space(4.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.allocate_ui_with_layout(vec2(GUTTER, 0.0), Layout::top_down(Align::Max), |ui| {
+                    ui.set_width(GUTTER);
+                    ui.label(line_numbers(&doc.numbers, &doc.marks, font.clone()));
                 });
+                ui.add_space(12.0);
+                let width = ui.available_width().max(longest * 7.8 + 48.0);
+                let highlighter = &mut doc.highlighter;
+                let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, wrap_width: f32| {
+                    let mut job = code::job(highlighter.as_mut(), text.as_str(), font.clone());
+                    job.wrap.max_width = wrap_width;
+                    ui.fonts_mut(|f| f.layout_job(job))
+                };
+                let edit = TextEdit::multiline(&mut doc.text)
+                    .layouter(&mut layouter)
+                    .id_salt(("file-text", &salt))
+                    .font(font.clone())
+                    .text_color(TEXT.get())
+                    .frame(egui::Frame::NONE)
+                    .margin(egui::Margin::ZERO)
+                    .lock_focus(true)
+                    .desired_width(width)
+                    .desired_rows(viewport_rows.max(lines));
+                let output = edit.show(ui);
+                let response = &output.response;
+                if response.changed() {
+                    doc.dirty = true;
+                    doc.error = None;
+                }
+                row_height = response.rect.height() / viewport_rows.max(lines) as f32;
+                doc.row_height = row_height;
+                decorate(
+                    ui,
+                    doc,
+                    response.rect,
+                    row_height,
+                    &output.galley,
+                    output.galley_pos,
+                    output.cursor_range.map(|c| c.primary),
+                );
             });
+        });
+
+        if map_width > 0.0 {
+            let top = (output.state.clamped_offset().y - 4.0).max(0.0) / row_height;
+            let visible = output.inner_rect.height() / row_height;
+            let colors = doc
+                .highlighter
+                .as_mut()
+                .and_then(|h| h.spans(&doc.text))
+                .map(|spans| spans.copied().collect::<Vec<_>>());
+            let colors = colors.as_deref();
+            if let Some(line) = minimap(ui, map_area, &doc.text, colors, lines, top, visible) {
+                doc.scroll_to = Some(line * row_height);
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+}
+
+/// Vista en miniatura del archivo, con un recuadro sobre la parte visible. `top` y `visible` son
+/// la primera línea que se ve y cuántas caben. Devuelve la línea a la que se pide ir.
+fn minimap(
+    ui: &mut Ui,
+    rect: Rect,
+    text: &str,
+    colors: Option<&[Span]>,
+    lines: usize,
+    top: f32,
+    visible: f32,
+) -> Option<f32> {
+    let response = ui.interact(rect, ui.scope_id().with("minimap"), Sense::click_and_drag());
+    let painter = ui.painter_at(rect);
+    painter.vline(
+        rect.left() + 0.5,
+        rect.y_range(),
+        Stroke::new(1.0, LINE.get()),
+    );
+
+    let max_top = (lines as f32 - visible).max(0.0);
+    let full = lines as f32 * MAP_LINE;
+    // Si la miniatura no cabe, se desplaza en proporción a lo avanzado en el archivo.
+    let progress = if max_top > 0.0 {
+        (top / max_top).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let shift = (full - rect.height()).max(0.0) * progress;
+
+    let first = (shift / MAP_LINE) as usize;
+    let count = (rect.height() / MAP_LINE) as usize + 2;
+    let max_cols = ((rect.width() - 8.0) / MAP_CHAR) as usize;
+    let color = MUTED.get().gamma_multiply(0.7);
+    // Tramo de color en curso y byte en el que termina.
+    let mut spans = colors.unwrap_or_default().iter();
+    let (mut span_end, mut span_color) = (0, color);
+    let mut line_start = 0;
+    for (i, line) in text.split('\n').enumerate().take(first + count) {
+        let offset = line_start;
+        line_start += line.len() + 1;
+        if i < first {
+            continue;
+        }
+        let y = rect.top() + i as f32 * MAP_LINE - shift;
+        // Cada tramo sin espacios y de un mismo color es un bloque; el tabulador ocupa 4 columnas.
+        let mut col = 0;
+        let mut block: Option<(usize, egui::Color32)> = None;
+        let chars = line
+            .char_indices()
+            .chain(std::iter::once((line.len(), ' ')));
+        for (at, c) in chars {
+            while offset + at >= span_end {
+                let Some(span) = spans.next() else {
+                    span_end = usize::MAX;
+                    span_color = color;
+                    break;
+                };
+                span_end += span.len;
+                let [r, g, b] = span.color;
+                span_color = egui::Color32::from_rgb(r, g, b).gamma_multiply(0.75);
+            }
+            let blank = c.is_whitespace() || col >= max_cols;
+            if let Some((from, fill)) = block
+                && (blank || fill != span_color)
+            {
+                painter.rect_filled(
+                    Rect::from_min_max(
+                        pos2(rect.left() + 6.0 + from as f32 * MAP_CHAR, y),
+                        pos2(
+                            rect.left() + 6.0 + col as f32 * MAP_CHAR,
+                            y + MAP_LINE - 1.0,
+                        ),
+                    ),
+                    0.0,
+                    fill,
+                );
+                block = None;
+            }
+            if col >= max_cols {
+                break;
+            }
+            if !blank && block.is_none() {
+                block = Some((col, span_color));
+            }
+            col += if c == '\t' { 4 } else { 1 };
+        }
+    }
+
+    let slider = Rect::from_min_size(
+        pos2(rect.left() + 1.0, rect.top() + top * MAP_LINE - shift),
+        vec2(rect.width() - 1.0, visible.min(lines as f32) * MAP_LINE),
+    );
+    let active = response.hovered() || response.dragged();
+    painter.rect_filled(
+        slider,
+        0.0,
+        ACCENT
+            .get()
+            .gamma_multiply(if active { 0.28 } else { 0.18 }),
+    );
+    // Franja en el borde izquierdo para localizarlo de un vistazo.
+    painter.rect_filled(
+        Rect::from_min_size(slider.min, vec2(2.0, slider.height())),
+        0.0,
+        ACCENT.get(),
+    );
+
+    let pointer = response.interact_pointer_pos()?;
+    let target = if response.dragged() {
+        // El recuadro sigue al ratón a lo largo de todo su recorrido.
+        let travel = full.min(rect.height()) - slider.height();
+        (pointer.y - rect.top() - slider.height() / 2.0) / travel.max(1.0) * max_top
+    } else if response.clicked() {
+        (pointer.y - rect.top() + shift) / MAP_LINE - visible / 2.0
+    } else {
+        return None;
+    };
+    Some(target.clamp(0.0, max_top))
+}
+
+/// Marcas de git junto a los números, quién cambió la línea del cursor y el fondo de los conflictos.
+fn decorate(
+    ui: &Ui,
+    doc: &Doc,
+    rect: Rect,
+    row_height: f32,
+    galley: &egui::Galley,
+    galley_pos: egui::Pos2,
+    cursor: Option<egui::text::CCursor>,
+) {
+    let painter = ui.painter();
+    let top = |line: usize| rect.top() + line as f32 * row_height;
+    let clip = ui.clip_rect();
+    let visible = |y: f32| y + row_height >= clip.top() && y <= clip.bottom();
+    for c in conflicts::find(&doc.text) {
+        for (from, to, color) in [
+            (c.start, c.middle, OK.get()),
+            (c.middle, c.end + 1, ACCENT.get()),
+        ] {
+            let area =
+                Rect::from_min_max(pos2(rect.left(), top(from)), pos2(clip.right(), top(to)));
+            painter.rect_filled(area, 0.0, color.gamma_multiply(0.12));
+        }
+    }
+    let Some(info) = &doc.git else {
+        return;
+    };
+    // Con cambios sin guardar las líneas ya no casan con lo que git vio.
+    if doc.dirty {
+        return;
+    }
+    for (&line, mark) in &info.marks {
+        let y = top(line.saturating_sub(1));
+        if !visible(y) {
+            continue;
+        }
+        let (color, height) = match mark {
+            Mark::Added => (GIT_ADDED.get(), row_height),
+            Mark::Modified => (GIT_STAGED.get(), row_height),
+            Mark::Deleted => (DANGER.get(), 4.0),
+        };
+        let bar = Rect::from_min_size(pos2(rect.left() - 8.0, y), vec2(3.0, height));
+        painter.rect_filled(bar, 0.0, color);
+    }
+    let (Some(blame), Some(cursor)) = (&info.blame, cursor) else {
+        return;
+    };
+    let line = galley.layout_from_cursor(cursor).row;
+    let (Some(author), Some(row)) = (blame.line(line), galley.rows.get(line)) else {
+        return;
+    };
+    let text = if author.uncommitted {
+        t("ed.blameUncommitted").to_owned()
+    } else {
+        let name = if author.mine {
+            t("ed.blameYou")
+        } else {
+            &author.name
+        };
+        tv(
+            "ed.blameLine",
+            &[
+                ("name", name),
+                ("when", &ago(author.time)),
+                ("summary", &author.summary),
+            ],
+        )
+    };
+    painter.text(
+        galley_pos + vec2(row.rect().right() + 36.0, row.rect().center().y),
+        Align2::LEFT_CENTER,
+        text,
+        FontId::proportional(11.5),
+        MUTED.get().gamma_multiply(0.7),
+    );
+}
+
+/// Con conflictos de fusión en el archivo: botones para quedarse con una versión del que se ve.
+fn conflict_bar(ui: &mut Ui, doc: &mut Doc) {
+    let found = conflicts::find(&doc.text);
+    if found.is_empty() {
+        return;
+    }
+    doc.conflict = doc.conflict.min(found.len() - 1);
+    let current = &found[doc.conflict];
+    let mut choice = None;
+    let mut jump = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(8.0);
+        let small = |t: &str, c| RichText::new(t).size(11.0).color(c);
+        ui.label(small(
+            &tv(
+                "ed.conflictCount",
+                &[
+                    ("n", &(doc.conflict + 1).to_string()),
+                    ("total", &found.len().to_string()),
+                ],
+            ),
+            DANGER.get(),
+        ));
+        if ui.button(small("‹", MUTED.get())).clicked() {
+            jump = Some((doc.conflict + found.len() - 1) % found.len());
+        }
+        if ui.button(small("›", MUTED.get())).clicked() {
+            jump = Some((doc.conflict + 1) % found.len());
+        }
+        let ours = ui
+            .button(small(t("ed.keepCurrent"), OK.get()))
+            .on_hover_text(&current.current_label);
+        if ours.clicked() {
+            choice = Some(Choice::Current);
+        }
+        let theirs = ui
+            .button(small(t("ed.keepIncoming"), ACCENT.get()))
+            .on_hover_text(&current.incoming_label);
+        if theirs.clicked() {
+            choice = Some(Choice::Incoming);
+        }
+        if ui.button(small(t("ed.keepBoth"), MUTED.get())).clicked() {
+            choice = Some(Choice::Both);
+        }
+    });
+    if let Some(i) = jump {
+        doc.conflict = i;
+        doc.scroll_to = Some(found[i].start.saturating_sub(2) as f32 * doc.row_height);
+    }
+    // Como en la app anterior, se guarda tras cada elección.
+    if let Some(choice) = choice {
+        doc.text = conflicts::resolve(&doc.text, current, choice);
+        doc.dirty = true;
+        doc.save();
+    }
+}
+
+/// La columna de números, con las líneas con problemas resaltadas.
+fn line_numbers(numbers: &str, marks: &[(usize, bool)], font: FontId) -> LayoutJob {
+    let normal = TextFormat::simple(font.clone(), MUTED.get().gamma_multiply(0.6));
+    let mut job = LayoutJob {
+        halign: Align::RIGHT,
+        ..Default::default()
+    };
+    if marks.is_empty() {
+        job.append(numbers, 0.0, normal);
+        return job;
+    }
+    for (i, number) in numbers.split_inclusive('\n').enumerate() {
+        // Si en la línea hay un error y un aviso, manda el error.
+        let mark = marks.iter().filter(|(l, _)| *l == i + 1).map(|m| m.1).min();
+        let format = match mark {
+            Some(warning) => {
+                let color = if warning { WARNING.get() } else { DANGER.get() };
+                let mut format = TextFormat::simple(font.clone(), color);
+                format.background = color.gamma_multiply(0.18);
+                format
+            }
+            None => normal.clone(),
+        };
+        job.append(number, 0.0, format);
+    }
+    job
+}
+
+fn is_markdown(path: &Path) -> bool {
+    language(path) == "Markdown"
+}
+
+/// Los dos botones de un Markdown, de derecha a izquierda: código/vista previa y lado a lado.
+fn view_buttons(ui: &mut Ui, right: egui::Pos2, view: &mut View) {
+    let mut x = right.x;
+    let preview = *view == View::Preview;
+    let buttons = [
+        (
+            if preview {
+                t("ed.showCode")
+            } else {
+                t("ed.showRendered")
+            },
+            false,
+            if preview { View::Source } else { View::Preview },
+        ),
+        (
+            t("ed.previewSide"),
+            *view == View::Side,
+            if *view == View::Side {
+                View::Source
+            } else {
+                View::Side
+            },
+        ),
+    ];
+    for (i, (tip, active, next)) in buttons.into_iter().enumerate() {
+        let r = Rect::from_center_size(pos2(x - 10.0, right.y), vec2(20.0, 18.0));
+        x -= 24.0;
+        let response = ui.interact(r, Id::unique(("md-view", i)), Sense::click());
+        if active || response.hovered() {
+            ui.painter().rect_filled(r, 5.0, ACCENT_BG.get());
+        }
+        let color = if active || response.hovered() {
+            ACCENT.get()
+        } else {
+            MUTED.get()
+        };
+        let stroke = Stroke::new(1.2, color);
+        let p = ui.painter();
+        let c = r.center();
+        if i == 1 {
+            // Dos columnas.
+            let frame = Rect::from_center_size(c, vec2(12.0, 10.0));
+            p.rect_stroke(frame, 1.0, stroke, StrokeKind::Inside);
+            p.vline(c.x, frame.y_range(), stroke);
+        } else if preview {
+            // «</>»: volver al código.
+            p.line_segment([c + vec2(1.3, -4.5), c + vec2(-1.3, 4.5)], stroke);
+            for side in [-1.0, 1.0] {
+                let tip = c + vec2(side * 7.0, 0.0);
+                p.line_segment([tip, tip + vec2(-side * 3.5, -3.5)], stroke);
+                p.line_segment([tip, tip + vec2(-side * 3.5, 3.5)], stroke);
+            }
+        } else {
+            // Un ojo.
+            p.circle_stroke(c, 2.0, stroke);
+            for up in [-1.0, 1.0] {
+                p.add(egui::Shape::line(
+                    vec![
+                        c + vec2(-6.5, 0.0),
+                        c + vec2(-3.0, up * 3.5),
+                        c + vec2(3.0, up * 3.5),
+                        c + vec2(6.5, 0.0),
+                    ],
+                    stroke,
+                ));
+            }
+        }
+        if response.on_hover_text(tip).clicked() {
+            *view = next;
+        }
     }
 }
 
@@ -495,6 +1291,6 @@ fn language(path: &Path) -> &'static str {
         Some("sh" | "bash" | "zsh") => "Shell",
         Some("sql") => "SQL",
         Some("svg" | "xml") => "XML",
-        _ => "Texto sin formato",
+        _ => t("ed.plainText"),
     }
 }
