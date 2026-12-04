@@ -1,9 +1,9 @@
-use std::io::{Read, Write};
+use std::io::Read;
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, Event, EventFilter, FontId, Id, Key, Modifiers, Pos2,
@@ -12,6 +12,8 @@ use eframe::egui::{
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 use crate::functions::agents::Agent;
+use crate::functions::orchestra::launch::Launch;
+use crate::functions::orchestra::session::Session;
 use crate::functions::problems::Problem;
 use crate::functions::{mcp, prefs};
 use crate::ui::palette;
@@ -26,24 +28,14 @@ const LIST_MIN_WIDTH: f32 = 100.0;
 const ROW_HEIGHT: f32 = 26.0;
 /// Sin salida durante este tiempo, ya no trabaja.
 const BUSY_QUIET: Duration = Duration::from_millis(1500);
-/// Lo que sale justo después de teclear es el eco de lo escrito, no trabajo.
-const ECHO: Duration = Duration::from_millis(350);
-
-/// Cuándo se escribió y cuándo contestó el programa por última vez.
-#[derive(Default)]
-struct Activity {
-    input: Option<Instant>,
-    output: Option<Instant>,
-}
 
 /// Una sesión de shell: un pty, un emulador de terminal (vt100) y un hilo que lee la salida.
 pub struct Terminal {
-    parser: Arc<Mutex<vt100::Parser>>,
-    writer: Box<dyn Write + Send>,
+    /// Pantalla y entrada; el reparto de tareas usa una copia.
+    session: Session,
     master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
     exited: Arc<AtomicBool>,
-    activity: Arc<Mutex<Activity>>,
     size: (u16, u16),
     focus_next: bool,
     title: String,
@@ -67,15 +59,19 @@ impl Terminal {
         Self::run(ctx, cwd, title, CommandBuilder::new(shell), name)
     }
 
-    /// Una sesión con un agente.
+    /// Una sesión con un agente, con los argumentos y el entorno de `launch`.
     pub fn agent(
         ctx: &egui::Context,
         cwd: &Path,
         title: String,
         agent: &Agent,
+        launch: &Launch,
     ) -> Result<Self, String> {
         let mut cmd = CommandBuilder::new(&agent.path);
-        cmd.args(&agent.args);
+        cmd.args(&launch.args);
+        for (key, value) in &launch.env {
+            cmd.env(key, value);
+        }
         // Muchos se apoyan en programas de las carpetas del usuario (node, bun…).
         cmd.env("PATH", mcp::extended_path());
         let mut session = Self::run(ctx, cwd, title, cmd, agent.name.clone())?;
@@ -110,30 +106,22 @@ impl Terminal {
         let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
         let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
 
-        let parser = Arc::new(Mutex::new(vt100::Parser::new(
+        let parser = vt100::Parser::new(
             NonZeroU16::new(24).unwrap(),
             NonZeroU16::new(80).unwrap(),
             SCROLLBACK,
-        )));
+        );
+        let session = Session::new(parser, writer);
         let exited = Arc::new(AtomicBool::new(false));
-        let activity = Arc::new(Mutex::new(Activity::default()));
         {
-            let (parser, exited, ctx) = (parser.clone(), exited.clone(), ctx.clone());
-            let activity = activity.clone();
+            let (session, exited, ctx) = (session.clone(), exited.clone(), ctx.clone());
             std::thread::spawn(move || {
                 let mut buf = [0u8; 8192];
                 while let Ok(n) = reader.read(&mut buf) {
                     if n == 0 {
                         break;
                     }
-                    if let Ok(mut p) = parser.lock() {
-                        p.process(&buf[..n]);
-                    }
-                    if let Ok(mut a) = activity.lock()
-                        && a.input.is_none_or(|t| t.elapsed() >= ECHO)
-                    {
-                        a.output = Some(Instant::now());
-                    }
+                    session.received(&buf[..n]);
                     ctx.request_repaint();
                 }
                 exited.store(true, Ordering::Relaxed);
@@ -142,12 +130,10 @@ impl Terminal {
         }
 
         Ok(Self {
-            parser,
-            writer,
+            session,
             master: pair.master,
             child,
             exited,
-            activity,
             size: (24, 80),
             focus_next: true,
             title,
@@ -170,9 +156,12 @@ impl Terminal {
 
     /// Está sacando texto ahora mismo.
     pub fn busy(&self) -> bool {
-        self.activity
-            .lock()
-            .is_ok_and(|a| a.output.is_some_and(|t| t.elapsed() < BUSY_QUIET))
+        self.session.busy_within(BUSY_QUIET)
+    }
+
+    /// La parte que se comparte con el reparto de tareas.
+    pub fn session(&self) -> Session {
+        self.session.clone()
     }
 
     pub fn focused(&self, ctx: &egui::Context) -> bool {
@@ -184,14 +173,15 @@ impl Terminal {
         self.focus_next = true;
     }
 
+    /// No toma el teclado al dibujarse por primera vez.
+    pub fn keep_focus_elsewhere(&mut self) {
+        self.focus_next = false;
+    }
+
     fn send(&mut self, bytes: &[u8]) {
-        if let Ok(mut a) = self.activity.lock() {
-            a.input = Some(Instant::now());
-        }
-        let _ = self.writer.write_all(bytes);
-        let _ = self.writer.flush();
+        self.session.type_bytes(bytes);
         self.selection = None;
-        if let Ok(mut p) = self.parser.lock() {
+        if let Ok(mut p) = self.session.parser.lock() {
             p.screen_mut().set_scrollback(0); // al escribir, se vuelve al final
         }
     }
@@ -200,7 +190,7 @@ impl Terminal {
     fn selected_text(&self) -> Option<String> {
         let (a, b) = self.selection?;
         let (start, end) = if a <= b { (a, b) } else { (b, a) };
-        let guard = self.parser.lock().ok()?;
+        let guard = self.session.parser.lock().ok()?;
         let screen = guard.screen();
         let (_, cols) = self.size;
         let mut lines = Vec::new();
@@ -244,7 +234,7 @@ impl Terminal {
             pixel_width: 0,
             pixel_height: 0,
         });
-        if let Ok(mut p) = self.parser.lock() {
+        if let Ok(mut p) = self.session.parser.lock() {
             p.set_size(r, c);
         }
     }
@@ -343,7 +333,7 @@ impl Terminal {
             self.handle_scroll(ui, cell_h);
         }
 
-        let Ok(mut guard) = self.parser.lock() else {
+        let Ok(mut guard) = self.session.parser.lock() else {
             return;
         };
         let screen = guard.screen_mut();
@@ -496,7 +486,7 @@ impl Terminal {
         if delta == 0.0 {
             return;
         }
-        if let Ok(mut p) = self.parser.lock() {
+        if let Ok(mut p) = self.session.parser.lock() {
             let screen = p.screen_mut();
             if screen.alternate_screen() {
                 return;
@@ -511,6 +501,7 @@ impl Terminal {
     fn handle_input(&mut self, ui: &Ui) {
         let events = ui.input(|i| i.events.clone());
         let (app_cursor, bracketed) = self
+            .session
             .parser
             .lock()
             .map(|p| {

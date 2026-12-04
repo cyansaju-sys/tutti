@@ -2,16 +2,16 @@
 //! `FieldsFormView` de la app anterior (campos `bg-ov/4`, selector con menú, botones «Cancelar» y de acción).
 
 use eframe::egui::{
-    self, Align, Align2, FontId, Key, Layout, Popup, RichText, ScrollArea, Sense, Stroke,
-    StrokeKind, TextEdit, Ui, pos2, text::LayoutJob, vec2,
+    self, Align, FontId, Key, Layout, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit,
+    Ui, pos2, vec2,
 };
 
 use super::parts::{Chip, NO_AGENT, chip};
 use crate::functions::tutti::Section;
 use crate::functions::tutti::forms::{Form, Input, choice_hint, note};
-use crate::ui::glyphs::chevron;
 use crate::ui::input;
-use crate::ui::theme::{ACCENT, ACCENT_BG, BG, DANGER, LINE, MUTED, TEXT, overlay};
+use crate::ui::theme::{ACCENT, ACCENT_BG, BG, DANGER, LINE, MUTED, TEXT};
+use crate::widgets::menu::{self, SelectStyle};
 
 pub enum Outcome {
     Editing,
@@ -23,9 +23,6 @@ pub enum Outcome {
 
 /// `max-w-2xl`.
 const MAX_WIDTH: f32 = 672.0;
-/// `FIELD`: `rounded-md bg-ov/[0.04] px-3 py-2 text-[12px]`.
-const FIELD_FILL: u8 = 10;
-const FIELD_HOVER: u8 = 18;
 
 pub fn show(ui: &mut Ui, form: &mut Form, dir: &str) -> Outcome {
     let mut outcome = Outcome::Editing;
@@ -81,9 +78,12 @@ pub fn show(ui: &mut Ui, form: &mut Form, dir: &str) -> Outcome {
                             }
                             Input::Select(options) => {
                                 let current = form.get(f.key).to_owned();
-                                if let Some(value) =
-                                    select(ui, f.key, options, &current, width, bad.is_some())
-                                {
+                                let (response, picked) =
+                                    menu::select(ui, options, &current, width, SelectStyle::Field);
+                                if bad.is_some() {
+                                    ring(ui, response.rect);
+                                }
+                                if let Some(value) = picked {
                                     *form.value_mut(f.key) = value;
                                 }
                             }
@@ -180,80 +180,6 @@ fn ring(ui: &Ui, rect: egui::Rect) {
         Stroke::new(1.0, DANGER.get().gamma_multiply(0.7)),
         StrokeKind::Outside,
     );
-}
-
-/// Desplegable: el nombre en medio peso, la explicación apagada y la flecha a la derecha; el menú sale debajo.
-fn select(
-    ui: &mut Ui,
-    key: &str,
-    options: &[(&'static str, &'static str, &'static str)],
-    current: &str,
-    width: f32,
-    bad: bool,
-) -> Option<String> {
-    let shown = options
-        .iter()
-        .find(|o| o.0 == current)
-        .unwrap_or(&options[0]);
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
-    let open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&resp));
-    let fill = if resp.hovered() || open {
-        FIELD_HOVER
-    } else {
-        FIELD_FILL
-    };
-    ui.painter().rect_filled(rect, 6.0, overlay(fill));
-    if bad {
-        ring(ui, rect);
-    }
-    let name =
-        ui.painter()
-            .layout_no_wrap(shown.1.to_owned(), FontId::proportional(12.0), TEXT.get());
-    let y = rect.center().y - name.size().y / 2.0;
-    let x = rect.left() + 12.0;
-    let w = name.size().x;
-    ui.painter().galley(pos2(x, y), name.clone(), TEXT.get());
-    ui.painter().galley(pos2(x + 0.5, y), name, TEXT.get()); // medio peso
-    let detail_x = x + w + 8.0;
-    ui.painter()
-        .with_clip_rect(egui::Rect::from_min_max(
-            pos2(detail_x, rect.top()),
-            pos2(rect.right() - 30.0, rect.bottom()),
-        ))
-        .text(
-            pos2(detail_x, rect.center().y),
-            Align2::LEFT_CENTER,
-            shown.2,
-            FontId::proportional(12.0),
-            MUTED.get(),
-        );
-    chevron(
-        ui.painter(),
-        pos2(rect.right() - 16.0, rect.center().y),
-        !open,
-        MUTED.get(),
-    );
-    let _ = key;
-    let mut picked = None;
-    Popup::menu(&resp).width(width.max(300.0)).show(|ui| {
-        for (value, name, detail) in options {
-            let mut job = LayoutJob::default();
-            job.append(
-                name,
-                0.0,
-                egui::TextFormat::simple(FontId::proportional(12.0), TEXT.get()),
-            );
-            job.append(
-                detail,
-                10.0,
-                egui::TextFormat::simple(FontId::proportional(11.0), MUTED.get()),
-            );
-            if ui.selectable_label(current == *value, job).clicked() {
-                picked = Some((*value).to_owned());
-            }
-        }
-    });
-    picked
 }
 
 /// Control segmentado: `rounded-lg border border-line p-0.5`, cada opción a partes iguales.

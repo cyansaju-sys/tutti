@@ -13,6 +13,7 @@ hot = ["dep:dioxus-devtools"]
 dioxus-devtools = { version = "0.7", optional = true }
 eframe = "0.38.0"
 fancy-regex = "0.16.2"
+getrandom = "0.3"
 egui_extras = { version = "0.38.0", features = ["file", "http", "image", "svg"] }
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 include_dir = "0.7.4"

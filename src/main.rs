@@ -7,6 +7,11 @@ mod widgets;
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    // Antigravity lanza la app así: solo hace de puente con el reparto de tareas, sin ventana.
+    if std::env::args().any(|a| a == functions::orchestra::launch::BRIDGE_ARG) {
+        functions::orchestra::bridge::run();
+        return Ok(());
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Tutti")
@@ -33,7 +38,7 @@ fn main() -> eframe::Result {
                 }));
             }
             i18n::init();
-            Ok(Box::new(app::App::default()))
+            Ok(Box::new(app::App::new(&cc.egui_ctx)))
         }),
     )
 }

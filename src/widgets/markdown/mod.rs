@@ -72,6 +72,8 @@ fn picture<'a>(ui: &Ui, src: &str, alt: &str, width: Option<f32>) -> Option<egui
 }
 
 fn document(ui: &mut Ui, meta: &[(String, String)], body: &str) {
+    // Lo que se lee sí se puede seleccionar y copiar.
+    ui.style_mut().interaction.selectable_labels = true;
     ui.spacing_mut().item_spacing.y = 8.0;
     if !meta.is_empty() {
         header(ui, meta);

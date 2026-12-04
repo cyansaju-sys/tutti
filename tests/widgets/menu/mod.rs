@@ -214,3 +214,49 @@ fn the_button_stays_highlighted_while_its_menu_is_open() {
     assert!(egui::Popup::is_any_open(&ctx), "el menú no se abrió");
     assert!(highlighted, "el botón perdió el resaltado");
 }
+
+#[test]
+fn a_select_opens_its_menu_and_returns_the_chosen_value() {
+    let ctx = egui::Context::default();
+    let options = [("a", "Uno", "el primero"), ("b", "Dos", "")];
+    let field = std::cell::Cell::new(Rect::NOTHING);
+    let picked = std::cell::RefCell::new(None);
+    let run = |events: Vec<Event>| {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 400.0))),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            let (response, value) = select(ui, &options, "a", 320.0, SelectStyle::Field);
+            field.set(response.rect);
+            if value.is_some() {
+                *picked.borrow_mut() = value;
+            }
+        });
+        output.textures_delta.clear();
+    };
+    let press = |at: Pos2| {
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        run(vec![Event::PointerMoved(at)]);
+        run(vec![button(true)]);
+        run(vec![button(false)]);
+        run(Vec::new());
+        run(Vec::new());
+    };
+    run(Vec::new());
+    press(field.get().center());
+    assert!(egui::Popup::is_any_open(&ctx));
+    // La segunda fila: bajo el campo, el hueco (4), el borde y relleno (5) y una fila y media.
+    press(egui::pos2(
+        field.get().center().x,
+        field.get().bottom() + 4.0 + 5.0 + ROW_HEIGHT * 1.5,
+    ));
+    assert_eq!(picked.borrow().as_deref(), Some("b"));
+    assert!(!egui::Popup::is_any_open(&ctx));
+}

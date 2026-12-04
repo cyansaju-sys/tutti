@@ -846,7 +846,8 @@ impl McpPanel {
                                         egui::Label::new(
                                             RichText::new(about).size(11.0).color(TEXT.get()),
                                         )
-                                        .truncate(),
+                                        .truncate()
+                                        .selectable(true),
                                     );
                                 }
                             });

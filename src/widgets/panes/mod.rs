@@ -4,14 +4,17 @@ mod layout;
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align2, CornerRadius, FontId, Id, Key, Modifiers, Rect, ScrollArea, Sense, Stroke, Ui,
-    UiBuilder, pos2, vec2,
+    self, Align2, Color32, CornerRadius, FontId, Id, Key, Modifiers, Rect, ScrollArea, Sense,
+    Stroke, Ui, UiBuilder, pos2, vec2,
 };
 
 use crate::functions::agents::{self, Agent};
+use crate::functions::orchestra::launch::Launch;
+use crate::functions::orchestra::{Hub, Mark, View};
 use crate::i18n::{t, tv};
 use crate::ui::icons;
 use crate::ui::theme::{ACCENT, ACCENT_BG, DANGER, LINE, MUTED, OK, TERMINAL, TEXT, overlay};
@@ -42,6 +45,10 @@ pub struct Panes {
     files: bool,
     /// Procesos que acabaron mal o no arrancaron.
     errors: Vec<String>,
+    /// Reparto de tareas: se entera de qué agentes hay abiertos.
+    hub: Option<Hub>,
+    /// Lo que el reparto quiere que se marque en las pestañas.
+    view: Arc<View>,
 }
 
 /// Lo que se pide desde las pestañas o desde un hueco.
@@ -51,6 +58,7 @@ enum Pick {
     Close(u32),
     Open(Agent),
     Files,
+    Lead(u32),
 }
 
 impl Panes {
@@ -76,26 +84,90 @@ impl Panes {
         self.showing() && self.panes.values().any(|p| p.terminal.focused(ctx))
     }
 
-    pub fn open(&mut self, ctx: &egui::Context, cwd: &Path, agent: &Agent) {
-        self.counter += 1;
-        match Terminal::agent(ctx, cwd, format!("Agente {}", self.counter), agent) {
-            Ok(terminal) => {
-                self.panes.insert(
-                    self.counter,
-                    Pane {
-                        agent: agent.clone(),
-                        terminal,
-                        started: Instant::now(),
-                    },
-                );
-                self.groups.open(self.counter);
-                self.files = false;
-            }
-            Err(e) => self.errors.push(e),
+    pub fn set_hub(&mut self, hub: Option<Hub>) {
+        self.hub = hub;
+    }
+
+    /// Lo toma al día; se llama cada fotograma.
+    pub fn sync(&mut self) {
+        self.view = self.hub.as_ref().map(Hub::view).unwrap_or_default();
+    }
+
+    /// Se está viendo ese agente y es el activo.
+    pub fn is_current(&self, agent: &str) -> bool {
+        self.showing() && self.groups.layout().current().map(agent_id).as_deref() == Some(agent)
+    }
+
+    /// Trae delante el agente con ese id del reparto.
+    pub fn focus_agent(&mut self, agent: &str) {
+        let found = self.panes.keys().copied().find(|&id| agent_id(id) == agent);
+        if let Some(id) = found {
+            self.select(id);
         }
     }
 
+    pub fn open(&mut self, ctx: &egui::Context, cwd: &Path, agent: &Agent) {
+        if let Err(e) = self.start(ctx, cwd, agent, None) {
+            self.errors.push(e);
+        }
+    }
+
+    /// Abre el agente que pide otro, con su tarea y sin quitarle el teclado a nadie; devuelve el
+    /// id con el que lo conoce el reparto.
+    pub fn open_delegated(
+        &mut self,
+        ctx: &egui::Context,
+        cwd: &Path,
+        agent: &Agent,
+        task: &str,
+    ) -> Result<String, String> {
+        let id = self.start(ctx, cwd, agent, Some(task))?;
+        if let Some(pane) = self.panes.get_mut(&id) {
+            pane.terminal.keep_focus_elsewhere();
+        }
+        Ok(agent_id(id))
+    }
+
+    fn start(
+        &mut self,
+        ctx: &egui::Context,
+        cwd: &Path,
+        agent: &Agent,
+        task: Option<&str>,
+    ) -> Result<u32, String> {
+        self.counter += 1;
+        let id = self.counter;
+        let launch = match &self.hub {
+            Some(hub) => hub.launch(&agent_id(id), agent, task),
+            None => Launch {
+                args: agent.args.clone(),
+                env: Vec::new(),
+            },
+        };
+        let terminal = Terminal::agent(ctx, cwd, format!("Agente {id}"), agent, &launch)?;
+        if let Some(hub) = &self.hub {
+            hub.register(&agent_id(id), agent, cwd, terminal.session());
+            if let Some(task) = task {
+                hub.deliver(&agent_id(id), &agent.command, task);
+            }
+        }
+        self.panes.insert(
+            id,
+            Pane {
+                agent: agent.clone(),
+                terminal,
+                started: Instant::now(),
+            },
+        );
+        self.groups.open(id);
+        self.files = false;
+        Ok(id)
+    }
+
     fn close(&mut self, id: u32) {
+        if let Some(hub) = &self.hub {
+            hub.unregister(&agent_id(id));
+        }
         self.panes.remove(&id); // al soltarse, la sesión mata su proceso
         self.groups.close(id);
         self.give_focus();
@@ -223,8 +295,11 @@ impl Panes {
                         let Some(pane) = self.panes.get(&id) else {
                             continue;
                         };
-                        let (rect, _) = ui.allocate_exact_size(vec2(170.0, 24.0), Sense::hover());
-                        if let Some(p) = title(ui, rect, id, pane, visible.contains(&id), 6.0) {
+                        let marks = self.marks(id);
+                        let width = if marks.any() { 250.0 } else { 170.0 };
+                        let (rect, _) = ui.allocate_exact_size(vec2(width, 24.0), Sense::hover());
+                        let active = visible.contains(&id);
+                        if let Some(p) = title(ui, rect, id, pane, &marks, active, 6.0) {
                             pick = Some(p);
                         }
                     }
@@ -314,7 +389,15 @@ impl Panes {
                     ..corners(cell)
                 };
                 if let Some(pane) = self.panes.get(&id)
-                    && let Some(p) = title(ui, header, id, pane, current == Some(id), round)
+                    && let Some(p) = title(
+                        ui,
+                        header,
+                        id,
+                        pane,
+                        &self.marks(id),
+                        current == Some(id),
+                        round,
+                    )
                 {
                     pick = Some(p);
                 }
@@ -336,6 +419,16 @@ impl Panes {
             ui.ctx().request_repaint();
         }
         self.apply(ui.ctx(), Some(cwd), pick);
+    }
+
+    fn marks(&self, id: u32) -> Marks {
+        let agent = agent_id(id);
+        let leader = self.view.leader.as_deref();
+        Marks {
+            mark: self.view.marks.get(&agent).cloned().unwrap_or_default(),
+            leader: leader == Some(agent.as_str()),
+            can_lead: leader.is_some_and(|l| l != agent),
+        }
     }
 
     /// La pestaña de un grupo.
@@ -397,9 +490,11 @@ impl Panes {
             let (rect, response) = button(ui, Id::unique(("agent-hidden", id)));
             let square = Rect::from_center_size(rect.center(), vec2(14.0, 14.0));
             icon::paint(ui, square, &pane.agent.name, &pane.agent.command);
-            if pane.terminal.busy() {
+            let asking = self.marks(id).mark.asking;
+            if asking || pane.terminal.busy() {
+                let color = if asking { DANGER.get() } else { OK.get() };
                 ui.painter()
-                    .circle_filled(rect.right_top() + vec2(-3.0, 3.0), 3.0, OK.get());
+                    .circle_filled(rect.right_top() + vec2(-3.0, 3.0), 3.0, color);
                 ui.ctx().request_repaint_after(Duration::from_millis(500));
             }
             if response.on_hover_text(&pane.agent.name).clicked() {
@@ -419,6 +514,12 @@ impl Panes {
             Some(Pick::Focus(id)) => self.select(id),
             Some(Pick::Close(id)) => self.close(id),
             Some(Pick::Files) => self.files = true,
+            Some(Pick::Lead(id)) => {
+                if let Some(hub) = &self.hub {
+                    hub.set_leader(&agent_id(id));
+                    self.sync();
+                }
+            }
             Some(Pick::Open(agent)) => {
                 if let Some(cwd) = cwd {
                     self.open(ctx, cwd, &agent);
@@ -430,6 +531,11 @@ impl Panes {
     }
 }
 
+/// El nombre de un panel para el reparto de tareas (`a1`, `a2`…).
+fn agent_id(id: u32) -> String {
+    format!("a{id}")
+}
+
 /// «5 min», «2 h 3 min»…; nada durante el primer minuto.
 fn elapsed(time: Duration) -> String {
     match time.as_secs() / 60 {
@@ -439,20 +545,64 @@ fn elapsed(time: Duration) -> String {
     }
 }
 
-/// La pestaña de un agente: icono, nombre, si está trabajando, cuánto lleva y cerrar.
+/// Lo que el reparto marca en la pestaña de un agente.
+struct Marks {
+    mark: Mark,
+    leader: bool,
+    can_lead: bool,
+}
+
+impl Marks {
+    fn any(&self) -> bool {
+        self.leader || self.can_lead || self.mark != Mark::default()
+    }
+}
+
+/// Una etiqueta redondeada que acaba en `right`; devuelve dónde empieza.
+fn chip(ui: &Ui, key: Id, right: f32, y: f32, text: &str, color: Color32, tip: String) -> f32 {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), FontId::proportional(10.0), color);
+    let size = galley.size() + vec2(12.0, 3.0);
+    let rect = Rect::from_min_size(pos2(right - size.x, y - size.y / 2.0), size);
+    ui.painter()
+        .rect_filled(rect, size.y / 2.0, color.gamma_multiply(0.16));
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, color);
+    ui.interact(rect, key, Sense::hover()).on_hover_text(tip);
+    rect.left() - 4.0
+}
+
+/// La bandera de «hacer líder».
+fn flag(ui: &Ui, center: egui::Pos2, color: Color32) {
+    let top = center + vec2(-3.5, -5.0);
+    let stroke = Stroke::new(1.2, color);
+    ui.painter()
+        .line_segment([top, top + vec2(0.0, 10.0)], stroke);
+    let cloth = Rect::from_min_size(top, vec2(7.5, 5.0));
+    ui.painter().rect_filled(cloth, 0.0, color);
+}
+
+/// La pestaña de un agente: icono, nombre, si está trabajando, cuánto lleva, lo del reparto y
+/// cerrar.
 fn title(
     ui: &mut Ui,
     rect: Rect,
     id: u32,
     pane: &Pane,
+    marks: &Marks,
     active: bool,
     radius: impl Into<CornerRadius>,
 ) -> Option<Pick> {
     let radius = radius.into();
     let key = Id::unique(("agent-tab", id, rect.top() as i32));
     let response = ui.interact(rect, key, Sense::click());
+    let working_role = marks.mark.role.as_ref().is_some_and(|(_, w)| *w);
     if active {
         ui.painter().rect_filled(rect, radius, ACCENT_BG.get());
+    } else if working_role {
+        ui.painter()
+            .rect_filled(rect, radius, OK.get().gamma_multiply(0.1));
     } else if response.hovered() {
         ui.painter().rect_filled(rect, radius, overlay(12));
     }
@@ -484,7 +634,45 @@ fn title(
         MUTED.get(),
     );
     let mut right = time.left() - 6.0;
-    if pane.terminal.busy() {
+    let mut flagged = false;
+    if marks.can_lead {
+        let button = Rect::from_center_size(pos2(right - 8.0, y), vec2(16.0, 16.0));
+        let b = ui.interact(button, key.with("lead"), Sense::click());
+        let color = if b.hovered() {
+            ui.painter().rect_filled(button, 4.0, LINE.get());
+            ACCENT.get()
+        } else {
+            MUTED.get()
+        };
+        flag(ui, button.center(), color);
+        flagged = b.on_hover_text(t("pane.makeLeader")).clicked();
+        right = button.left() - 4.0;
+    }
+    if let Some((parent, name)) = &marks.mark.parent {
+        let text = tv("pane.subOf", &[("name", name)]);
+        let tip = tv("pane.openedBy", &[("title", parent)]);
+        right = chip(ui, key.with("sub"), right, y, &text, ACCENT.get(), tip);
+    }
+    if marks.mark.inbox > 0 {
+        let count = marks.mark.inbox.to_string();
+        let text = format!("✉ {count}");
+        let tip = tv("pane.inbox", &[("n", &count)]);
+        right = chip(ui, key.with("inbox"), right, y, &text, ACCENT.get(), tip);
+    }
+    if marks.mark.asking {
+        let (text, tip) = (t("pane.askingShort"), t("pane.asking").to_owned());
+        right = chip(ui, key.with("asking"), right, y, text, DANGER.get(), tip);
+    }
+    if let Some((role, working)) = &marks.mark.role {
+        let (color, key_text) = if *working {
+            (OK.get(), "pane.roleWorking")
+        } else {
+            (MUTED.get(), "pane.roleIdle")
+        };
+        let tip = tv(key_text, &[("role", role)]);
+        right = chip(ui, key.with("role"), right, y, role, color, tip);
+    }
+    if pane.terminal.busy() && !marks.mark.asking && !working_role {
         ui.painter()
             .circle_filled(pos2(right - 3.0, y), 3.0, OK.get());
         right -= 12.0;
@@ -495,17 +683,25 @@ fn title(
     }
     let clip = Rect::from_min_max(
         pos2(square.right() + 6.0, rect.top()),
-        pos2(right, rect.bottom()),
+        pos2(right.max(square.right() + 6.0), rect.bottom()),
     );
+    let name = if marks.leader {
+        format!("{} · {}", pane.agent.name, t("pane.leader"))
+    } else {
+        pane.agent.name.clone()
+    };
     ui.painter_at(clip).text(
         clip.left_center(),
         Align2::LEFT_CENTER,
-        &pane.agent.name,
+        &name,
         FontId::proportional(12.0),
         if active { TEXT.get() } else { MUTED.get() },
     );
     if x.on_hover_text(t("pane.close")).clicked() {
         return Some(Pick::Close(id));
+    }
+    if flagged {
+        return Some(Pick::Lead(id));
     }
     let response = if open_for.is_empty() {
         response

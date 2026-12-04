@@ -6,6 +6,7 @@ pub mod highlight;
 pub mod lsp;
 pub mod markdown;
 pub mod mcp;
+pub mod orchestra;
 pub mod prefs;
 pub mod problems;
 pub mod search;

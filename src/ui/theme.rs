@@ -229,5 +229,10 @@ fn visuals(ctx: &egui::Context) {
     v.widgets.open.fg_stroke = Stroke::new(1.0, TEXT.get());
     ctx.set_theme(theme);
     ctx.set_visuals_of(theme, v);
-    ctx.all_styles_mut(|style| style.spacing.menu_margin = egui::Margin::symmetric(3, 4));
+    ctx.all_styles_mut(|style| {
+        style.spacing.menu_margin = egui::Margin::symmetric(3, 4);
+        // Como en la app anterior (`user-select: none`): los rótulos no se seleccionan; solo los
+        // campos y el contenido que lo pida.
+        style.interaction.selectable_labels = false;
+    });
 }

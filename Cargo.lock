@@ -4319,6 +4319,7 @@ dependencies = [
  "eframe",
  "egui_extras",
  "fancy-regex",
+ "getrandom 0.3.4",
  "image",
  "include_dir",
  "portable-pty",

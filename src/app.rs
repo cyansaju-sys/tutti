@@ -4,6 +4,7 @@ use eframe::egui::{
 };
 
 use crate::functions::lsp::{Lsp, Wake};
+use crate::functions::orchestra::{Hub, View};
 use crate::functions::problems::{self, Problem};
 use crate::i18n::{t, tv};
 use crate::ui::dialog::{Answer, Confirm};
@@ -91,6 +92,8 @@ pub struct App {
     search: SearchPanel,
     agents: AgentsPanel,
     panes: Panes,
+    /// Reparto de tareas entre agentes (servidor MCP «tutti»); `None` si está desactivado.
+    hub: Option<Hub>,
     /// Cuándo se pulsó Ctrl+K, a la espera del Ctrl+O.
     chord: Option<f64>,
     /// Pregunta por los cambios sin guardar y lo que se hará después.
@@ -135,6 +138,7 @@ impl Default for App {
             search: SearchPanel::default(),
             agents: AgentsPanel::default(),
             panes: Panes::default(),
+            hub: None,
             chord: None,
             discarding: None,
             quitting: false,
@@ -143,6 +147,47 @@ impl Default for App {
 }
 
 impl App {
+    /// La app de la ventana: además arranca el reparto de tareas entre agentes.
+    pub fn new(ctx: &egui::Context) -> Self {
+        let mut app = Self::default();
+        let ctx = ctx.clone();
+        app.hub = Hub::start(move || ctx.request_repaint());
+        app.panes.set_hub(app.hub.clone());
+        app
+    }
+
+    /// Abre los agentes que pide el reparto de tareas y muestra sus avisos.
+    fn orchestra_events(&mut self, ctx: &egui::Context) {
+        let Some(hub) = &self.hub else {
+            return;
+        };
+        for request in hub.take_requests() {
+            let opened =
+                self.panes
+                    .open_delegated(ctx, &request.cwd, &request.agent, &request.prompt);
+            // Si quien lo pidió ya no espera, no hay a quién contestar.
+            let _ = request.reply.send(opened);
+        }
+        for text in hub.take_notices() {
+            self.footer.notify(false, text);
+        }
+        let focused = ctx.input(|i| i.viewport().focused).unwrap_or(true);
+        for waiting in hub.take_attention() {
+            // Si lo está viendo, no hace falta avisar.
+            if focused && self.panes.is_current(&waiting.id) {
+                continue;
+            }
+            let name = waiting.name.split(" · ").next().unwrap_or_default();
+            self.footer
+                .notify(false, tv("app.needsInput", &[("agent", name)]));
+            if !focused {
+                ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
+                    egui::UserAttentionType::Informational,
+                ));
+            }
+        }
+    }
+
     /// Hace algo que perdería los cambios sin guardar; si los hay, antes pregunta.
     fn after_discard(&mut self, ctx: &egui::Context, pending: Pending) {
         let names = self.editor.dirty_names();
@@ -448,6 +493,7 @@ impl App {
             self.title_action(ui.ctx(), action);
         }
 
+        self.panes.sync();
         self.refresh_git(ui.ctx());
         self.refresh_problems(ui.ctx());
 
@@ -536,7 +582,9 @@ impl App {
                                 let dirty = self.editor.dirty_paths();
                                 self.search.show(ui, self.tree.root(), &dirty);
                             } else if tab == Tab::Agents {
-                                self.agents.show(ui);
+                                let view: Option<std::sync::Arc<View>> =
+                                    self.hub.as_ref().map(Hub::view);
+                                self.agents.show(ui, self.tree.root(), view.as_deref());
                             } else if tab == Tab::Git {
                                 self.git.panel(ui);
                             } else if tab == Tab::Tutti {
@@ -585,6 +633,23 @@ impl App {
                         .notify(true, t("store.openProjectFirst").to_owned());
                 }
                 agents::Event::Notice(text) => self.footer.notify(false, text),
+                agents::Event::GoTo(id) => self.panes.focus_agent(&id),
+                agents::Event::ClearTasks => {
+                    if let Some(hub) = &self.hub {
+                        hub.clear_finished();
+                    }
+                }
+                agents::Event::RunRoles(goal) => {
+                    if let (Some(hub), Some(project)) = (&self.hub, self.tree.root()) {
+                        match hub.run_roles(project, &goal) {
+                            Ok(text) => {
+                                self.footer.notify(false, text);
+                                self.agents.close_roles();
+                            }
+                            Err(text) => self.footer.notify(true, text),
+                        }
+                    }
+                }
             }
         }
         self.tree.dialogs(ui.ctx());
@@ -673,6 +738,7 @@ impl App {
                 self.open_file(file);
             }
         }
+        self.orchestra_events(ui.ctx());
         self.panes.poll();
         for text in self.panes.take_errors() {
             self.footer.notify(true, text);

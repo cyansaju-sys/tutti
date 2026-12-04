@@ -10,6 +10,7 @@ use crate::functions::{prefs, storage};
 use crate::i18n::t;
 use crate::ui::theme::{self, ACCENT, LINE, MUTED, TEXT, overlay};
 use crate::ui::{dialog, input};
+use crate::widgets::menu::{self, SelectStyle};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Id {
@@ -29,6 +30,8 @@ enum Control {
     /// Un valor que se enseña pero no se puede cambiar.
     Fixed(&'static str),
     Check(bool),
+    /// Lista de opciones; la primera es la de partida.
+    Select(&'static [&'static str]),
     Text,
 }
 
@@ -82,7 +85,7 @@ const SETTINGS: [Setting; 10] = [
         group: 2,
         title: "ed.wordWrap.t",
         help: "ed.wordWrap.h",
-        control: Control::Fixed("off"),
+        control: Control::Select(&["off", "on"]),
     },
     Setting {
         id: Id::LineNumbers,
@@ -117,7 +120,7 @@ const SETTINGS: [Setting; 10] = [
         group: 3,
         title: "ed.autoSave.t",
         help: "ed.autoSave.h",
-        control: Control::Fixed("off"),
+        control: Control::Select(&["off", "afterDelay", "onFocusChange"]),
     },
 ];
 
@@ -258,6 +261,12 @@ impl Editor {
                         ui.add(egui::Label::new(help).wrap());
                         let mut value = value.to_owned();
                         ui.add(input::single(&mut value, "").desired_width(360.0));
+                    }
+                    Control::Select(values) => {
+                        ui.add(egui::Label::new(help).wrap());
+                        let options: Vec<_> = values.iter().map(|v| (*v, *v, "")).collect();
+                        // Aún no se puede cambiar: ninguno de estos ajustes se aplica aquí.
+                        menu::select(ui, &options, values[0], 360.0, SelectStyle::Compact);
                     }
                     Control::Text => {
                         ui.add(egui::Label::new(help).wrap());

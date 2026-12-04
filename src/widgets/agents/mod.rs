@@ -1,26 +1,36 @@
 //! El apartado «Agentes» de la barra lateral: los instalados, abrirlos y añadir otros.
 
 pub mod icon;
+mod tasks;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use eframe::egui::{
     self, Align2, FontId, Id, Key, Rect, RichText, ScrollArea, Sense, Stroke, Ui, pos2, vec2,
 };
 
 use crate::functions::agents::{self, Agent};
+use crate::functions::orchestra::{self, View};
 use crate::i18n::{t, tv};
 use crate::ui::dialog::{self, Kind};
-use crate::ui::theme::{ACCENT, ACCENT_BG, DANGER, MUTED, TEXT, overlay};
+use crate::ui::input;
+use crate::ui::theme::{ACCENT, ACCENT_BG, DANGER, MUTED, OK, TEXT, overlay};
 
 const ROW: f32 = 34.0;
 const ICON: f32 = 20.0;
+/// Cada cuánto se vuelve a mirar cuántos roles tiene el proyecto.
+const ROLES_REFRESH: Duration = Duration::from_secs(2);
 /// Cuántos ejecutables se muestran a la vez en el diálogo.
 const SHOWN: usize = 60;
 
 pub enum Event {
     Open(Agent),
     Notice(String),
+    /// Ir al panel del agente con ese id.
+    GoTo(String),
+    ClearTasks,
+    RunRoles(String),
 }
 
 /// El diálogo «Añadir agente».
@@ -40,6 +50,12 @@ pub struct AgentsPanel {
     seen: Option<u64>,
     adding: Option<Adding>,
     events: Vec<Event>,
+    tasks: tasks::Tasks,
+    /// Roles del proyecto y cuándo se contaron.
+    roles: usize,
+    counted: Option<(PathBuf, Instant)>,
+    /// El objetivo que se está escribiendo para lanzar los roles.
+    goal: Option<String>,
 }
 
 impl AgentsPanel {
@@ -47,12 +63,34 @@ impl AgentsPanel {
         std::mem::take(&mut self.events)
     }
 
-    pub fn show(&mut self, ui: &mut Ui) {
+    /// Se lanzaron los roles: el diálogo ya no hace falta.
+    pub fn close_roles(&mut self) {
+        self.goal = None;
+    }
+
+    fn count_roles(&mut self, project: Option<&Path>) {
+        let Some(project) = project else {
+            self.roles = 0;
+            return;
+        };
+        let fresh = self
+            .counted
+            .as_ref()
+            .is_some_and(|(p, at)| p == project && at.elapsed() < ROLES_REFRESH);
+        if !fresh {
+            self.roles = orchestra::role_count(project);
+            self.counted = Some((project.to_path_buf(), Instant::now()));
+        }
+    }
+
+    /// `view` es lo del reparto de tareas; `None` si está desactivado.
+    pub fn show(&mut self, ui: &mut Ui, project: Option<&Path>, view: Option<&View>) {
         let frame = ui.ctx().cumulative_frame_nr();
         if self.seen.is_none_or(|seen| frame > seen + 1) {
             self.agents = agents::detect();
         }
         self.seen = Some(frame);
+        self.count_roles(project.filter(|_| view.is_some()));
         ui.add_space(6.0);
         self.header(ui);
         if self.agents.is_empty() {
@@ -135,6 +173,12 @@ impl AgentsPanel {
                         open = Some(agent.clone());
                     }
                 }
+                if self.roles > 0 && roles_button(ui, self.roles) {
+                    self.goal = Some(String::new());
+                }
+                if let Some(view) = view {
+                    self.tasks.show(ui, view, &mut self.events);
+                }
             });
         if let Some(command) = remove {
             agents::remove(&command);
@@ -142,6 +186,37 @@ impl AgentsPanel {
         }
         if let Some(agent) = open {
             self.events.push(Event::Open(agent));
+        }
+    }
+
+    /// Pide el objetivo común para lanzar todos los roles.
+    fn roles_dialog(&mut self, ctx: &egui::Context) {
+        let Some(goal) = &mut self.goal else {
+            return;
+        };
+        let (mut run, mut cancel) = (false, false);
+        let title = Some(t("fs.playTitle"));
+        let closed = dialog::show(ctx, "roles-run", 440.0, title, |ui| {
+            dialog::text(ui, t("fs.playBody"));
+            // Antes que el campo, que si no se queda con el Enter.
+            let send = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
+            let edit = egui::TextEdit::multiline(goal).desired_rows(4);
+            let field = ui.add(input::styled(edit, t("fs.playGoalPh")));
+            if ui.memory(|m| m.focused().is_none()) {
+                field.request_focus();
+            }
+            let ready = !goal.trim().is_empty();
+            run = send && ready;
+            dialog::actions(ui, |ui| {
+                run |= dialog::button(ui, t("fs.playRun"), Kind::Primary, ready).clicked();
+                cancel = dialog::button(ui, t("dlg.cancel"), Kind::Ghost, true).clicked();
+            });
+        });
+        if run {
+            let goal = goal.trim().to_owned();
+            self.events.push(Event::RunRoles(goal));
+        } else if cancel || closed {
+            self.goal = None;
         }
     }
 
@@ -179,6 +254,7 @@ impl AgentsPanel {
 
     /// El diálogo se dibuja aunque se cambie de apartado.
     pub fn dialogs(&mut self, ctx: &egui::Context) {
+        self.roles_dialog(ctx);
         let Some(adding) = &mut self.adding else {
             return;
         };
@@ -271,4 +347,23 @@ impl AgentsPanel {
             self.adding = None;
         }
     }
+}
+
+/// «Lanzar los roles (n)», a todo lo ancho.
+fn roles_button(ui: &mut Ui, roles: usize) -> bool {
+    ui.add_space(8.0);
+    let (full, response) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+    let rect = full.shrink2(vec2(10.0, 0.0));
+    let alpha = if response.hovered() { 0.25 } else { 0.15 };
+    ui.painter()
+        .rect_filled(rect, 8.0, OK.get().gamma_multiply(alpha));
+    let label = tv("pane.runRoles", &[("n", &roles.to_string())]);
+    ui.painter_at(rect).text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        format!("▶ {label}"),
+        FontId::proportional(12.0),
+        OK.get(),
+    );
+    response.clicked()
 }

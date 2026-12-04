@@ -1,6 +1,11 @@
+use std::f32::consts::PI;
+use std::sync::Arc;
+
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Id, ImageSource, Rect, Response, Sense, Stroke,
-    Ui, UiKind, vec2,
+    self, Align2, Color32, CornerRadius, FontId, Galley, Id, ImageSource, Popup, Rect, RectAlign,
+    Response, ScrollArea, Sense, Stroke, Ui, UiKind,
+    text::{LayoutJob, TextWrapping},
+    vec2,
 };
 
 use crate::ui::glyphs::chevron;
@@ -51,7 +56,7 @@ pub fn dropdown(ui: &mut Ui, label: &str, width: f32, add_items: impl FnOnce(&mu
 
 /// Una fila del menú: texto a la izquierda y, si lo hay, el atajo a la derecha.
 pub fn item(ui: &mut Ui, label: &str, shortcut: Option<&str>, enabled: bool) -> Response {
-    row(ui, None, label, shortcut, enabled, TEXT.get())
+    row(ui, None, label, shortcut, enabled, TEXT.get(), false)
 }
 
 /// Si la fila está resaltada. Hay un solo resalte para el ratón y el teclado: al mover el ratón
@@ -98,12 +103,12 @@ pub fn submenu(ui: &mut Ui, label: &str, width: f32, add_items: impl FnOnce(&mut
 
 /// Fila con su icono delante.
 pub fn icon_item(ui: &mut Ui, icon: ImageSource<'_>, label: &str) -> Response {
-    row(ui, Some(icon), label, None, true, TEXT.get())
+    row(ui, Some(icon), label, None, true, TEXT.get(), false)
 }
 
 /// Fila de algo que borra: en rojo, icono incluido.
 pub fn danger_item(ui: &mut Ui, icon: ImageSource<'_>, label: &str) -> Response {
-    row(ui, Some(icon), label, None, true, DANGER.get())
+    row(ui, Some(icon), label, None, true, DANGER.get(), false)
 }
 
 fn row(
@@ -113,6 +118,7 @@ fn row(
     shortcut: Option<&str>,
     enabled: bool,
     color: Color32,
+    checked: bool,
 ) -> Response {
     let (rect, response) = ui.allocate_exact_size(
         vec2(ui.available_width(), ROW_HEIGHT),
@@ -153,14 +159,28 @@ fn row(
             FontId::proportional(12.0),
             text,
         );
+        let mut right = rect.right() - 12.0;
+        if checked {
+            let center = egui::pos2(right - 7.5, rect.center().y);
+            egui::Image::new(egui::include_image!("../../../assets/menu/check.svg"))
+                .tint(ACCENT.get())
+                .paint_at(ui, Rect::from_center_size(center, vec2(15.0, 15.0)));
+            right -= 15.0 + 8.0;
+        }
         if let Some(shortcut) = shortcut {
-            painter.text(
-                rect.right_center() - vec2(12.0, 0.0),
-                Align2::RIGHT_CENTER,
-                shortcut,
-                FontId::proportional(11.0),
-                MUTED.get().gamma_multiply(if enabled { 1.0 } else { 0.6 }),
+            // Si no cabe entero junto al texto, se corta con puntos suspensivos.
+            let label_width = painter
+                .layout_no_wrap(label.to_owned(), FontId::proportional(12.0), text)
+                .size()
+                .x;
+            let room = right - (rect.left() + indent + label_width + 8.0);
+            let muted = MUTED.get().gamma_multiply(if enabled { 1.0 } else { 0.6 });
+            let galley = elided(painter, shortcut, 11.0, muted, room.max(0.0));
+            let at = egui::pos2(
+                right - galley.size().x,
+                rect.center().y - galley.size().y / 2.0,
             );
+            painter.galley(at, galley, muted);
         }
     }
     if response.clicked() {
@@ -173,6 +193,101 @@ fn row(
         ui.close_kind(UiKind::Menu);
     }
     response
+}
+
+/// Texto en una sola línea, cortado con «…» al llegar a `width`.
+fn elided(
+    painter: &egui::Painter,
+    text: &str,
+    size: f32,
+    color: Color32,
+    width: f32,
+) -> Arc<Galley> {
+    let mut job = LayoutJob::simple_singleline(text.to_owned(), FontId::proportional(size), color);
+    job.wrap = TextWrapping::truncate_at_width(width);
+    painter.layout_job(job)
+}
+
+/// Los dos desplegables de la app anterior.
+#[derive(Clone, Copy, PartialEq)]
+pub enum SelectStyle {
+    /// El de los formularios: la opción en medio peso, su explicación y la flecha, que se gira al abrir.
+    Field,
+    /// El de los ajustes: solo la opción y la doble flecha.
+    Compact,
+}
+
+/// Desplegable con el aspecto de la app: un campo que abre un menú con la opción elegida marcada.
+/// Las opciones son (valor, nombre, explicación). Devuelve el campo y el valor recién elegido.
+pub fn select(
+    ui: &mut Ui,
+    options: &[(&str, &str, &str)],
+    current: &str,
+    width: f32,
+    style: SelectStyle,
+) -> (Response, Option<String>) {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
+    let open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&response));
+    let shown = options.iter().find(|o| o.0 == current);
+    let (name, detail) = shown.map_or((current, ""), |o| (o.1, o.2));
+    if ui.is_rect_visible(rect) {
+        // `bg-ov/4`, y `bg-ov/7` al pasar o con el menú abierto.
+        let hot = open || (ui.is_enabled() && response.hovered());
+        ui.painter()
+            .rect_filled(rect, 6.0, overlay(if hot { 18 } else { 10 }));
+        let end = rect.right() - 12.0 - 16.0 - 8.0;
+        let left = rect.left() + 12.0;
+        let galley = elided(ui.painter(), name, 12.0, TEXT.get(), end - left);
+        let at = egui::pos2(left, rect.center().y - galley.size().y / 2.0);
+        let name_width = galley.size().x;
+        ui.painter().galley(at, galley.clone(), TEXT.get());
+        let arrow = if style == SelectStyle::Field {
+            ui.painter().galley(at + vec2(0.5, 0.0), galley, TEXT.get()); // medio peso
+            let x = left + name_width + 8.0;
+            if !detail.is_empty() && x < end {
+                let galley = elided(ui.painter(), detail, 12.0, MUTED.get(), end - x);
+                let at = egui::pos2(x, rect.center().y - galley.size().y / 2.0);
+                ui.painter().galley(at, galley, MUTED.get());
+            }
+            egui::Image::new(egui::include_image!("../../../assets/menu/expand_more.svg"))
+                .rotate(if open { PI } else { 0.0 }, vec2(0.5, 0.5))
+        } else {
+            egui::Image::new(egui::include_image!("../../../assets/menu/unfold_more.svg"))
+        };
+        let center = egui::pos2(rect.right() - 20.0, rect.center().y);
+        arrow
+            .tint(MUTED.get())
+            .paint_at(ui, Rect::from_center_size(center, vec2(16.0, 16.0)));
+    }
+
+    let min_width = if style == SelectStyle::Field {
+        300.0
+    } else {
+        160.0
+    };
+    let mut picked = None;
+    Popup::menu(&response)
+        .align(RectAlign::BOTTOM_END)
+        .gap(4.0)
+        .info(egui::UiStackInfo::new(UiKind::Menu))
+        .show(|ui| {
+            // El ancho del menú incluye su relleno (3) y su borde (1) a cada lado.
+            ui.set_width(width.max(min_width) - 8.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let max_height = ui.ctx().content_rect().height() * 0.6;
+            ScrollArea::vertical()
+                .max_height(max_height)
+                .show(ui, |ui| {
+                    for (value, name, detail) in options {
+                        let detail = (!detail.is_empty()).then_some(*detail);
+                        let chosen = *value == current;
+                        if row(ui, None, name, detail, true, TEXT.get(), chosen).clicked() {
+                            picked = Some((*value).to_owned());
+                        }
+                    }
+                });
+        });
+    (response, picked)
 }
 
 /// Línea fina entre grupos de filas (`mx-2 my-1 border-t border-ov/8`).
