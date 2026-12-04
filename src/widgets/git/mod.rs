@@ -3,6 +3,7 @@
 
 pub mod diff;
 pub mod graph;
+mod mini_graph;
 pub mod picker;
 
 use std::collections::HashMap;
@@ -30,6 +31,10 @@ use crate::widgets::menu;
 
 const REFRESH: Duration = Duration::from_secs(2);
 const ROW: f32 = 24.0;
+const SECTION: f32 = 22.0;
+/// El poco aire que hay encima de cada sección.
+const GAP: f32 = 4.0;
+const GRAPH_HEIGHT: &str = "tutti.git.graph.height";
 
 pub fn code_color(code: char) -> Color32 {
     match code {
@@ -94,6 +99,9 @@ pub struct Git {
     /// Rama de la que ya se consultó el remoto al abrir el apartado.
     fetched: Option<String>,
     discarding: Option<Discard>,
+    graph: mini_graph::MiniGraph,
+    /// Alto del grafo, si se ha arrastrado su borde.
+    graph_height: Option<f32>,
 }
 
 /// Cambios que se van a descartar, a la espera de que se confirme.
@@ -423,82 +431,125 @@ impl Git {
             self.run(&ctx, t("git.fetching"), None, git::fetch);
         }
 
-        egui::Frame::NONE
-            .inner_margin(egui::Margin::symmetric(6, 6))
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
-                self.commit_box(ui, &status);
-                self.branch_card(ui, &status);
-                if !status.has_remote {
-                    ui.vertical_centered(|ui| {
-                        ui.label(
-                            egui::RichText::new(t("git.noRemote"))
-                                .size(10.0)
-                                .color(MUTED.get()),
-                        );
-                    });
-                }
-                if status.files.iter().any(|f| f.code == 'C') {
-                    self.conflict_banner(ui);
-                }
-                self.file_lists(ui, &status);
-            });
+        // Arriba los cambios y, pegado abajo, el grafo; cada uno se pliega con su flecha.
+        let mut area = ui.available_rect_before_wrap().shrink2(vec2(6.0, 0.0));
+        area.min.y += GAP;
+        // Lo plegado se queda en su cabecera y lo abierto usa el resto; con las dos plegadas,
+        // las cabeceras van seguidas.
+        let (changes_closed, graph_closed) = (collapsed("panel"), collapsed("graph"));
+        let split = if changes_closed {
+            area.top() + SECTION + GAP
+        } else if graph_closed {
+            area.bottom() - SECTION
+        } else {
+            let height = self
+                .graph_height
+                .or_else(|| storage::get(GRAPH_HEIGHT)?.parse().ok())
+                .unwrap_or(area.height() * 0.4);
+            area.bottom() - clamp_graph(height, area.height())
+        };
+        let (top, bottom) = area.split_top_bottom_at_y(split);
+        let top = top.with_max_y(split - GAP);
+        let child = |ui: &mut Ui, rect: Rect| {
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+            child.set_clip_rect(rect.intersect(ui.clip_rect()));
+            child.spacing_mut().item_spacing.y = 6.0;
+            child
+        };
+
+        let mut changes = child(ui, top);
+        let (_, open) = section(&mut changes, "panel", t("git.groupChanges"), 0.0);
+        if open {
+            self.commit_box(&mut changes, &status);
+            if !status.has_remote {
+                changes.vertical_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new(t("git.noRemote"))
+                            .size(10.0)
+                            .color(MUTED.get()),
+                    );
+                });
+            }
+            if status.files.iter().any(|f| f.code == 'C') {
+                self.conflict_banner(&mut changes);
+            }
+            self.file_lists(&mut changes, &status);
+        }
+
+        self.graph_section(&mut child(ui, bottom), &status);
+        // Con las dos abiertas, el hueco entre ellas se arrastra para repartir el alto.
+        if !changes_closed && !graph_closed {
+            self.resize_graph(ui, area, split);
+        }
+        ui.allocate_rect(area, Sense::hover());
     }
 
-    fn branch_card(&mut self, ui: &mut Ui, status: &Status) {
-        let (card, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
-        let p = ui.painter();
-        // Una línea ligera, sin tarjeta: solo se resalta al pasar el ratón.
-        if response.hovered() {
-            p.rect_filled(card, 6.0, overlay(12));
-        }
-        let color = if response.hovered() {
-            TEXT.get()
-        } else {
-            MUTED.get()
-        };
-        icon_branch(p, pos2(card.left() + 10.0, card.center().y), ACCENT.get());
-        // Las píldoras van de derecha a izquierda; el nombre ocupa lo que queda.
-        let mut right = card.right() - 6.0;
-        let mut pill = |text: String, fill: Color32, color: Color32| {
-            // Monoespaciada: la normal no tiene «↑» ni «↓».
-            let g = p.layout_no_wrap(text, FontId::monospace(10.0), color);
-            let r = Rect::from_min_max(
-                pos2(right - g.size().x - 10.0, card.center().y - 8.0),
-                pos2(right, card.center().y + 8.0),
+    fn resize_graph(&mut self, ui: &mut Ui, area: Rect, split: f32) {
+        let handle = Rect::from_x_y_ranges(area.x_range(), split - GAP - 3.0..=split + 2.0);
+        let response = ui.interact(handle, Id::unique("git-graph-resize"), Sense::drag());
+        // La raya solo aparece al ir a cogerla.
+        if response.hovered() || response.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+            ui.painter().hline(
+                area.x_range(),
+                split - GAP / 2.0,
+                Stroke::new(2.0, ACCENT.get()),
             );
-            p.rect_filled(r, 8.0, fill);
-            p.galley(r.center() - g.size() / 2.0, g, color);
-            right = r.left() - 4.0;
-        };
-        pill(
-            status.files.len().to_string(),
-            ACCENT.get().gamma_multiply(0.18),
+        }
+        if response.dragged()
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            self.graph_height = Some(clamp_graph(area.bottom() - pointer.y, area.height()));
+        }
+        if response.drag_stopped()
+            && let Some(height) = self.graph_height
+        {
+            storage::set(GRAPH_HEIGHT, &height.to_string());
+        }
+    }
+
+    /// El grafo, con traer, subir y abrirlo entero en la cabecera.
+    fn graph_section(&mut self, ui: &mut Ui, status: &Status) {
+        let ctx = ui.ctx().clone();
+        let (head, open) = section(ui, "graph", t("git.graph"), 66.0);
+        let mut right = head.right();
+        if icon_button(
+            ui,
+            &mut right,
+            head,
+            t("git.openGraph"),
+            icon_open,
             ACCENT.get(),
-        );
-        if status.has_upstream && status.ahead > 0 {
-            pill(format!("↑{}", status.ahead), overlay(20), MUTED.get());
+        ) {
+            self.events.push(Event::ShowCommits);
         }
-        if status.has_upstream && status.behind > 0 {
-            pill(format!("↓{}", status.behind), overlay(20), MUTED.get());
+        if status.has_remote {
+            if icon_button(
+                ui,
+                &mut right,
+                head,
+                t("git.pushHint"),
+                icon_push,
+                ACCENT.get(),
+            ) {
+                self.run(&ctx, t("git.pushing"), None, git::push);
+            }
+            if icon_button(
+                ui,
+                &mut right,
+                head,
+                t("git.pullTip"),
+                icon_pull,
+                ACCENT.get(),
+            ) {
+                self.run(&ctx, t("git.pulling"), None, git::pull);
+            }
         }
-        let clip = Rect::from_min_max(
-            pos2(card.left() + 21.0, card.top()),
-            pos2(right - 14.0, card.max.y),
-        );
-        let name = ui.painter_at(clip).text(
-            pos2(clip.left(), card.center().y),
-            Align2::LEFT_CENTER,
-            &status.branch,
-            FontId::proportional(11.5),
-            color,
-        );
-        // La flecha dice que se puede cambiar.
-        let x = name.right().min(clip.right()) + 8.0;
-        chevron(ui.painter(), pos2(x, card.center().y), true, color);
-        if response.on_hover_text(t("title.changeBranch")).clicked() {
-            self.events.push(Event::ShowBranches);
+        if open
+            && let Some(top) = self.top()
+            && self.graph.show(ui, &top, self.generation)
+        {
+            self.events.push(Event::ShowCommits);
         }
     }
 
@@ -510,28 +561,35 @@ impl Git {
         let enter = ui.memory(|m| m.has_focus(id))
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
         egui::Frame::NONE
-            .fill(overlay(10))
-            .corner_radius(8.0)
-            .inner_margin(egui::Margin::same(4))
+            .inner_margin(egui::Margin::ZERO)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
-                ScrollArea::vertical()
-                    .id_salt("git-message-scroll")
-                    .max_height(72.0)
-                    .show(ui, |ui| {
-                        ui.add(
-                            TextEdit::multiline(&mut self.message)
-                                .id(id)
-                                .hint_text(t("git.messagePlaceholder"))
-                                .font(FontId::proportional(12.0))
-                                .text_color(TEXT.get())
-                                .frame(
-                                    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(6, 6)),
-                                )
-                                .desired_rows(1)
-                                .desired_width(f32::INFINITY),
-                        );
-                    });
+                let focused = ui.memory(|m| m.has_focus(id));
+                let border = if focused { ACCENT.get() } else { LINE.get() };
+                let message = egui::Frame::NONE
+                    .fill(overlay(8))
+                    .stroke(Stroke::new(1.0, border))
+                    .corner_radius(6.0);
+                message.show(ui, |ui| {
+                    ScrollArea::vertical()
+                        .id_salt("git-message-scroll")
+                        .max_height(72.0)
+                        .show(ui, |ui| {
+                            ui.add(
+                                TextEdit::multiline(&mut self.message)
+                                    .id(id)
+                                    .hint_text(t("git.messagePlaceholder"))
+                                    .font(FontId::proportional(12.0))
+                                    .text_color(TEXT.get())
+                                    .frame(
+                                        egui::Frame::NONE
+                                            .inner_margin(egui::Margin::symmetric(6, 6)),
+                                    )
+                                    .desired_rows(1)
+                                    .desired_width(f32::INFINITY),
+                            );
+                        });
+                });
 
                 let written = !self.message.trim().is_empty();
                 let can_push =
@@ -557,11 +615,16 @@ impl Git {
                 let busy = self.busy();
 
                 let (row, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+                    ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
                 let (main, more) = row.split_left_right_at_x(row.right() - 24.0);
                 let main_response = ui.interact(main, Id::unique("git-main"), Sense::click());
                 let more_response = ui.interact(more, Id::unique("git-more"), Sense::click());
-                let fill = if ready { ACCENT.get() } else { overlay(18) };
+                // Sin nada que hacer, el mismo color pero apagado.
+                let fill = if ready {
+                    ACCENT.get()
+                } else {
+                    ACCENT.get().gamma_multiply(0.18)
+                };
                 let color = if ready { BG.get() } else { MUTED.get() };
                 let p = ui.painter();
                 p.rect_filled(row, 6.0, fill);
@@ -589,13 +652,15 @@ impl Git {
                     more.y_range().shrink(3.0),
                     Stroke::new(1.0, color.gamma_multiply(0.4)),
                 );
-                p.text(
-                    main.center(),
+                let text = p.text(
+                    main.center() + vec2(8.0, 0.0),
                     Align2::CENTER_CENTER,
                     busy.unwrap_or(&label),
-                    FontId::proportional(11.5),
+                    FontId::proportional(12.0),
                     color,
                 );
+                let check = pos2(text.left() - 10.0, main.center().y);
+                line(p, check, &[(-4.5, 0.0), (-1.5, 3.0), (4.5, -3.5)], color);
                 chevron(p, more.center(), true, color);
 
                 if busy.is_none() && (main_response.on_hover_text(hint).clicked() || enter) {
@@ -705,8 +770,8 @@ impl Git {
 
     fn group(&mut self, ui: &mut Ui, key: &str, title: &str, files: &[File], staged: bool) {
         let ctx = ui.ctx().clone();
-        let setting = format!("tutti.git.{key}.collapsed");
-        let collapsed = storage::get(&setting).as_deref() == Some("1");
+        let setting = setting(key);
+        let collapsed = collapsed(key);
         let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
         let mut right = head.right();
         if !staged && !files.is_empty() {
@@ -905,6 +970,59 @@ enum Commit {
     Amend,
     Push,
     Sync,
+}
+
+/// Ni tan bajo que no se vea nada ni tan alto que tape el mensaje y el botón.
+fn clamp_graph(height: f32, total: f32) -> f32 {
+    height.min(total - 120.0).max(80.0).min(total - SECTION)
+}
+
+fn setting(key: &str) -> String {
+    format!("tutti.git.{key}.collapsed")
+}
+
+fn collapsed(key: &str) -> bool {
+    storage::get(&setting(key)).as_deref() == Some("1")
+}
+
+/// Cabecera de una sección con su flecha; `actions` es el sitio que se deja a la derecha para
+/// sus botones. Devuelve la cabecera y si está abierta.
+fn section(ui: &mut Ui, key: &str, title: &str, actions: f32) -> (Rect, bool) {
+    let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), SECTION), Sense::hover());
+    let area = Rect::from_min_max(head.min, pos2(head.right() - actions, head.max.y));
+    let response = ui.interact(area, Id::unique(("git-section", key)), Sense::click());
+    let open = !collapsed(key);
+    chevron(
+        ui.painter(),
+        pos2(head.left() + 14.0, head.center().y),
+        open,
+        MUTED.get(),
+    );
+    // No hay fuente en negrita: se pinta dos veces con medio punto de diferencia.
+    for dx in [0.0, 0.5] {
+        ui.painter().text(
+            pos2(head.left() + 24.0 + dx, head.center().y),
+            Align2::LEFT_CENTER,
+            title,
+            FontId::proportional(12.0),
+            TEXT.get(),
+        );
+    }
+    if response.clicked() {
+        storage::set(&setting(key), if open { "1" } else { "0" });
+        ui.ctx().request_repaint();
+    }
+    (head, open)
+}
+
+fn icon_push(p: &Painter, c: egui::Pos2, color: Color32) {
+    line(p, c, &[(0.0, 5.0), (0.0, -4.5)], color);
+    line(p, c, &[(-3.5, -1.0), (0.0, -4.5), (3.5, -1.0)], color);
+}
+
+fn icon_pull(p: &Painter, c: egui::Pos2, color: Color32) {
+    line(p, c, &[(0.0, -5.0), (0.0, 4.5)], color);
+    line(p, c, &[(-3.5, 1.0), (0.0, 4.5), (3.5, 1.0)], color);
 }
 
 /// Botón cuadrado pequeño, colocado de derecha a izquierda.

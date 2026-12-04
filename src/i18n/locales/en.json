@@ -48,7 +48,7 @@
   "tutti.cat.explanation": "Explanation",
   "tt.files": "Explorer",
   "tt.search": "Search",
-  "tt.git": "Git",
+  "tt.git": "Version control",
   "tt.agents": "Agents",
   "tt.tutti": "Tutti",
   "tt.ai": "AI usage",
@@ -197,7 +197,7 @@
   "tab.files": "Files",
   "tab.search": "Search",
   "tab.agents": "Agents",
-  "tab.git": "Git",
+  "tab.git": "Version control",
   "tab.ai": "AI usage and history",
   "app.updateAvailable": "A new version is available: v{v}",
   "app.needsInput": "{agent} is waiting for your authorization",
@@ -436,7 +436,7 @@
   "sc.searchProject": "Search in the project",
   "sc.replaceProject": "Find and replace in the project",
   "sc.agents": "Agents",
-  "sc.git": "Git",
+  "sc.git": "Version control",
   "sc.context": "Project context",
   "sc.mcp": "MCP servers",
   "sc.usage": "AI usage and history",
@@ -1324,5 +1324,8 @@
   "wt.removeAndLose": "Remove and lose them",
   "m.git.noRun": "Could not run git: {error}",
   "m.git.noTrash": "Could not move “{path}” to the trash: {error}",
-  "pane.group": "Group {n}"
+  "pane.group": "Group {n}",
+  "git.graph": "Graph",
+  "git.openGraph": "Open the full graph",
+  "git.pullTip": "Download the commits from the remote"
 }

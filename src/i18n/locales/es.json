@@ -48,7 +48,7 @@
   "tutti.cat.explanation": "Explicación",
   "tt.files": "Explorador",
   "tt.search": "Buscar",
-  "tt.git": "Git",
+  "tt.git": "Gestión de versiones",
   "tt.agents": "Agentes",
   "tt.tutti": "Tutti",
   "tt.ai": "Consumo de IA",
@@ -197,7 +197,7 @@
   "tab.files": "Archivos",
   "tab.search": "Buscar",
   "tab.agents": "Agentes",
-  "tab.git": "Git",
+  "tab.git": "Gestión de versiones",
   "tab.ai": "Consumo e historial de IA",
   "app.updateAvailable": "Hay una versión nueva: v{v}",
   "app.needsInput": "{agent} espera tu autorización",
@@ -436,7 +436,7 @@
   "sc.searchProject": "Buscar en el proyecto",
   "sc.replaceProject": "Buscar y reemplazar en el proyecto",
   "sc.agents": "Agentes",
-  "sc.git": "Git",
+  "sc.git": "Gestión de versiones",
   "sc.context": "Contexto del proyecto",
   "sc.mcp": "Servidores MCP",
   "sc.usage": "Consumo e historial de IA",
@@ -1324,5 +1324,8 @@
   "wt.removeAndLose": "Quitar y perderlos",
   "m.git.noRun": "No se pudo ejecutar git: {error}",
   "m.git.noTrash": "No se pudo mover «{path}» a la papelera: {error}",
-  "pane.group": "Grupo {n}"
+  "pane.group": "Grupo {n}",
+  "git.graph": "Gráfico",
+  "git.openGraph": "Abrir el grafo completo",
+  "git.pullTip": "Traer los commits del remoto"
 }

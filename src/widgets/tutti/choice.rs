@@ -1,10 +1,11 @@
 //! Diálogo «¿Cómo quieres crear…?»: un formulario guiado o pedírselo a un agente.
 
-use eframe::egui::{self, Context, FontId, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
+use eframe::egui::{
+    self, Align2, Context, FontId, Id, Margin, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2,
+};
 
 use crate::functions::tutti::Section;
 use crate::ui::dialog;
-use crate::ui::glyphs::chevron;
 use crate::ui::theme::{ACCENT, ACCENT_BG, LINE, MUTED, TEXT, overlay};
 
 pub enum Pick {
@@ -42,12 +43,14 @@ fn texts(s: Section) -> Texts {
 pub fn show(ctx: &Context, section: Section) -> Option<Pick> {
     let t = texts(section);
     let mut pick = None;
-    let closed = dialog::show(ctx, "tutti-choice", 460.0, Some(t.title), |ui| {
-        ui.spacing_mut().item_spacing.y = 8.0;
+    let (crossed, dismissed) = dialog::frame(ctx, "tutti-choice", 360.0, Margin::same(6), |ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        let crossed = header(ui, t.title);
         if option(ui, Icon::Form, t.form, t.form_hint, true) {
             pick = Some(Pick::Form);
         }
-        // Sin agentes integrados todavía, esta opción se ve apagada (como en la app anterior sin agente instalado).
+        // Sin agentes integrados todavía, esta opción se ve apagada (como en la app anterior
+        // sin agente instalado).
         option(
             ui,
             Icon::Agent,
@@ -55,8 +58,34 @@ pub fn show(ctx: &Context, section: Section) -> Option<Pick> {
             super::parts::NO_AGENT,
             false,
         );
+        crossed
     });
-    pick.or(closed.then_some(Pick::Close))
+    pick.or((crossed || dismissed).then_some(Pick::Close))
+}
+
+/// Título pequeño y × en una sola línea; devuelve si se pulsó la ×.
+fn header(ui: &mut Ui, title: &str) -> bool {
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+    ui.painter().text(
+        pos2(row.left() + 8.0, row.center().y),
+        Align2::LEFT_CENTER,
+        title,
+        FontId::proportional(11.5),
+        MUTED.get(),
+    );
+    let r = Rect::from_center_size(pos2(row.right() - 11.0, row.center().y), vec2(20.0, 20.0));
+    let response = ui.interact(r, Id::unique("tutti-choice-close"), Sense::click());
+    let color = if response.hovered() {
+        ui.painter().rect_filled(r, 5.0, overlay(15));
+        TEXT.get()
+    } else {
+        MUTED.get()
+    };
+    for d in [vec2(3.5, 3.5), vec2(3.5, -3.5)] {
+        ui.painter()
+            .line_segment([r.center() - d, r.center() + d], Stroke::new(1.2, color));
+    }
+    response.clicked()
 }
 
 enum Icon {
@@ -64,65 +93,52 @@ enum Icon {
     Agent,
 }
 
-/// Una opción del diálogo: icono, título, explicación y flecha. Devuelve si se pulsó (solo si está activa).
+/// Una opción en forma de fila: icono, título y explicación. Devuelve si se pulsó (solo si está
+/// activa).
 fn option(ui: &mut Ui, icon: Icon, title: &str, hint: &str, enabled: bool) -> bool {
     let width = ui.available_width();
-    let text_x = 14.0 + 32.0 + 12.0;
+    let text_x = 36.0;
     let hint_galley = ui.painter().layout(
         hint.to_owned(),
         FontId::proportional(11.0),
         MUTED.get(),
-        width - text_x - 34.0,
+        width - text_x - 8.0,
     );
-    let height = (24.0 + 13.0 + 2.0 + hint_galley.size().y).max(58.0);
+    let title_g =
+        ui.painter()
+            .layout_no_wrap(title.to_owned(), FontId::proportional(12.5), TEXT.get());
+    let text_height = title_g.size().y + 1.0 + hint_galley.size().y;
     let sense = if enabled {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, height), sense);
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, text_height + 12.0), sense);
     let hovered = enabled && resp.hovered();
     if hovered {
-        ui.painter().rect_filled(rect, 8.0, ACCENT_BG.get());
+        ui.painter().rect_filled(rect, 6.0, ACCENT_BG.get());
     }
     let border = if hovered { ACCENT.get() } else { LINE.get() };
     ui.painter().rect_stroke(
         rect,
-        8.0,
+        6.0,
         Stroke::new(1.0, border),
         egui::StrokeKind::Inside,
     );
     let dim = |c: egui::Color32| if enabled { c } else { c.gamma_multiply(0.45) };
-    let boxr = Rect::from_center_size(
-        pos2(rect.left() + 14.0 + 16.0, rect.center().y),
-        vec2(32.0, 32.0),
+    let top = rect.center().y - text_height / 2.0;
+    glyph(
+        ui,
+        pos2(rect.left() + 18.0, top + title_g.size().y / 2.0 + 1.0),
+        icon,
+        dim(ACCENT.get()),
     );
-    ui.painter().rect_filled(boxr, 6.0, overlay(15));
-    glyph(ui, boxr.center(), icon, dim(ACCENT.get()));
-    let title_g = ui.painter().layout_no_wrap(
-        title.to_owned(),
-        FontId::proportional(13.0),
-        dim(TEXT.get()),
-    );
-    let top = rect.center().y - (title_g.size().y + 2.0 + hint_galley.size().y) / 2.0;
     let tx = rect.left() + text_x;
+    let below = top + title_g.size().y + 1.0;
     ui.painter()
-        .galley(pos2(tx, top), title_g.clone(), dim(TEXT.get()));
+        .galley_with_override_text_color(pos2(tx, top), title_g, dim(TEXT.get()));
     ui.painter()
-        .galley(pos2(tx + 0.5, top), title_g.clone(), dim(TEXT.get()));
-    ui.painter().galley(
-        pos2(tx, top + title_g.size().y + 2.0),
-        hint_galley,
-        dim(MUTED.get()),
-    );
-    if enabled {
-        chevron(
-            ui.painter(),
-            pos2(rect.right() - 20.0, rect.center().y),
-            false,
-            MUTED.get(),
-        );
-    }
+        .galley_with_override_text_color(pos2(tx, below), hint_galley, dim(MUTED.get()));
     enabled && resp.clicked()
 }
 

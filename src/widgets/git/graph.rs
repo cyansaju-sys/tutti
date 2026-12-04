@@ -25,7 +25,7 @@ const COLORS: [(u8, u8, u8); 8] = [
     (0xf0, 0xa6, 0x74),
     (0x82, 0xaa, 0xff),
 ];
-const STEP: f32 = 16.0;
+pub(super) const STEP: f32 = 16.0;
 const HEIGHT: f32 = 28.0;
 const UNCOMMITTED: Color32 = Color32::from_rgb(0x8b, 0x92, 0xa8);
 
@@ -680,7 +680,7 @@ impl Graph {
 }
 
 /// Las líneas de la fila y el punto del commit.
-fn lines(ui: &Ui, rect: Rect, row: &Row, commit: &Commit) {
+pub(super) fn lines(ui: &Ui, rect: Rect, row: &Row, commit: &Commit) {
     let p = ui.painter();
     let x = |lane: usize| rect.left() + lane as f32 * STEP + STEP / 2.0;
     let (top, mid, bottom) = (rect.top(), rect.center().y, rect.bottom());
