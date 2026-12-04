@@ -18,6 +18,7 @@ use eframe::egui::{
 
 use crate::functions::git::{self, Blame, File, Mark, Status};
 use crate::functions::storage;
+use crate::i18n::{t, tv};
 use crate::ui::dialog::{Answer, Confirm};
 use crate::ui::glyphs::chevron;
 use crate::ui::icons;
@@ -273,10 +274,10 @@ impl Git {
             return;
         };
         if !status.has_remote {
-            return self.notice("No hay repositorio remoto");
+            return self.notice(t("git.noRemote"));
         }
         let (upstream, ahead, behind) = (status.has_upstream, status.ahead, status.behind);
-        self.run(ctx, "Sincronizando…", None, move |top| {
+        self.run(ctx, t("git.syncing"), None, move |top| {
             if upstream && behind > 0 {
                 git::pull(top)?;
             }
@@ -296,13 +297,13 @@ impl Git {
         };
         let message = self.message.trim().to_owned();
         if message.is_empty() && mode != Commit::Amend {
-            return self.notice("Escribe el mensaje del commit");
+            return self.notice(t("git.writeMessage"));
         }
         if !status.has_remote && matches!(mode, Commit::Push | Commit::Sync) {
-            return self.notice("No hay repositorio remoto");
+            return self.notice(t("git.noRemote"));
         }
         let upstream = status.has_upstream;
-        self.run_commit(ctx, "Haciendo commit…", move |top| {
+        self.run_commit(ctx, t("git.committing"), move |top| {
             git::commit(top, &message, mode == Commit::Amend)?;
             if mode == Commit::Sync && upstream {
                 git::pull(top)?;
@@ -322,7 +323,7 @@ impl Git {
         let path = top.join(&file.path);
         let (label, before, after) = if staged {
             (
-                "preparado",
+                t("git.diffStaged"),
                 git::show(&top, "HEAD", &file.path),
                 git::show(&top, "", &file.path),
             )
@@ -331,7 +332,7 @@ impl Git {
             let after = std::fs::read(&path)
                 .ok()
                 .map(|b| String::from_utf8_lossy(&b).into_owned());
-            ("sin preparar", before, after)
+            (t("git.diffUnstaged"), before, after)
         };
         self.events.push(Event::OpenDiff {
             path,
@@ -353,30 +354,19 @@ impl Git {
             .map(|f| f.path.clone())
             .collect();
         let text = match files {
-            [one] if one.untracked() => format!(
-                "«{}» es un archivo nuevo: se moverá a la papelera.",
-                one.path
-            ),
-            [one] => format!(
-                "«{}» volverá a como estaba antes de tus cambios. No se puede deshacer.",
-                one.path
-            ),
+            [one] if one.untracked() => tv("git.discardNew", &[("name", &one.path)]),
+            [one] => tv("git.discardOne", &[("name", &one.path)]),
             _ => {
-                let mut text = format!(
-                    "Se descartarán los cambios de {} archivos. No se puede deshacer.",
-                    files.len()
-                );
+                let mut text = tv("git.discardMany", &[("n", &files.len().to_string())]);
                 if !fresh.is_empty() {
-                    text += &format!(
-                        " {} de ellos son archivos nuevos y irán a la papelera.",
-                        fresh.len()
-                    );
+                    text += " ";
+                    text += &tv("git.discardManyNew", &[("n", &fresh.len().to_string())]);
                 }
                 text
             }
         };
-        let question = Confirm::new(text, "Descartar cambios")
-            .title("¿Descartar los cambios?")
+        let question = Confirm::new(text, t("git.discard"))
+            .title(t("git.discardTitle"))
             .danger();
         self.discarding = Some(Discard {
             question,
@@ -399,8 +389,8 @@ impl Git {
         {
             self.run(
                 ctx,
-                "Descartando…",
-                Some("Cambios descartados"),
+                t("git.discarding"),
+                Some(t("git.discardDone")),
                 move |top| git::discard(top, &tracked, &fresh),
             );
         }
@@ -410,11 +400,11 @@ impl Git {
     pub fn panel(&mut self, ui: &mut Ui) {
         let Some(status) = self.status.clone() else {
             let text = if self.root.is_none() {
-                "Abre un proyecto primero"
+                t("git.openProject")
             } else if self.loaded {
-                "Esta carpeta no es un repositorio git"
+                t("git.noRepo")
             } else {
-                "Leyendo…"
+                t("git.reading")
             };
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -430,19 +420,19 @@ impl Git {
             && self.fetched.as_deref() != Some(&status.branch)
         {
             self.fetched = Some(status.branch.clone());
-            self.run(&ctx, "Consultando el remoto…", None, git::fetch);
+            self.run(&ctx, t("git.fetching"), None, git::fetch);
         }
 
         egui::Frame::NONE
             .inner_margin(egui::Margin::symmetric(6, 6))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
-                self.branch_card(ui, &status);
                 self.commit_box(ui, &status);
+                self.branch_card(ui, &status);
                 if !status.has_remote {
                     ui.vertical_centered(|ui| {
                         ui.label(
-                            egui::RichText::new("No hay repositorio remoto")
+                            egui::RichText::new(t("git.noRemote"))
                                 .size(10.0)
                                 .color(MUTED.get()),
                         );
@@ -457,14 +447,23 @@ impl Git {
 
     fn branch_card(&mut self, ui: &mut Ui, status: &Status) {
         let (card, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
+            ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
         let p = ui.painter();
-        p.rect_filled(card, 8.0, overlay(if response.hovered() { 18 } else { 10 }));
-        icon_branch(p, pos2(card.left() + 13.0, card.center().y), ACCENT.get());
+        // Una línea ligera, sin tarjeta: solo se resalta al pasar el ratón.
+        if response.hovered() {
+            p.rect_filled(card, 6.0, overlay(12));
+        }
+        let color = if response.hovered() {
+            TEXT.get()
+        } else {
+            MUTED.get()
+        };
+        icon_branch(p, pos2(card.left() + 10.0, card.center().y), ACCENT.get());
         // Las píldoras van de derecha a izquierda; el nombre ocupa lo que queda.
         let mut right = card.right() - 6.0;
         let mut pill = |text: String, fill: Color32, color: Color32| {
-            let g = p.layout_no_wrap(text, FontId::proportional(10.0), color);
+            // Monoespaciada: la normal no tiene «↑» ni «↓».
+            let g = p.layout_no_wrap(text, FontId::monospace(10.0), color);
             let r = Rect::from_min_max(
                 pos2(right - g.size().x - 10.0, card.center().y - 8.0),
                 pos2(right, card.center().y + 8.0),
@@ -485,17 +484,20 @@ impl Git {
             pill(format!("↓{}", status.behind), overlay(20), MUTED.get());
         }
         let clip = Rect::from_min_max(
-            pos2(card.left() + 24.0, card.top()),
-            pos2(right, card.max.y),
+            pos2(card.left() + 21.0, card.top()),
+            pos2(right - 14.0, card.max.y),
         );
-        ui.painter_at(clip).text(
+        let name = ui.painter_at(clip).text(
             pos2(clip.left(), card.center().y),
             Align2::LEFT_CENTER,
             &status.branch,
-            FontId::proportional(12.0),
-            TEXT.get(),
+            FontId::proportional(11.5),
+            color,
         );
-        if response.on_hover_text("Cambiar de rama").clicked() {
+        // La flecha dice que se puede cambiar.
+        let x = name.right().min(clip.right()) + 8.0;
+        chevron(ui.painter(), pos2(x, card.center().y), true, color);
+        if response.on_hover_text(t("title.changeBranch")).clicked() {
             self.events.push(Event::ShowBranches);
         }
     }
@@ -520,7 +522,7 @@ impl Git {
                         ui.add(
                             TextEdit::multiline(&mut self.message)
                                 .id(id)
-                                .hint_text("Mensaje de commit")
+                                .hint_text(t("git.messagePlaceholder"))
                                 .font(FontId::proportional(12.0))
                                 .text_color(TEXT.get())
                                 .frame(
@@ -534,37 +536,23 @@ impl Git {
                 let written = !self.message.trim().is_empty();
                 let can_push =
                     status.ahead > 0 || (!status.has_upstream && status.files.is_empty());
+                let behind_hint = tv("git.behindHint", &[("n", &status.behind.to_string())]);
+                let behind_hint = behind_hint.as_str();
                 let (label, ready, hint) = if !status.has_remote {
-                    (
-                        "Commit".to_owned(),
-                        written,
-                        "Sin remoto: solo se puede hacer commit",
-                    )
+                    ("Commit".to_owned(), written, t("git.noRemoteOnlyCommit"))
                 } else if written {
-                    (
-                        "Commit".to_owned(),
-                        true,
-                        "Hace el commit; después podrás subirlo con Push",
-                    )
+                    ("Commit".to_owned(), true, t("git.commitHint"))
                 } else if status.has_upstream && status.behind > 0 {
-                    (
-                        format!("Pull {}", status.behind),
-                        true,
-                        "Faltan commits del remoto",
-                    )
+                    (format!("Pull {}", status.behind), true, behind_hint)
                 } else if can_push {
                     let count = if status.ahead > 0 {
                         format!("Push {}", status.ahead)
                     } else {
                         "Push".into()
                     };
-                    (count, true, "Sube los commits pendientes")
+                    (count, true, t("git.pushHint"))
                 } else {
-                    (
-                        "Commit".to_owned(),
-                        false,
-                        "Escribe un mensaje para hacer commit",
-                    )
+                    ("Commit".to_owned(), false, t("git.writeHint"))
                 };
                 let busy = self.busy();
 
@@ -614,33 +602,32 @@ impl Git {
                     if written {
                         self.commit(&ctx, Commit::Only);
                     } else if !status.has_remote {
-                        self.notice("No hay repositorio remoto");
+                        self.notice(t("git.noRemote"));
                     } else if status.has_upstream && status.behind > 0 {
-                        self.run(&ctx, "Trayendo…", None, git::pull);
+                        self.run(&ctx, t("git.pulling"), None, git::pull);
                     } else if can_push {
-                        self.run(&ctx, "Subiendo…", None, git::push);
+                        self.run(&ctx, t("git.pushing"), None, git::push);
                     } else {
-                        self.notice("Escribe el mensaje del commit");
+                        self.notice(t("git.writeMessage"));
                     }
                 }
-                egui::Popup::menu(&more_response.on_hover_text("Más opciones de confirmación"))
-                    .show(|ui| {
-                        ui.set_width(230.0);
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        for (text, mode) in [
-                            ("Confirmar", Commit::Only),
-                            ("Confirmar (modificar el último)", Commit::Amend),
-                            ("Confirmar y subir", Commit::Push),
-                            ("Confirmar y sincronizar", Commit::Sync),
-                        ] {
-                            if mode == Commit::Push {
-                                menu::separator(ui);
-                            }
-                            if menu::item(ui, text, None, busy.is_none()).clicked() {
-                                self.commit(&ctx, mode);
-                            }
+                egui::Popup::menu(&more_response.on_hover_text(t("git.cmMore"))).show(|ui| {
+                    ui.set_width(230.0);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for (text, mode) in [
+                        (t("git.cmCommit"), Commit::Only),
+                        (t("git.cmAmend"), Commit::Amend),
+                        (t("git.cmPush"), Commit::Push),
+                        (t("git.cmSync"), Commit::Sync),
+                    ] {
+                        if mode == Commit::Push {
+                            menu::separator(ui);
                         }
-                    });
+                        if menu::item(ui, text, None, busy.is_none()).clicked() {
+                            self.commit(&ctx, mode);
+                        }
+                    }
+                });
             });
     }
 
@@ -653,20 +640,18 @@ impl Git {
             .show(ui, |ui| {
                 ui.add(
                     egui::Label::new(
-                        egui::RichText::new(
-                            "Hay una operación con conflictos: abre cada archivo marcado con C y elige una versión; luego prepáralos y haz commit.",
-                        )
-                        .size(11.0)
-                        .color(MUTED.get()),
+                        egui::RichText::new(t("git.conflictBanner"))
+                            .size(11.0)
+                            .color(MUTED.get()),
                     )
                     .wrap(),
                 );
-                let abort = egui::RichText::new("Cancelar la operación")
+                let abort = egui::RichText::new(t("git.abortOp"))
                     .size(11.0)
                     .color(DANGER.get());
                 if ui.button(abort).clicked() {
                     let ctx = ui.ctx().clone();
-                    self.run(&ctx, "Cancelando…", None, git::abort_operation);
+                    self.run(&ctx, t("git.cancelling"), None, git::abort_operation);
                 }
             });
     }
@@ -676,13 +661,13 @@ impl Git {
             ui.add_space(40.0);
             ui.vertical_centered(|ui| {
                 ui.label(
-                    egui::RichText::new("Todo al día: no hay cambios")
+                    egui::RichText::new(t("git.clean"))
                         .size(12.0)
                         .color(MUTED.get()),
                 );
                 if ui
                     .button(
-                        egui::RichText::new("Abrir archivos")
+                        egui::RichText::new(t("git.openFiles"))
                             .size(12.0)
                             .color(TEXT.get()),
                     )
@@ -711,10 +696,10 @@ impl Git {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if !staged.is_empty() {
-                    self.group(ui, "staged", "PREPARADOS", &staged, true);
+                    self.group(ui, "staged", t("git.groupStaged"), &staged, true);
                     ui.add_space(6.0);
                 }
-                self.group(ui, "changes", "CAMBIOS", &changes, false);
+                self.group(ui, "changes", t("git.groupChanges"), &changes, false);
             });
     }
 
@@ -729,12 +714,12 @@ impl Git {
                 ui,
                 &mut right,
                 head,
-                "Preparar todo",
+                t("git.stageAll"),
                 icon_plus,
                 ACCENT.get(),
             ) {
                 let paths: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
-                self.run(&ctx, "Preparando…", None, move |top| {
+                self.run(&ctx, t("git.staging"), None, move |top| {
                     git::stage(top, &paths)
                 });
             }
@@ -742,7 +727,7 @@ impl Git {
                 ui,
                 &mut right,
                 head,
-                "Descartar todos los cambios",
+                t("git.discardAll"),
                 icon_undo,
                 DANGER.get(),
             ) {
@@ -821,19 +806,26 @@ impl Git {
                     ui,
                     &mut right,
                     row,
-                    "Quitar de lo preparado",
+                    t("git.unstageTip"),
                     icon_minus,
                     ACCENT.get(),
                 )
             } else {
-                icon_button(ui, &mut right, row, "Preparar", icon_plus, ACCENT.get())
+                icon_button(
+                    ui,
+                    &mut right,
+                    row,
+                    t("git.stageTip"),
+                    icon_plus,
+                    ACCENT.get(),
+                )
             };
             if !staged {
                 discard = icon_button(
                     ui,
                     &mut right,
                     row,
-                    "Descartar cambios",
+                    t("git.discard"),
                     icon_undo,
                     DANGER.get(),
                 );
@@ -842,7 +834,7 @@ impl Git {
                 ui,
                 &mut right,
                 row,
-                "Abrir el archivo",
+                t("git.openFile"),
                 icon_open,
                 ACCENT.get(),
             );
@@ -884,11 +876,11 @@ impl Git {
         if toggle {
             let paths = vec![file.path.clone()];
             if staged {
-                self.run(&ctx, "Quitando…", None, move |top| {
+                self.run(&ctx, t("git.unstaging"), None, move |top| {
                     git::unstage(top, &paths)
                 });
             } else {
-                self.run(&ctx, "Preparando…", None, move |top| {
+                self.run(&ctx, t("git.staging"), None, move |top| {
                     git::stage(top, &paths)
                 });
             }
@@ -896,7 +888,7 @@ impl Git {
             self.discard(&ctx, std::slice::from_ref(file));
         } else if open {
             self.events.push(Event::OpenFile(top.join(&file.path)));
-        } else if response.on_hover_text("Ver cambios").clicked() {
+        } else if response.on_hover_text(t("git.viewChanges")).clicked() {
             // Un conflicto se resuelve en el propio archivo.
             if file.code == 'C' {
                 self.events.push(Event::OpenFile(top.join(&file.path)));

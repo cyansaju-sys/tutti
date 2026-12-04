@@ -8,6 +8,7 @@ use eframe::egui::{
 use super::{Event, Git, code_color};
 use crate::functions::git::history::{self, Changed, Commit, Operation, Row};
 use crate::functions::git::{self, ago, branches};
+use crate::i18n::{t, tv};
 use crate::ui::dialog::{self, Kind as ButtonKind};
 use crate::ui::theme::{
     ACCENT, ACCENT_BG, DANGER, LINE, MUTED, OK, SURFACE, TEXT, WARNING, overlay,
@@ -74,11 +75,7 @@ impl Graph {
     pub fn show(&mut self, ui: &mut Ui, git: &mut Git) {
         let Some(status) = git.status().cloned() else {
             ui.centered_and_justified(|ui| {
-                ui.label(
-                    RichText::new("Esta carpeta no es un repositorio git")
-                        .size(12.0)
-                        .color(MUTED.get()),
-                );
+                ui.label(RichText::new(t("git.noRepo")).size(12.0).color(MUTED.get()));
             });
             return;
         };
@@ -90,7 +87,7 @@ impl Graph {
         if self.commits.is_empty() {
             ui.centered_and_justified(|ui| {
                 ui.label(
-                    RichText::new("Este repositorio todavía no tiene commits")
+                    RichText::new(t("gg.noCommits"))
                         .size(12.0)
                         .color(MUTED.get()),
                 );
@@ -164,7 +161,7 @@ impl Graph {
                                 rect.center().y,
                             ),
                             Align2::LEFT_CENTER,
-                            format!("Cambios sin commit ({changes})"),
+                            tv("gg.uncommitted", &[("n", &changes.to_string())]),
                             FontId::proportional(12.0),
                             MUTED.get(),
                         );
@@ -175,12 +172,9 @@ impl Graph {
             });
         if self.commits.len() >= history::LIMIT {
             ui.label(
-                RichText::new(format!(
-                    "Se muestran los últimos {} commits",
-                    history::LIMIT
-                ))
-                .size(11.0)
-                .color(MUTED.get()),
+                RichText::new(tv("gg.lastN", &[("n", &history::LIMIT.to_string())]))
+                    .size(11.0)
+                    .color(MUTED.get()),
             );
         }
     }
@@ -268,11 +262,13 @@ impl Graph {
             },
         );
 
-        let tip = format!(
-            "{}\n{} · {}\nClic: ver los cambios · clic derecho: más acciones",
-            commit.hash,
-            commit.author,
-            ago(commit.time)
+        let tip = tv(
+            "gg.rowTip",
+            &[
+                ("hash", &commit.hash),
+                ("author", &commit.author),
+                ("date", &ago(commit.time)),
+            ],
         );
         let commit = commit.clone();
         if response.clicked() {
@@ -295,14 +291,14 @@ impl Graph {
         commit: &Commit,
     ) {
         let item = |ui: &mut Ui, text: &str| menu::item(ui, text, None, true).clicked();
-        if item(ui, "Añadir etiqueta…") {
+        if item(ui, t("gg.addTag")) {
             self.ask = Some(Ask::Name {
                 tag: true,
                 commit: commit.clone(),
                 name: String::new(),
             });
         }
-        if item(ui, "Crear rama aquí…") {
+        if item(ui, t("gg.createBranchHere")) {
             self.ask = Some(Ask::Name {
                 tag: false,
                 commit: commit.clone(),
@@ -325,18 +321,18 @@ impl Graph {
         let mut switches = 0;
         for name in local.iter().filter(|n| **n != current) {
             switches += 1;
-            if item(ui, &format!("Cambiar a la rama {name}")) {
+            if item(ui, &tv("gg.switchBranch", &[("name", name)])) {
                 let name = (*name).to_owned();
-                git.run(ctx, "Cambiando de rama…", None, move |top| {
+                git.run(ctx, t("br.switching"), None, move |top| {
                     branches::checkout(top, &name, false)
                 });
             }
         }
         for name in &remote {
             switches += 1;
-            if item(ui, &format!("Cambiar a {name} (crea la local)")) {
+            if item(ui, &tv("gg.switchRemote", &[("name", name)])) {
                 let name = (*name).to_owned();
-                git.run(ctx, "Cambiando de rama…", None, move |top| {
+                git.run(ctx, t("br.switching"), None, move |top| {
                     branches::checkout(top, &name, true)
                 });
             }
@@ -351,13 +347,11 @@ impl Graph {
                 danger,
             })
         };
-        if switches == 0 && item(ui, "Checkout de este commit…") {
+        if switches == 0 && item(ui, t("gg.checkoutItem")) {
             self.ask = confirm(
                 Operation::Checkout,
-                "Checkout de un commit",
-                format!(
-                    "Te pondrás en {hash} sin rama (HEAD separado). Para conservar lo que hagas, crea una rama antes de hacer commits."
-                ),
+                t("gg.checkoutTitle"),
+                tv("gg.checkoutText", &[("hash", &hash)]),
                 false,
             );
         }
@@ -366,21 +360,19 @@ impl Graph {
             self.ask = confirm(
                 Operation::CherryPick,
                 "Cherry-pick",
-                format!("Se aplicarán los cambios de {hash} como un commit nuevo en «{current}»."),
+                tv("gg.cherryText", &[("hash", &hash), ("branch", current)]),
                 false,
             );
         }
-        if item(ui, "Revertir…") {
+        if item(ui, t("gg.revert")) {
             self.ask = confirm(
                 Operation::Revert,
-                "Revertir",
-                format!(
-                    "Se creará un commit nuevo en «{current}» que deshace los cambios de {hash}."
-                ),
+                t("gg.revertTitle"),
+                tv("gg.revertText", &[("hash", &hash), ("branch", current)]),
                 false,
             );
         }
-        if item(ui, "Unir a la rama actual…") {
+        if item(ui, t("gg.mergeItem")) {
             let target = local
                 .iter()
                 .find(|n| **n != current)
@@ -394,24 +386,22 @@ impl Graph {
                 no_commit: false,
             });
         }
-        if item(ui, "Rebase de la rama actual sobre este commit…") {
+        if item(ui, t("gg.rebaseItem")) {
             self.ask = confirm(
                 Operation::Rebase,
                 "Rebase",
-                format!(
-                    "Los commits de «{current}» se volverán a aplicar encima de {hash}. Cambia su historial."
-                ),
+                tv("gg.rebaseText", &[("hash", &hash), ("branch", current)]),
                 true,
             );
         }
-        if item(ui, "Reset de la rama actual a este commit…") {
+        if item(ui, t("gg.resetItem")) {
             self.ask = Some(Ask::Reset(commit.clone()));
         }
         menu::separator(ui);
-        if item(ui, "Copiar hash") {
+        if item(ui, t("gg.copyHash")) {
             ui.ctx().copy_text(commit.hash.clone());
         }
-        if item(ui, "Copiar mensaje") {
+        if item(ui, t("gg.copyMessage")) {
             ui.ctx().copy_text(commit.subject.clone());
         }
     }
@@ -423,24 +413,27 @@ impl Graph {
         let mut chosen: Option<(Operation, Commit)> = None;
         let mut cancel = false;
         let (width, title) = match ask {
-            Ask::Name { tag: true, .. } => (400.0, "Añadir etiqueta"),
-            Ask::Name { .. } => (400.0, "Crear rama"),
+            Ask::Name { tag: true, .. } => (400.0, t("gg.addTagTitle")),
+            Ask::Name { .. } => (400.0, t("gg.createBranchTitle")),
             Ask::Confirm { title, .. } => (440.0, *title),
-            Ask::Reset(_) => (460.0, "Reset de la rama actual"),
-            Ask::Merge { .. } => (480.0, "Unir (merge)"),
+            Ask::Reset(_) => (460.0, t("gg.resetTitle")),
+            Ask::Merge { .. } => (480.0, t("gg.mergeTitle")),
         };
         let cancel_button =
-            |ui: &mut Ui| dialog::button(ui, "Cancelar", ButtonKind::Ghost, true).clicked();
+            |ui: &mut Ui| dialog::button(ui, t("dlg.cancel"), ButtonKind::Ghost, true).clicked();
         let closed = dialog::show(ctx, "git-ask", width, Some(title), |ui| match ask {
             Ask::Name { tag, commit, name } => {
                 dialog::text(
                     ui,
-                    format!("En el commit {} · {}", commit.short(), commit.subject),
+                    tv(
+                        "gg.atCommit",
+                        &[("hash", commit.short()), ("subject", &commit.subject)],
+                    ),
                 );
                 let hint = if *tag {
-                    "Nombre de la etiqueta"
+                    t("gg.namePlaceholderTag")
                 } else {
-                    "Nombre de la rama"
+                    t("gg.namePlaceholderBranch")
                 };
                 let input = dialog::field(ui, name, hint);
                 let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -449,7 +442,8 @@ impl Graph {
                 }
                 let valid = branches::valid_name(name);
                 dialog::actions(ui, |ui| {
-                    let create = dialog::button(ui, "Crear", ButtonKind::Primary, valid).clicked();
+                    let create =
+                        dialog::button(ui, t("gg.create"), ButtonKind::Primary, valid).clicked();
                     if (create || enter) && valid {
                         let op = if *tag {
                             Operation::Tag(name.clone())
@@ -475,7 +469,7 @@ impl Graph {
                     } else {
                         ButtonKind::Primary
                     };
-                    let accept = dialog::button(ui, "Aceptar", kind, true);
+                    let accept = dialog::button(ui, t("gg.accept"), kind, true);
                     if ui.memory(|m| m.focused().is_none()) {
                         accept.request_focus();
                     }
@@ -488,28 +482,27 @@ impl Graph {
             Ask::Reset(commit) => {
                 dialog::text(
                     ui,
-                    format!(
-                        "La rama se moverá a {} · {}. Elige qué pasa con los cambios:",
-                        commit.short(),
-                        commit.subject
+                    tv(
+                        "gg.resetBody",
+                        &[("hash", commit.short()), ("subject", &commit.subject)],
                     ),
                 );
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.y = 6.0;
                     for (name, note, op) in [
                         (
-                            "Suave",
-                            "conserva los cambios preparados",
+                            t("gg.soft"),
+                            t("gg.softNote").trim_start_matches(" · "),
                             Operation::ResetSoft,
                         ),
                         (
-                            "Mixto",
-                            "conserva los cambios sin preparar",
+                            t("gg.mixed"),
+                            t("gg.mixedNote").trim_start_matches(" · "),
                             Operation::ResetMixed,
                         ),
                         (
-                            "Duro",
-                            "descarta todos los cambios sin guardar",
+                            t("gg.hard"),
+                            t("gg.hardNote").trim_start_matches(" · "),
                             Operation::ResetHard,
                         ),
                     ] {
@@ -528,29 +521,20 @@ impl Graph {
                 squash,
                 no_commit,
             } => {
-                dialog::text(
-                    ui,
-                    format!("¿Seguro que quieres unir {target} a la rama actual?"),
-                );
+                dialog::text(ui, tv("git.mergeBody", &[("target", target.as_str())]));
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
                     let plain = !*squash;
                     let label = |t: &str| RichText::new(t).size(12.0).color(TEXT.get());
+                    ui.add_enabled(plain, egui::Checkbox::new(no_ff, label(t("gg.noff"))));
+                    ui.checkbox(squash, label(t("gg.squash")));
                     ui.add_enabled(
                         plain,
-                        egui::Checkbox::new(
-                            no_ff,
-                            label("Crear un commit nuevo aunque se pueda avanzar (fast-forward)"),
-                        ),
-                    );
-                    ui.checkbox(squash, label("Juntar los commits en uno (squash)"));
-                    ui.add_enabled(
-                        plain,
-                        egui::Checkbox::new(no_commit, label("No hacer commit")),
+                        egui::Checkbox::new(no_commit, label(t("gg.nocommit"))),
                     );
                 });
                 dialog::actions(ui, |ui| {
-                    let accept = dialog::button(ui, "Sí, unir", ButtonKind::Primary, true);
+                    let accept = dialog::button(ui, t("gg.yesMerge"), ButtonKind::Primary, true);
                     if ui.memory(|m| m.focused().is_none()) {
                         accept.request_focus();
                     }
@@ -568,7 +552,7 @@ impl Graph {
         });
         if let Some((op, commit)) = chosen {
             self.ask = None;
-            git.run(ctx, "Ejecutando…", Some("Operación hecha"), move |top| {
+            git.run(ctx, t("git.running"), Some(t("git.opDone")), move |top| {
                 history::operate(top, &op, &commit)
             });
         } else if cancel || closed {
@@ -586,7 +570,7 @@ impl Graph {
         }
         let files = self.files.as_ref().map_or(&[][..], |(_, f)| f);
         ui.horizontal(|ui| {
-            if ui.small_button("×").on_hover_text("Cerrar").clicked() {
+            if ui.small_button("×").on_hover_text(t("gg.close")).clicked() {
                 self.selected = None;
             }
             ui.add(
@@ -598,7 +582,7 @@ impl Graph {
             let small = |t: String| RichText::new(t).size(11.0).color(MUTED.get());
             if ui
                 .add(egui::Button::new(small(commit.short().to_owned()).monospace()).small())
-                .on_hover_text("Copiar el hash completo")
+                .on_hover_text(t("gg.copyFull"))
                 .clicked()
             {
                 ui.ctx().copy_text(commit.hash.clone());
@@ -612,7 +596,7 @@ impl Graph {
         let deleted: usize = files.iter().map(|f| f.deleted).sum();
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(format!("archivos cambiados · {}", files.len()))
+                RichText::new(format!("{} · {}", t("gg.changedFiles"), files.len()))
                     .size(10.0)
                     .color(MUTED.get()),
             );
@@ -683,7 +667,7 @@ impl Graph {
             let after = git::show(&top, &commit.hash, &path);
             let label = match parent {
                 Some(p) => format!("{} → {}", p.get(..7).unwrap_or(p), commit.short()),
-                None => format!("Commit inicial {}", commit.short()),
+                None => tv("gg.initial", &[("hash", commit.short())]),
             };
             git.push(Event::OpenDiff {
                 path: top.join(path),

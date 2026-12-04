@@ -1,8 +1,8 @@
 //! El campo de texto de la app anterior: un velo suave sin borde, con aire alrededor del texto.
 
-use eframe::egui::{FontId, Frame, Margin, RichText, TextBuffer, TextEdit};
+use eframe::egui::{Button, FontId, Frame, Margin, RichText, TextBuffer, TextEdit, Ui, vec2};
 
-use crate::ui::theme::{MUTED, TEXT, overlay};
+use crate::ui::theme::{ACCENT, ACCENT_BG, MUTED, TEXT, overlay};
 
 /// Fondo y relleno. El relleno va aquí: egui ignora `TextEdit::margin` si el campo tiene marco propio.
 pub fn frame() -> Frame {
@@ -26,6 +26,30 @@ pub fn single<'a>(value: &'a mut dyn TextBuffer, hint: &str) -> TextEdit<'a> {
     styled(TextEdit::singleline(value), hint)
 }
 
+/// Campo bajo, para buscar y reemplazar.
+pub fn slim<'a>(value: &'a mut dyn TextBuffer, hint: &str) -> TextEdit<'a> {
+    single(value, hint).frame(slim_frame())
+}
+
+pub fn slim_frame() -> Frame {
+    frame().inner_margin(Margin::symmetric(8, 3))
+}
+
+/// Opción de una búsqueda (Aa, ab, .*): botón de dos estados.
+pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str, tip: &str) {
+    let color = if *on { ACCENT.get() } else { MUTED.get() };
+    let mut button = Button::new(RichText::new(label).monospace().size(10.5).color(color))
+        .min_size(vec2(22.0, 20.0));
+    button = if *on {
+        button.fill(ACCENT_BG.get())
+    } else {
+        button.frame_when_inactive(false)
+    };
+    if ui.add(button).on_hover_text(tip).clicked() {
+        *on = !*on;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -41,5 +65,10 @@ mod tests {
         });
         output.textures_delta.clear();
         assert!((30.0..=36.0).contains(&height), "alto: {height}");
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            height = ui.add(slim(&mut text, "Buscar")).rect.height();
+        });
+        output.textures_delta.clear();
+        assert!((18.0..=24.0).contains(&height), "alto: {height}");
     }
 }

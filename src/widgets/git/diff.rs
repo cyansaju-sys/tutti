@@ -5,6 +5,7 @@ use eframe::egui::{
 };
 
 use crate::functions::git::diff::{Row, Side};
+use crate::i18n::{t, tv};
 use crate::ui::theme::{DANGER, LINE, MUTED, OK, TEXT, overlay};
 
 const ROW: f32 = 18.0;
@@ -15,7 +16,7 @@ pub fn show(ui: &mut Ui, rows: &[Row], label: &str) {
     if rows.is_empty() {
         ui.centered_and_justified(|ui| {
             ui.label(
-                RichText::new(format!("Sin diferencias ({label})"))
+                RichText::new(format!("{} ({label})", t("diff.none")))
                     .size(12.0)
                     .color(MUTED.get()),
             );
@@ -61,7 +62,7 @@ pub fn show(ui: &mut Ui, rows: &[Row], label: &str) {
                         ui.painter().text(
                             rect.center(),
                             Align2::CENTER_CENTER,
-                            format!("⋯ {count} líneas sin cambios"),
+                            tv("diff.unchanged", &[("n", &count.to_string())]),
                             FontId::proportional(11.0),
                             MUTED.get(),
                         );

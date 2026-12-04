@@ -9,14 +9,17 @@ use crate::i18n::{t, tv};
 use crate::ui::dialog::{Answer, Confirm};
 use crate::ui::theme;
 use crate::ui::theme::{BG, LINE, MUTED, PANEL, SURFACE, TERMINAL};
+use crate::widgets::agents::{self, AgentsPanel};
 use crate::widgets::file_editor::FileEditor;
 use crate::widgets::file_tree::{Action as TreeAction, FileTree, TreeEvent};
 use crate::widgets::footer::{self, Footer};
 use crate::widgets::git::graph::Graph;
 use crate::widgets::git::picker::Picker;
 use crate::widgets::git::{self as git_view, Event, Git};
+use crate::widgets::panes::Panes;
 use crate::widgets::quick_open::{self, QuickOpen};
 use crate::widgets::resize;
+use crate::widgets::search::{self, SearchPanel};
 use crate::widgets::settings::Settings;
 use crate::widgets::sidebar::{Sidebar, Tab};
 use crate::widgets::terminal::Terminals;
@@ -85,6 +88,9 @@ pub struct App {
     form_tab: bool,
     /// Buscador de «Abrir archivo…».
     quick_open: Option<QuickOpen>,
+    search: SearchPanel,
+    agents: AgentsPanel,
+    panes: Panes,
     /// Cuándo se pulsó Ctrl+K, a la espera del Ctrl+O.
     chord: Option<f64>,
     /// Pregunta por los cambios sin guardar y lo que se hará después.
@@ -126,6 +132,9 @@ impl Default for App {
             lsp: Lsp::default(),
             form_tab: false,
             quick_open: None,
+            search: SearchPanel::default(),
+            agents: AgentsPanel::default(),
+            panes: Panes::default(),
             chord: None,
             discarding: None,
             quitting: false,
@@ -331,8 +340,14 @@ impl App {
             Action::OpenRecent(dir) => self.after_discard(ctx, Pending::OpenProject(dir)),
             Action::Save => self.editor.save_active(),
             Action::SaveAll => self.editor.save_all(),
-            Action::Revert => self.editor.revert_active(ctx),
-            Action::CloseEditor => self.editor.close_active(ctx),
+            Action::Revert => {
+                self.panes.show_files(); // su pregunta la dibuja el editor
+                self.editor.revert_active(ctx);
+            }
+            Action::CloseEditor => {
+                self.panes.show_files();
+                self.editor.close_active(ctx);
+            }
             Action::CloseFolder => self.after_discard(ctx, Pending::CloseFolder),
             Action::NewTerminal => {
                 let cwd = self.cwd();
@@ -348,7 +363,11 @@ impl App {
 
     /// Los atajos del menú «Archivo». Con el teclado en la terminal son suyos (Ctrl+E, Ctrl+K…).
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.terminals.has_focus(ctx) || ctx.memory(|m| m.top_modal_layer().is_some()) {
+        self.panes.shortcuts(ctx);
+        if self.terminals.has_focus(ctx)
+            || self.panes.has_focus(ctx)
+            || ctx.memory(|m| m.top_modal_layer().is_some())
+        {
             return;
         }
         let now = ctx.input(|i| i.time);
@@ -356,6 +375,13 @@ impl App {
         let shifted = Modifiers::COMMAND | Modifiers::SHIFT;
         // Con Mayús primero: sin ella en la combinación también se aceptaría.
         let press = |m: Modifiers, key: Key| ctx.input_mut(|i| i.consume_key(m, key));
+        let replace = press(shifted, Key::H);
+        if replace || press(shifted, Key::F) {
+            self.sidebar.tab = Tab::Search;
+            self.sidebar.open = true;
+            self.search.focus(replace);
+            return;
+        }
         let action = if press(shifted, Key::N) {
             Some(Action::NewWindow)
         } else if press(shifted, Key::P) || press(command, Key::E) {
@@ -506,6 +532,11 @@ impl App {
                             // El resto de apartados están todavía vacíos.
                             if tab == Tab::Files {
                                 self.tree.ui(ui, TreeAction::ALL);
+                            } else if tab == Tab::Search {
+                                let dirty = self.editor.dirty_paths();
+                                self.search.show(ui, self.tree.root(), &dirty);
+                            } else if tab == Tab::Agents {
+                                self.agents.show(ui);
                             } else if tab == Tab::Git {
                                 self.git.panel(ui);
                             } else if tab == Tab::Tutti {
@@ -521,11 +552,40 @@ impl App {
         if let Some(file) = tree_event {
             self.open_file(file);
         }
+        for event in self.search.take_events() {
+            match event {
+                search::Event::Open {
+                    path,
+                    line,
+                    col,
+                    len,
+                } => self.editor.open_at(path, line, col, len),
+                search::Event::Replaced => {
+                    self.editor.reload_clean();
+                    self.git.invalidate();
+                }
+                search::Event::Notice { error, text } => self.footer.notify(error, text),
+            }
+        }
         if self.tutti.take_changed() {
             self.editor.reload_clean();
         }
         for (error, text) in self.tutti.take_notices() {
             self.footer.notify(error, text);
+        }
+        self.agents.dialogs(ui.ctx());
+        for event in self.agents.take_events() {
+            match event {
+                agents::Event::Open(agent) if self.tree.root().is_some() => {
+                    let cwd = self.cwd();
+                    self.panes.open(ui.ctx(), &cwd, &agent);
+                }
+                agents::Event::Open(_) => {
+                    self.footer
+                        .notify(true, t("store.openProjectFirst").to_owned());
+                }
+                agents::Event::Notice(text) => self.footer.notify(false, text),
+            }
         }
         self.tree.dialogs(ui.ctx());
         self.tree_events(ui.ctx());
@@ -575,6 +635,18 @@ impl App {
                         self.editor.show_extra(); // acaba de abrirse: se pone delante
                     }
                     self.form_tab = title.is_some();
+                    if self.editor.take_opened() {
+                        self.panes.show_files();
+                    }
+                    let files = self.editor.has_tab() || title.is_some();
+                    if self.panes.any() {
+                        self.panes.tabs(ui, files);
+                    }
+                    if self.panes.showing() {
+                        let cwd = self.cwd();
+                        self.panes.grid(ui, &cwd, files);
+                        return;
+                    }
                     let shortcuts = !self.terminals.has_focus(ui.ctx());
                     let shown = self.editor.ui(ui, self.tree.root(), title, shortcuts);
                     if shown.extra_closed {
@@ -600,6 +672,10 @@ impl App {
             if let Some(file) = chosen {
                 self.open_file(file);
             }
+        }
+        self.panes.poll();
+        for text in self.panes.take_errors() {
+            self.footer.notify(true, text);
         }
         self.git.dialogs(ui.ctx());
         self.discard_dialog(ui.ctx());

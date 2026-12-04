@@ -8,6 +8,7 @@ use eframe::egui::{
 use super::{Event, Git, icon_branch};
 use crate::functions::git::ago;
 use crate::functions::git::branches::{self, Branch, Worktree};
+use crate::i18n::{t, tv};
 use crate::ui::dialog::{Answer, Confirm};
 use crate::ui::search_dialog;
 use crate::ui::theme::{ACCENT, DANGER, MUTED, TEXT, overlay};
@@ -88,14 +89,12 @@ impl Picker {
     /// Lo que pide el buscador en cada paso.
     fn hint(&self) -> &'static str {
         match &self.view {
-            View::Branches => {
-                "Selecciona una rama para cambiarte o escribe un nombre para crear una"
-            }
-            View::Base { detach: true } => "Elige la rama o commit al que ir (sin crear rama)",
-            View::Base { detach: false } => "Elige la rama base de la nueva rama",
-            View::Name { .. } => "Nombre de la rama nueva (feat/mi-rama)",
-            View::Worktrees => "Elige un worktree para abrirlo, o crea uno nuevo",
-            View::WorktreeBranch => "Elige la rama del worktree, o escribe una nueva",
+            View::Branches => t("br.placeholder"),
+            View::Base { detach: true } => t("br.pickDetach"),
+            View::Base { detach: false } => t("br.pickBase"),
+            View::Name { .. } => t("br.namePlaceholder"),
+            View::Worktrees => t("wt.placeholder"),
+            View::WorktreeBranch => t("wt.pickBranch"),
         }
     }
 
@@ -122,16 +121,13 @@ impl Picker {
                 })
                 .unwrap_or_else(|| "HEAD".into());
             let problem = if !name.is_empty() && !branches::valid_name(&name) {
-                Some("Nombre no válido: sin espacios, «..», ni empezar con «-»")
+                Some(t("br.invalid"))
             } else {
-                taken.then_some("Ya existe una rama con ese nombre")
+                taken.then_some(t("br.taken"))
             };
             let (text, color) = match problem {
                 Some(p) => (p.to_owned(), DANGER.get()),
-                None => (
-                    format!("Se creará desde {from} y te cambiarás a ella. Enter para confirmar."),
-                    MUTED.get(),
-                ),
+                None => (tv("br.willCreate", &[("from", &from)]), MUTED.get()),
             };
             ui.label(RichText::new(text).size(11.0).color(color));
             return (enter && problem.is_none() && !name.is_empty()).then_some(Pick::Create(name));
@@ -143,31 +139,37 @@ impl Picker {
             let action = |ui: &mut Ui, text: &str| row(ui, None, text, "", "", false).0;
             match &self.view {
                 View::Branches if name.is_empty() => {
-                    if action(ui, "+ Crear nueva rama…") {
+                    if action(ui, &format!("+ {}", t("br.createNew"))) {
                         pick = Some(Pick::View(View::Name { base: None }));
                     }
-                    if action(ui, "+ Crear nueva rama a partir de…") {
+                    if action(ui, &format!("+ {}", t("br.createFrom"))) {
                         pick = Some(Pick::View(View::Base { detach: false }));
                     }
-                    if action(ui, "Desproteger desasociación…") {
+                    if action(ui, t("br.detach")) {
                         pick = Some(Pick::View(View::Base { detach: true }));
                     }
-                    if action(ui, "Árboles de trabajo (worktrees)…") {
+                    if action(ui, t("br.worktrees")) {
                         pick = Some(Pick::View(View::Worktrees));
                     }
                 }
                 View::Branches if !taken => {
-                    if action(ui, &format!("+ Crear la rama «{name}»")) {
+                    if action(
+                        ui,
+                        &format!("+ {}", tv("br.createNamed", &[("name", &name)])),
+                    ) {
                         pick = Some(Pick::Create(name.clone()));
                     }
                 }
-                View::Worktrees if action(ui, "+ Nuevo worktree…") => {
+                View::Worktrees if action(ui, &format!("+ {}", t("wt.new"))) => {
                     pick = Some(Pick::View(View::WorktreeBranch));
                 }
                 View::WorktreeBranch
                     if !name.is_empty()
                         && !taken
-                        && action(ui, &format!("+ Crear rama «{name}» en un worktree nuevo")) =>
+                        && action(
+                            ui,
+                            &format!("+ {}", tv("wt.createNamed", &[("name", &name)])),
+                        ) =>
                 {
                     pick = Some(Pick::Create(name.clone()));
                 }
@@ -181,15 +183,15 @@ impl Picker {
                         continue;
                     }
                     let tags: Vec<&str> = [
-                        (w.current, "abierto"),
-                        (w.main, "principal"),
-                        (w.locked, "bloqueado"),
-                        (w.prunable, "falta la carpeta"),
+                        (w.current, t("wt.current")),
+                        (w.main, t("wt.main")),
+                        (w.locked, t("wt.locked")),
+                        (w.prunable, t("wt.prunable")),
                     ]
                     .iter()
                     .filter_map(|(on, t)| on.then_some(*t))
                     .collect();
-                    let title = w.branch.as_deref().unwrap_or("HEAD suelto");
+                    let title = w.branch.as_deref().unwrap_or(t("wt.detached"));
                     let removable = !w.main && !w.current;
                     let (clicked, remove) = row(
                         ui,
@@ -228,11 +230,18 @@ impl Picker {
             for b in found {
                 if group != Some(b.remote) {
                     group = Some(b.remote);
-                    header(ui, if b.remote { "ramas remotas" } else { "ramas" });
+                    header(
+                        ui,
+                        t(if b.remote {
+                            "br.remoteGroup"
+                        } else {
+                            "br.group"
+                        }),
+                    );
                 }
                 let detail = format!("{} • {} • {}", b.author, b.hash, b.subject);
                 let tag = if b.current {
-                    format!("actual · {}", ago(b.time))
+                    format!("{} · {}", t("br.current"), ago(b.time))
                 } else {
                     ago(b.time)
                 };
@@ -267,7 +276,7 @@ impl Picker {
                 Ok(folder) => {
                     git.push(Event::Notice {
                         error: false,
-                        text: format!("Worktree creado en {}", folder.display()),
+                        text: tv("wt.created", &[("dir", &folder.display().to_string())]),
                     });
                     git.push(Event::OpenProject(folder));
                 }
@@ -280,11 +289,11 @@ impl Picker {
                 View::WorktreeBranch => worktree(git, name, true),
                 View::Name { base } => {
                     let base = base.clone();
-                    git.run(ctx, "Creando la rama…", None, move |top| {
+                    git.run(ctx, t("br.creating"), None, move |top| {
                         branches::create(top, &name, base.as_deref())
                     });
                 }
-                _ => git.run(ctx, "Creando la rama…", None, move |top| {
+                _ => git.run(ctx, t("br.creating"), None, move |top| {
                     branches::create(top, &name, None)
                 }),
             },
@@ -295,12 +304,12 @@ impl Picker {
                     return true;
                 }
                 View::Base { detach: true } => {
-                    git.run(ctx, "Cambiando…", None, move |top| {
+                    git.run(ctx, t("br.switching"), None, move |top| {
                         branches::checkout_detached(top, &b.name)
                     });
                 }
                 _ if b.current => {}
-                _ => git.run(ctx, "Cambiando de rama…", None, move |top| {
+                _ => git.run(ctx, t("br.switching"), None, move |top| {
                     branches::checkout(top, &b.name, b.remote)
                 }),
             },
@@ -311,11 +320,8 @@ impl Picker {
             }
             Pick::Remove(w) => {
                 let question = Confirm::new(
-                    format!(
-                        "¿Quitar el worktree «{}»? Se borra su carpeta (la rama se conserva).",
-                        name(&w)
-                    ),
-                    "Quitar worktree",
+                    tv("wt.confirmRemove", &[("name", &name(&w))]),
+                    t("wt.removeTitle"),
                 );
                 self.removing = Some((w, false, question));
                 ctx.request_repaint();
@@ -350,11 +356,8 @@ impl Picker {
         });
         if dirty && !force {
             let question = Confirm::new(
-                format!(
-                    "«{}» tiene cambios sin guardar. ¿Quitarlo igualmente y perderlos?",
-                    name(&w)
-                ),
-                "Quitar y perderlos",
+                tv("wt.confirmForce", &[("name", &name(&w))]),
+                t("wt.removeAndLose"),
             )
             .danger();
             self.removing = Some((w, true, question));
@@ -364,7 +367,7 @@ impl Picker {
         git.push(match result {
             Ok(()) => Event::Notice {
                 error: false,
-                text: "Worktree quitado".into(),
+                text: t("wt.removed").into(),
             },
             Err(text) => Event::Notice { error: true, text },
         });
@@ -451,7 +454,7 @@ fn row(
                 MUTED.get()
             },
         );
-        remove = close.on_hover_text("Quitar este worktree").clicked();
+        remove = close.on_hover_text(t("wt.remove")).clicked();
         right -= 24.0;
     }
     let painter = ui.painter_at(rect);

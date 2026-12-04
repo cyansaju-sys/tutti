@@ -1,11 +1,14 @@
+pub mod agents;
 pub mod file_editor;
 pub mod file_tree;
 pub mod footer;
 pub mod git;
 pub mod markdown;
 pub mod menu;
+pub mod panes;
 pub mod quick_open;
 pub mod resize;
+pub mod search;
 pub mod settings;
 pub mod sidebar;
 pub mod terminal;

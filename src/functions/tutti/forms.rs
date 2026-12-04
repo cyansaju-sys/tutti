@@ -559,7 +559,10 @@ mod tests {
     use super::*;
 
     fn temp() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("tutti-forms-{}", std::process::id()));
+        // Una por prueba: corren a la vez.
+        let thread = std::thread::current();
+        let name = thread.name().unwrap_or_default().replace(':', "-");
+        let dir = std::env::temp_dir().join(format!("tutti-forms-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }

@@ -6,7 +6,7 @@ pub mod conflicts;
 pub mod diff;
 pub mod history;
 
-use crate::i18n::tv;
+use crate::i18n::{t, tv};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -29,13 +29,13 @@ pub(crate) fn run_with(root: &Path, args: &[&str], input: Option<&[u8]>) -> Resu
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("No se pudo ejecutar git: {e}"))?;
+        .map_err(|e| tv("m.git.noRun", &[("error", &e.to_string())]))?;
     if let (Some(bytes), Some(mut stdin)) = (input, child.stdin.take()) {
         let _ = stdin.write_all(bytes);
     }
     let out = child
         .wait_with_output()
-        .map_err(|e| format!("No se pudo ejecutar git: {e}"))?;
+        .map_err(|e| tv("m.git.noRun", &[("error", &e.to_string())]))?;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     if out.status.success() {
         return Ok(stdout);
@@ -43,7 +43,7 @@ pub(crate) fn run_with(root: &Path, args: &[&str], input: Option<&[u8]>) -> Resu
     let message = format!("{stdout}{}", String::from_utf8_lossy(&out.stderr));
     let message = message.trim();
     Err(if message.is_empty() {
-        "git falló".into()
+        t("m.git.failed").into()
     } else {
         message.to_owned()
     })
@@ -223,8 +223,12 @@ pub fn unstage(root: &Path, paths: &[String]) -> Result<(), String> {
 pub fn discard(root: &Path, tracked: &[String], fresh: &[String]) -> Result<(), String> {
     run_paths(root, &["restore", "--worktree"], tracked)?;
     for path in fresh {
-        trash::delete(root.join(path))
-            .map_err(|e| format!("No se pudo mover «{path}» a la papelera: {e}"))?;
+        trash::delete(root.join(path)).map_err(|e| {
+            tv(
+                "m.git.noTrash",
+                &[("path", path), ("error", &e.to_string())],
+            )
+        })?;
     }
     Ok(())
 }

@@ -1,3 +1,4 @@
+pub mod agents;
 pub mod appearance;
 pub mod files;
 pub mod git;
@@ -7,5 +8,6 @@ pub mod markdown;
 pub mod mcp;
 pub mod prefs;
 pub mod problems;
+pub mod search;
 pub mod storage;
 pub mod tutti;

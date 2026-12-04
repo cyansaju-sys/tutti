@@ -1,5 +1,6 @@
 //! Ramas y árboles de trabajo.
 
+use crate::i18n::{t, tv};
 use std::path::{Path, PathBuf};
 
 use super::run;
@@ -76,7 +77,7 @@ pub fn checkout(root: &Path, name: &str, remote: bool) -> Result<(), String> {
 /// Se coloca en una rama o commit sin crear ninguna (HEAD suelto).
 pub fn checkout_detached(root: &Path, reference: &str) -> Result<(), String> {
     if reference.starts_with('-') {
-        return Err("Referencia no válida".into());
+        return Err(t("m.git.badRef").into());
     }
     run(root, &["switch", "--detach", reference]).map(drop)
 }
@@ -84,10 +85,10 @@ pub fn checkout_detached(root: &Path, reference: &str) -> Result<(), String> {
 /// Crea una rama (desde `base`, o desde donde se está) y se cambia a ella.
 pub fn create(root: &Path, name: &str, base: Option<&str>) -> Result<(), String> {
     if !valid_name(name) {
-        return Err("Nombre de rama no válido".into());
+        return Err(t("m.git.badBranch").into());
     }
     if base.is_some_and(|b| b.starts_with('-')) {
-        return Err("Rama de origen no válida".into());
+        return Err(t("m.git.badBase").into());
     }
     let mut args = vec!["switch", "--no-track", "-c", name];
     args.extend(base);
@@ -161,7 +162,7 @@ fn worktree_folder(main: &Path, branch: &str) -> PathBuf {
 /// Crea un árbol para una rama (nueva o existente) y devuelve su carpeta.
 pub fn add_worktree(root: &Path, branch: &str, new: bool) -> Result<PathBuf, String> {
     if !valid_name(branch) {
-        return Err("Nombre de rama no válido".into());
+        return Err(t("m.git.badBranch").into());
     }
     let main = worktrees(root)
         .into_iter()
@@ -169,7 +170,10 @@ pub fn add_worktree(root: &Path, branch: &str, new: bool) -> Result<PathBuf, Str
         .map_or_else(|| root.to_path_buf(), |w| w.path);
     let folder = worktree_folder(&main, branch);
     if folder.exists() {
-        return Err(format!("Ya existe la carpeta {}", folder.display()));
+        return Err(tv(
+            "m.git.wtExists",
+            &[("dir", &folder.display().to_string())],
+        ));
     }
     let path = folder.to_string_lossy().into_owned();
     let args: &[&str] = if new {
@@ -184,8 +188,8 @@ pub fn add_worktree(root: &Path, branch: &str, new: bool) -> Result<PathBuf, Str
 /// Quita un árbol (su carpeta); con cambios sin guardar solo si `force`.
 pub fn remove_worktree(root: &Path, path: &Path, force: bool) -> Result<(), String> {
     match worktrees(root).iter().find(|w| w.path == path) {
-        None => return Err("Ese árbol de trabajo ya no existe".into()),
-        Some(w) if w.main => return Err("El árbol principal no se puede quitar".into()),
+        None => return Err(t("m.git.wtMissing").into()),
+        Some(w) if w.main => return Err(t("m.git.wtMain").into()),
         Some(_) => {}
     }
     let path = path.to_string_lossy().into_owned();

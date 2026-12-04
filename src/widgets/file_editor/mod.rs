@@ -1,7 +1,9 @@
+mod find;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use eframe::egui::text::{LayoutJob, TextFormat};
+use eframe::egui::text::{CCursor, CCursorRange, CharIndex, LayoutJob, TextFormat};
 use eframe::egui::{
     self, Align, Align2, FontId, Id, Image, Key, KeyboardShortcut, Layout, Modifiers,
     PointerButton, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2,
@@ -19,6 +21,7 @@ use crate::ui::theme::{
     ACCENT, ACCENT_BG, DANGER, GIT_ADDED, GIT_STAGED, LINE, MUTED, OK, TEXT, WARNING, overlay,
 };
 use crate::ui::{code, icons, theme};
+use crate::widgets::file_editor::find::{Find, Step};
 use crate::widgets::git::{self as git_widgets, FileInfo};
 use crate::widgets::markdown;
 
@@ -37,6 +40,14 @@ const MAP_LINE: f32 = 3.0;
 const MAP_CHAR: f32 = 1.3;
 /// Con el editor más estrecho que esto no se muestra el minimapa.
 const MAP_MIN_EDITOR: f32 = 360.0;
+/// Línea guía de cada nivel de sangría, en ciclo: amarillo, verde, rosa y azul.
+const RAINBOW: [(u8, u8, u8); 4] = [
+    (0xff, 0xff, 0x40),
+    (0x7f, 0xff, 0x7f),
+    (0xff, 0x7f, 0xff),
+    (0x4f, 0xec, 0xec),
+];
+const RAINBOW_ALPHA: f32 = 0.45;
 
 enum Content {
     Text,
@@ -58,6 +69,27 @@ enum View {
     Preview,
     /// El código a un lado y la vista previa al otro.
     Side,
+}
+
+/// Salto pendiente a un tramo del texto, en caracteres.
+#[derive(Clone, Copy)]
+struct Jump {
+    from: usize,
+    to: usize,
+    /// El teclado pasa al texto.
+    focus: bool,
+}
+
+/// El byte en el que empieza el carácter `index`.
+fn byte_at(text: &str, index: usize) -> usize {
+    text.char_indices()
+        .nth(index)
+        .map_or(text.len(), |(i, _)| i)
+}
+
+/// El carácter que empieza en el byte `at`.
+fn char_at(text: &str, at: usize) -> usize {
+    text.char_indices().take_while(|(i, _)| *i < at).count()
 }
 
 /// Un archivo abierto en una pestaña.
@@ -88,6 +120,9 @@ struct Doc {
     view: View,
     /// Último fallo al guardar.
     error: Option<String>,
+    jump: Option<Jump>,
+    /// La última selección del texto, en caracteres.
+    selection: (usize, usize),
 }
 
 impl Doc {
@@ -132,6 +167,8 @@ impl Doc {
             dirty: false,
             numbers: String::new(),
             numbered_lines: 0,
+            jump: None,
+            selection: (0, 0),
             scroll_to: None,
             error: None,
         }
@@ -150,6 +187,8 @@ impl Doc {
             dirty: false,
             numbers: String::new(),
             numbered_lines: 0,
+            jump: None,
+            selection: (0, 0),
             scroll_to: None,
             marks: Vec::new(),
             just_saved: false,
@@ -196,6 +235,10 @@ pub struct FileEditor {
     active: usize,
     /// La pestaña extra (la del formulario de creación de Tutti) está en primer plano.
     extra_active: bool,
+    /// Se acaba de abrir algo: quien tenga otra cosa delante debe cederle el sitio.
+    opened: bool,
+    /// El cuadro de buscar en el archivo (Ctrl+F), si está abierto.
+    find: Option<Find>,
     /// Archivo con cambios que se quiere cerrar, y la pregunta.
     closing: Option<(PathBuf, Confirm)>,
     /// Archivo que se quiere devolver a lo guardado en disco, y la pregunta.
@@ -376,11 +419,13 @@ impl FileEditor {
     /// Pone en primer plano la pestaña extra.
     pub fn show_extra(&mut self) {
         self.extra_active = true;
+        self.opened = true;
     }
 
     /// Abre el archivo en una pestaña nueva o activa la que ya lo tenga.
     pub fn open(&mut self, path: PathBuf) {
         self.extra_active = false;
+        self.opened = true;
         if let Some(i) = self
             .docs
             .iter()
@@ -393,8 +438,82 @@ impl FileEditor {
         }
     }
 
+    /// Abre el archivo y selecciona `len` caracteres desde esa línea (desde 1) y columna.
+    pub fn open_at(&mut self, path: PathBuf, line: usize, col: usize, len: usize) {
+        self.open(path);
+        let Some(doc) = self.docs.get_mut(self.active) else {
+            return;
+        };
+        let before: usize = doc
+            .text
+            .split_inclusive('\n')
+            .take(line.saturating_sub(1))
+            .map(|l| l.chars().count())
+            .sum();
+        let from = before + col;
+        doc.view = View::Source;
+        doc.jump = Some(Jump {
+            from,
+            to: from + len,
+            focus: true,
+        });
+    }
+
+    /// Si desde la última vez se abrió algo.
+    pub fn take_opened(&mut self) -> bool {
+        std::mem::take(&mut self.opened)
+    }
+
+    /// Los archivos con cambios sin guardar.
+    pub fn dirty_paths(&self) -> Vec<PathBuf> {
+        self.docs
+            .iter()
+            .filter(|d| d.dirty)
+            .map(|d| d.path.clone())
+            .collect()
+    }
+
+    /// Ctrl+F y Ctrl+H abren el cuadro; Escape lo cierra.
+    fn find_shortcuts(&mut self, ctx: &egui::Context) {
+        let press = |m: Modifiers, key: Key| ctx.input_mut(|i| i.consume_key(m, key));
+        let replace = press(Modifiers::COMMAND, Key::H);
+        if replace || press(Modifiers::COMMAND, Key::F) {
+            let Some(doc) = self.docs.get_mut(self.active) else {
+                return;
+            };
+            doc.view = if doc.view == View::Preview {
+                View::Source
+            } else {
+                doc.view
+            };
+            let find = self.find.get_or_insert_default();
+            find.replace_open |= replace;
+            // Lo seleccionado, si es de una sola línea, es lo que se busca.
+            let (a, b) = doc.selection;
+            let selected = &doc.text[byte_at(&doc.text, a)..byte_at(&doc.text, b)];
+            if !selected.is_empty() && !selected.contains('\n') {
+                find.options.query = selected.to_owned();
+            }
+            find.focus = Some(replace && !find.options.query.is_empty());
+        } else if self.find.is_some()
+            && ctx.memory(|m| m.top_modal_layer().is_none())
+            && press(Modifiers::NONE, Key::Escape)
+        {
+            self.find = None;
+            if let Some(doc) = self.docs.get_mut(self.active) {
+                let (from, to) = doc.selection;
+                doc.jump = Some(Jump {
+                    from,
+                    to,
+                    focus: true,
+                });
+            }
+        }
+    }
+
     fn open_virtual(&mut self, doc: Doc) {
         self.extra_active = false;
+        self.opened = true;
         let same = |d: &Doc| d.is_virtual() && d.path == doc.path && d.title == doc.title;
         match self.docs.iter().position(same) {
             Some(i) => {
@@ -535,6 +654,9 @@ impl FileEditor {
         if self.docs.is_empty() {
             return shown;
         }
+        if shortcuts && matches!(self.docs[self.active].content, Content::Text) {
+            self.find_shortcuts(ui.ctx());
+        }
         let doc = &mut self.docs[self.active];
         if matches!(doc.content, Content::Graph) {
             shown.graph_active = true;
@@ -565,7 +687,7 @@ impl FileEditor {
             conflict_bar(ui, doc);
         }
         match doc.view {
-            View::Source => Self::body(ui, doc),
+            View::Source => Self::body(ui, doc, &mut self.find),
             View::Preview => {
                 ui.push_id(&doc.path, |ui| markdown::show(ui, &doc.text, folder));
             }
@@ -577,7 +699,7 @@ impl FileEditor {
                     child.set_clip_rect(rect.intersect(ui.clip_rect()));
                     child
                 };
-                Self::body(&mut child(ui, left), doc);
+                Self::body(&mut child(ui, left), doc, &mut self.find);
                 let mut preview = child(ui, right);
                 preview.push_id(&doc.path, |ui| markdown::show(ui, &doc.text, folder));
                 ui.painter()
@@ -812,7 +934,7 @@ impl FileEditor {
         }
     }
 
-    fn body(ui: &mut Ui, doc: &mut Doc) {
+    fn body(ui: &mut Ui, doc: &mut Doc, find: &mut Option<Find>) {
         let lines = doc.text.bytes().filter(|&b| b == b'\n').count() + 1;
         if lines != doc.numbered_lines {
             doc.numbers = (1..=lines)
@@ -870,6 +992,32 @@ impl FileEditor {
                     .desired_rows(viewport_rows.max(lines));
                 let output = edit.show(ui);
                 let response = &output.response;
+                if let Some(range) = output.cursor_range {
+                    let [a, b] = range.sorted_cursors();
+                    doc.selection = (a.index.0, b.index.0);
+                }
+                if let Some(find) = find {
+                    highlight_matches(ui, find, &doc.text, &output.galley, output.galley_pos);
+                }
+                if let Some(jump) = doc.jump.take() {
+                    let cursor = |at| CCursor::new(CharIndex(at));
+                    let mut state = output.state.clone();
+                    state.cursor.set_char_range(Some(CCursorRange::two(
+                        cursor(jump.from),
+                        cursor(jump.to),
+                    )));
+                    state.store(ui.ctx(), response.id);
+                    if jump.focus {
+                        response.request_focus();
+                    }
+                    doc.selection = (jump.from, jump.to);
+                    let at = output.galley.pos_from_cursor(cursor(jump.from));
+                    ui.scroll_to_rect(
+                        at.translate(output.galley_pos.to_vec2()),
+                        Some(Align::Center),
+                    );
+                    ui.ctx().request_repaint();
+                }
                 if response.changed() {
                     doc.dirty = true;
                     doc.error = None;
@@ -888,6 +1036,40 @@ impl FileEditor {
             });
         });
 
+        if let Some(open) = find {
+            let (a, b) = doc.selection;
+            let selected = (byte_at(&doc.text, a), byte_at(&doc.text, b));
+            match open.show(ui, text_area, &doc.text, selected) {
+                Some(Step::Go(from, to)) => {
+                    doc.jump = Some(Jump {
+                        from: char_at(&doc.text, from),
+                        to: char_at(&doc.text, to),
+                        focus: false,
+                    });
+                    ui.ctx().request_repaint();
+                }
+                Some(Step::Replaced(text, at)) => {
+                    let mut at = at.min(text.len());
+                    while !text.is_char_boundary(at) {
+                        at -= 1;
+                    }
+                    let at = char_at(&text, at);
+                    doc.text = text;
+                    doc.dirty = true;
+                    doc.error = None;
+                    doc.selection = (at, at);
+                    doc.jump = Some(Jump {
+                        from: at,
+                        to: at,
+                        focus: false,
+                    });
+                    ui.ctx().request_repaint();
+                }
+                Some(Step::Close) => *find = None,
+                None => {}
+            }
+        }
+
         if map_width > 0.0 {
             let top = (output.state.clamped_offset().y - 4.0).max(0.0) / row_height;
             let visible = output.inner_rect.height() / row_height;
@@ -901,6 +1083,33 @@ impl FileEditor {
                 doc.scroll_to = Some(line * row_height);
                 ui.ctx().request_repaint();
             }
+        }
+    }
+}
+
+/// Fondo sobre cada coincidencia de lo que se está buscando.
+fn highlight_matches(
+    ui: &Ui,
+    find: &Find,
+    text: &str,
+    galley: &egui::Galley,
+    galley_pos: egui::Pos2,
+) {
+    let clip = ui.clip_rect();
+    // Los bytes se traducen a caracteres avanzando una sola vez por el texto.
+    let (mut byte, mut index) = (0, 0);
+    let mut advance = |to: usize| {
+        index += text[byte..to].chars().count();
+        byte = to;
+        CCursor::new(CharIndex(index))
+    };
+    for (from, to) in find.matches(text).unwrap_or_default() {
+        let start = galley.pos_from_cursor(advance(from));
+        let end = galley.pos_from_cursor(advance(to));
+        let area = Rect::from_min_max(start.min, end.max).translate(galley_pos.to_vec2());
+        if area.bottom() >= clip.top() && area.top() <= clip.bottom() {
+            ui.painter()
+                .rect_filled(area, 2.0, WARNING.get().gamma_multiply(0.25));
         }
     }
 }
@@ -1025,6 +1234,67 @@ fn minimap(
     Some(target.clamp(0.0, max_top))
 }
 
+/// Espacios que ocupa un nivel: la menor sangría del archivo (una de 1 suele ser un comentario).
+fn indent_unit(text: &str) -> usize {
+    text.lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.len() - l.trim_start_matches(' ').len())
+        .filter(|&n| n > 1)
+        .min()
+        .unwrap_or(4)
+}
+
+/// Los caracteres (desde, hasta) de cada nivel de sangría de una línea. Un tabulador es un nivel.
+fn indent_levels(line: impl Iterator<Item = char>, unit: usize) -> Vec<(usize, usize)> {
+    let mut levels = Vec::new();
+    let (mut from, mut at) = (0, 0);
+    for c in line {
+        if c != ' ' && c != '\t' {
+            break;
+        }
+        at += 1;
+        if c == '\t' || at - from == unit {
+            levels.push((from, at));
+            from = at;
+        }
+    }
+    if at > from {
+        levels.push((from, at));
+    }
+    levels
+}
+
+/// Traza una guía al inicio de cada nivel de sangría de las líneas a la vista, un color por nivel.
+fn indent_rainbow(
+    painter: &egui::Painter,
+    text: &str,
+    galley: &egui::Galley,
+    galley_pos: egui::Pos2,
+    clip: Rect,
+) {
+    let unit = indent_unit(text);
+    for row in &galley.rows {
+        let area = row.rect().translate(galley_pos.to_vec2());
+        if area.bottom() < clip.top() {
+            continue;
+        }
+        if area.top() > clip.bottom() {
+            break;
+        }
+        let left = galley_pos.x + row.pos.x;
+        let levels = indent_levels(row.glyphs.iter().map(|g| g.chr), unit);
+        for (level, (from, _)) in levels.into_iter().enumerate() {
+            let (r, g, b) = RAINBOW[level % RAINBOW.len()];
+            let color = egui::Color32::from_rgb(r, g, b).gamma_multiply(RAINBOW_ALPHA);
+            painter.vline(
+                left + row.glyphs[from].pos.x + 0.5,
+                area.y_range(),
+                Stroke::new(1.0, color),
+            );
+        }
+    }
+}
+
 /// Marcas de git junto a los números, quién cambió la línea del cursor y el fondo de los conflictos.
 fn decorate(
     ui: &Ui,
@@ -1039,6 +1309,23 @@ fn decorate(
     let top = |line: usize| rect.top() + line as f32 * row_height;
     let clip = ui.clip_rect();
     let visible = |y: f32| y + row_height >= clip.top() && y <= clip.bottom();
+    indent_rainbow(painter, &doc.text, galley, galley_pos, clip);
+    // La línea del cursor, recuadrada de lado a lado.
+    if let Some(cursor) = cursor
+        && let Some(row) = galley.rows.get(galley.layout_from_cursor(cursor).row)
+    {
+        let area = Rect::from_x_y_ranges(
+            rect.left()..=clip.right(),
+            row.rect().translate(galley_pos.to_vec2()).y_range(),
+        );
+        painter.rect(
+            area,
+            0.0,
+            ACCENT.get().gamma_multiply(0.07),
+            Stroke::new(1.0, ACCENT.get().gamma_multiply(0.3)),
+            StrokeKind::Inside,
+        );
+    }
     for c in conflicts::find(&doc.text) {
         for (from, to, color) in [
             (c.start, c.middle, OK.get()),
@@ -1292,5 +1579,67 @@ fn language(path: &Path) -> &'static str {
         Some("sql") => "SQL",
         Some("svg" | "xml") => "XML",
         _ => t("ed.plainText"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opening_a_match_selects_it_and_ctrl_f_searches_it() {
+        let file = std::env::temp_dir().join(format!("tutti-find-{}.txt", std::process::id()));
+        std::fs::write(&file, "uno\ndós tres\n").unwrap();
+        let ctx = egui::Context::default();
+        crate::ui::theme::apply(&ctx);
+        let mut editor = FileEditor::default();
+        let frame = |editor: &mut FileEditor, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                editor.ui(ui, None, None, true);
+            });
+            output.textures_delta.clear();
+        };
+        editor.open_at(file.clone(), 2, 4, 4);
+        frame(&mut editor, Vec::new());
+        frame(&mut editor, Vec::new());
+        assert_eq!(editor.docs[0].selection, (8, 12));
+        let press = egui::Event::Key {
+            key: Key::F,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        };
+        frame(&mut editor, vec![press]);
+        frame(&mut editor, Vec::new());
+        let find = editor.find.as_ref().unwrap();
+        assert_eq!(find.options.query, "tres");
+        assert_eq!(find.matches(&editor.docs[0].text), Ok(vec![(9, 13)]));
+
+        // Los símbolos de los botones están en las fuentes.
+        for (font, glyphs) in [
+            (FontId::proportional(12.0), "×…•"),
+            (FontId::monospace(12.0), "↑↓"),
+        ] {
+            for glyph in glyphs.chars() {
+                assert!(ctx.fonts_mut(|f| f.has_glyph(&font, glyph)), "{glyph}");
+            }
+        }
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn each_indent_level_gets_its_own_range() {
+        assert_eq!(indent_unit("a\n  b\n    c\n * d"), 2);
+        assert_eq!(indent_unit("a\nb"), 4);
+        assert_eq!(indent_levels("    x".chars(), 2), [(0, 2), (2, 4)]);
+        assert_eq!(indent_levels("\t\tx y".chars(), 4), [(0, 1), (1, 2)]);
+        assert_eq!(indent_levels("      x".chars(), 4), [(0, 4), (4, 6)]);
+        assert!(indent_levels("x".chars(), 4).is_empty());
     }
 }

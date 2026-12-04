@@ -54,6 +54,13 @@ fn theme() -> &'static Theme {
 fn find(name: &str) -> Option<&'static SyntaxReference> {
     let set = syntaxes();
     let extension = name.rsplit('.').next().unwrap_or(name);
+    // La de JavaScript no entiende JSX y no hay para «jsx», «mjs» ni «cjs»: la de TSX sirve a todos.
+    let (name, extension) = match extension {
+        "js" | "jsx" | "mjs" | "cjs" | "javascript" => ("tsx", "tsx"),
+        "mts" | "cts" => ("ts", "ts"),
+        "astro" => ("html", "html"),
+        _ => (name, extension),
+    };
     set.find_syntax_by_extension(name)
         .or_else(|| set.find_syntax_by_extension(extension))
         .or_else(|| set.find_syntax_by_token(name))
@@ -197,6 +204,11 @@ mod tests {
             "a.ts",
             "a.tsx",
             "a.js",
+            "a.jsx",
+            "a.mjs",
+            "a.cjs",
+            "a.mts",
+            "a.astro",
             "a.py",
             "Cargo.toml",
             "a.go",

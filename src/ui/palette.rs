@@ -121,18 +121,18 @@ pub fn build(light: bool, accent: Option<[u8; 3]>) -> Palette {
         };
         from_oklch(l, chroma.min(max), hue)
     };
-    let surface = tone(0.21, 0.035, 0.96, 0.012);
-    let panel = tone(0.235, 0.037, 0.935, 0.016);
+    let surface = tone(0.214, 0.015, 0.96, 0.012);
+    let panel = tone(0.235, 0.016, 0.935, 0.016);
     let accent_bg = tone(0.33, 0.07, 0.87, 0.05);
     Palette {
-        bg: tone(0.17, 0.03, 0.905, 0.022),
-        bar: tone(0.19, 0.033, 0.885, 0.026),
+        bg: tone(0.17, 0.012, 0.905, 0.022),
+        bar: tone(0.19, 0.014, 0.885, 0.026),
         surface,
         panel,
         terminal: surface,
         terminal_bar: panel,
-        pop: tone(0.245, 0.037, 0.975, 0.008),
-        line: tone(0.36, 0.045, 0.84, 0.03),
+        pop: tone(0.245, 0.017, 0.975, 0.008),
+        line: tone(0.36, 0.025, 0.84, 0.03),
         muted: tone(0.67, 0.045, 0.5, 0.04),
         text: tone(0.94, 0.014, 0.3, 0.03),
         accent: tone(0.82, 0.13, 0.45, 0.14),
@@ -197,6 +197,16 @@ mod tests {
         // La luz de ese color en OKLab.
         let back = from_oklch(0.564, chroma, hue);
         assert!(back.b() > back.g() && back.g() > back.r(), "{back:?}");
+    }
+
+    #[test]
+    fn a_blue_system_color_gives_a_soft_dark_surface() {
+        let surface = build(false, Some([0x35, 0x84, 0xe4])).surface;
+        let close = |a: u8, b: u8| a.abs_diff(b) <= 3;
+        assert!(
+            close(surface.r(), 0x14) && close(surface.g(), 0x1a) && close(surface.b(), 0x20),
+            "{surface:?}"
+        );
     }
 
     #[test]

@@ -3,15 +3,17 @@ use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align2, Color32, Event, EventFilter, FontId, Id, Key, Modifiers, Pos2, Rect, Sense,
-    Stroke, Ui, UiBuilder, pos2, vec2,
+    self, Align2, Color32, CornerRadius, Event, EventFilter, FontId, Id, Key, Modifiers, Pos2,
+    Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2,
 };
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
-use crate::functions::prefs;
+use crate::functions::agents::Agent;
 use crate::functions::problems::Problem;
+use crate::functions::{mcp, prefs};
 use crate::ui::palette;
 use crate::ui::theme;
 use crate::ui::theme::{ACCENT, ACCENT_BG, DANGER, MUTED, TERMINAL, TERMINAL_BAR, TEXT, overlay};
@@ -22,6 +24,17 @@ const HEADER_HEIGHT: f32 = 38.0;
 const LIST_WIDTH: f32 = 150.0;
 const LIST_MIN_WIDTH: f32 = 100.0;
 const ROW_HEIGHT: f32 = 26.0;
+/// Sin salida durante este tiempo, ya no trabaja.
+const BUSY_QUIET: Duration = Duration::from_millis(1500);
+/// Lo que sale justo después de teclear es el eco de lo escrito, no trabajo.
+const ECHO: Duration = Duration::from_millis(350);
+
+/// Cuándo se escribió y cuándo contestó el programa por última vez.
+#[derive(Default)]
+struct Activity {
+    input: Option<Instant>,
+    output: Option<Instant>,
+}
 
 /// Una sesión de shell: un pty, un emulador de terminal (vt100) y un hilo que lee la salida.
 pub struct Terminal {
@@ -30,17 +43,54 @@ pub struct Terminal {
     master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
     exited: Arc<AtomicBool>,
+    activity: Arc<Mutex<Activity>>,
     size: (u16, u16),
     focus_next: bool,
     title: String,
-    /// Nombre del shell (zsh, bash…), para las pestañas.
+    /// Nombre del shell (zsh, bash…) o del agente, para las pestañas.
     pub shell: String,
     /// Selección con el ratón: (ancla, extremo) en coordenadas de la pantalla visible (fila, columna).
     selection: Option<((u16, u16), (u16, u16))>,
+    /// Sin margen: el texto y sus fondos llegan hasta los bordes (los agentes).
+    edge: bool,
+    /// Esquinas redondeadas del fondo cuando va sin margen.
+    pub corners: CornerRadius,
 }
 
 impl Terminal {
     pub fn spawn(ctx: &egui::Context, cwd: &Path, title: String) -> Result<Self, String> {
+        let shell = prefs::shell();
+        let name = Path::new(&shell)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| shell.clone());
+        Self::run(ctx, cwd, title, CommandBuilder::new(shell), name)
+    }
+
+    /// Una sesión con un agente.
+    pub fn agent(
+        ctx: &egui::Context,
+        cwd: &Path,
+        title: String,
+        agent: &Agent,
+    ) -> Result<Self, String> {
+        let mut cmd = CommandBuilder::new(&agent.path);
+        cmd.args(&agent.args);
+        // Muchos se apoyan en programas de las carpetas del usuario (node, bun…).
+        cmd.env("PATH", mcp::extended_path());
+        let mut session = Self::run(ctx, cwd, title, cmd, agent.name.clone())?;
+        session.edge = true;
+        Ok(session)
+    }
+
+    /// Una sesión con ese programa; `name` es lo que se lee en su pestaña.
+    fn run(
+        ctx: &egui::Context,
+        cwd: &Path,
+        title: String,
+        mut cmd: CommandBuilder,
+        name: String,
+    ) -> Result<Self, String> {
         let size = PtySize {
             rows: 24,
             cols: 80,
@@ -51,12 +101,6 @@ impl Terminal {
             .openpty(size)
             .map_err(|e| e.to_string())?;
 
-        let shell = prefs::shell();
-        let shell_name = Path::new(&shell)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| shell.clone());
-        let mut cmd = CommandBuilder::new(shell);
         cmd.cwd(cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
@@ -72,8 +116,10 @@ impl Terminal {
             SCROLLBACK,
         )));
         let exited = Arc::new(AtomicBool::new(false));
+        let activity = Arc::new(Mutex::new(Activity::default()));
         {
             let (parser, exited, ctx) = (parser.clone(), exited.clone(), ctx.clone());
+            let activity = activity.clone();
             std::thread::spawn(move || {
                 let mut buf = [0u8; 8192];
                 while let Ok(n) = reader.read(&mut buf) {
@@ -82,6 +128,11 @@ impl Terminal {
                     }
                     if let Ok(mut p) = parser.lock() {
                         p.process(&buf[..n]);
+                    }
+                    if let Ok(mut a) = activity.lock()
+                        && a.input.is_none_or(|t| t.elapsed() >= ECHO)
+                    {
+                        a.output = Some(Instant::now());
                     }
                     ctx.request_repaint();
                 }
@@ -96,11 +147,14 @@ impl Terminal {
             master: pair.master,
             child,
             exited,
+            activity,
             size: (24, 80),
             focus_next: true,
             title,
-            shell: shell_name,
+            shell: name,
             selection: None,
+            edge: false,
+            corners: CornerRadius::ZERO,
         })
     }
 
@@ -108,7 +162,32 @@ impl Terminal {
         self.exited.load(Ordering::Relaxed)
     }
 
+    /// El código con el que terminó, si fue con error.
+    pub fn failure(&mut self) -> Option<u32> {
+        let status = self.child.wait().ok()?;
+        (!status.success()).then(|| status.exit_code())
+    }
+
+    /// Está sacando texto ahora mismo.
+    pub fn busy(&self) -> bool {
+        self.activity
+            .lock()
+            .is_ok_and(|a| a.output.is_some_and(|t| t.elapsed() < BUSY_QUIET))
+    }
+
+    pub fn focused(&self, ctx: &egui::Context) -> bool {
+        ctx.memory(|m| m.has_focus(self.id()))
+    }
+
+    /// Toma el teclado al dibujarse.
+    pub fn focus(&mut self) {
+        self.focus_next = true;
+    }
+
     fn send(&mut self, bytes: &[u8]) {
+        if let Ok(mut a) = self.activity.lock() {
+            a.input = Some(Instant::now());
+        }
         let _ = self.writer.write_all(bytes);
         let _ = self.writer.flush();
         self.selection = None;
@@ -185,7 +264,11 @@ impl Terminal {
         // Se reserva todo el espacio: así el panel recuerda la altura a la que se estira.
         let (outer, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
         // Márgenes como en la app anterior: px-2, pt-1.5, pb-3.
-        let area = Rect::from_min_max(outer.min + vec2(8.0, 6.0), outer.max - vec2(8.0, 12.0));
+        let area = if self.edge {
+            outer
+        } else {
+            Rect::from_min_max(outer.min + vec2(8.0, 6.0), outer.max - vec2(8.0, 12.0))
+        };
         let cols = (area.width() / cell_w).floor().max(2.0) as u16;
         let rows = (area.height() / cell_h).floor().max(1.0) as u16;
         self.resize(rows, cols);
@@ -269,6 +352,11 @@ impl Terminal {
         let show_cursor = !screen.hide_cursor() && !scrolled;
         let painter = ui.painter_at(outer);
         let selection = self.selection;
+        let edge = self.edge;
+        let corners = self.corners;
+        if edge {
+            painter.rect_filled(outer, corners, TERMINAL.get());
+        }
 
         let at = |row: u16, col: u16| -> Pos2 {
             pos2(
@@ -293,7 +381,15 @@ impl Terminal {
                 };
                 let rect = Rect::from_min_max(at(row, start), at(row, end) + vec2(0.0, cell_h));
                 if bg != TERMINAL.get() {
-                    painter.rect_filled(rect, 0.0, bg);
+                    // Lo que sobra tras la última columna y fila toma su color: sin franjas.
+                    let mut fill = rect;
+                    if edge && end >= cols {
+                        fill.max.x = outer.right();
+                    }
+                    if edge && row + 1 == rows {
+                        fill.max.y = outer.bottom();
+                    }
+                    painter.rect_filled(fill, touching(fill, outer, corners), bg);
                 }
                 if !run.trim().is_empty() {
                     painter.text(rect.min, Align2::LEFT_TOP, run.as_str(), font.clone(), fg);
@@ -471,6 +567,21 @@ impl Terminal {
 impl Drop for Terminal {
     fn drop(&mut self) {
         let _ = self.child.kill();
+    }
+}
+
+/// De las esquinas de `outer`, las que `rect` cubre: así un fondo de color no las vuelve rectas.
+fn touching(rect: Rect, outer: Rect, corners: CornerRadius) -> CornerRadius {
+    let left = rect.left() <= outer.left() + 0.5;
+    let right = rect.right() >= outer.right() - 0.5;
+    let top = rect.top() <= outer.top() + 0.5;
+    let bottom = rect.bottom() >= outer.bottom() - 0.5;
+    let keep = |on: bool, radius: u8| if on { radius } else { 0 };
+    CornerRadius {
+        nw: keep(left && top, corners.nw),
+        ne: keep(right && top, corners.ne),
+        sw: keep(left && bottom, corners.sw),
+        se: keep(right && bottom, corners.se),
     }
 }
 

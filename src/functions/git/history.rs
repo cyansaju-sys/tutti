@@ -1,5 +1,6 @@
 //! Historial, reparto en carriles del grafo y operaciones sobre un commit.
 
+use crate::i18n::{t, tv};
 use std::path::Path;
 
 use super::run;
@@ -171,8 +172,7 @@ fn arguments<'a>(op: &'a Operation, hash: &'a str, is_merge: bool) -> Option<Vec
 }
 
 pub fn operate(root: &Path, op: &Operation, commit: &Commit) -> Result<(), String> {
-    let args =
-        arguments(op, &commit.hash, commit.parents.len() > 1).ok_or("Nombre o commit no válido")?;
+    let args = arguments(op, &commit.hash, commit.parents.len() > 1).ok_or(t("m.git.badName"))?;
     let Err(error) = run(root, &args) else {
         return Ok(());
     };
@@ -181,17 +181,15 @@ pub fn operate(root: &Path, op: &Operation, commit: &Commit) -> Result<(), Strin
         // El rebase a medias no se puede resolver desde aquí: se cancela.
         Operation::Rebase if conflict => {
             let _ = run(root, &["rebase", "--abort"]);
-            Err(format!(
-                "Hay conflictos: se canceló la operación sin tocar nada.\n{error}"
-            ))
+            Err(tv("m.git.conflicts", &[("detail", &error)]))
         }
         // El resto deja el conflicto en los archivos para resolverlo.
         Operation::CherryPick | Operation::Revert | Operation::Merge { .. } if conflict => {
             let files =
                 super::run(root, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
-            Err(format!(
-                "Hay conflictos en: {}. Resuélvelos desde el apartado Git y haz commit, o cancela la operación allí.",
-                files.trim().replace('\n', ", ")
+            Err(tv(
+                "m.git.conflictsOpen",
+                &[("files", &files.trim().replace('\n', ", "))],
             ))
         }
         _ => Err(error),
