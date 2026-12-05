@@ -1,6 +1,9 @@
 # Al subir un tag v* (p. ej. v1.6.0) de un commit de `master`: pasa las pruebas, empaqueta y deja en BORRADOR la
-# release con Tutti-<versión>-x86_64.AppImage + latest-linux.yml + install.sh. Nadie la ve hasta publicarla.
-# latest-linux.yml es lo que lee la app Electron anterior para actualizarse a esta.
+# release con
+#   Linux:    Tutti-<versión>-x86_64.AppImage + latest-linux.yml + install.sh
+#   Windows:  Tutti-Setup-<versión>.exe + latest.yml
+# Nadie la ve hasta publicarla. Los latest*.yml son lo que lee la app Electron anterior para actualizarse a esta.
+# Si el build de Windows falla, la de Linux sale igual (y se ve el fallo en Actions).
 name: Release
 
 on:
@@ -48,9 +51,41 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: "1"      # en Actions no hay FUSE
         run: scripts/appimage.sh
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: target/appimage/dist/*
+
+  windows:
+    runs-on: windows-2022
+    continue-on-error: true        # no debe impedir la release de Linux
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Empaquetar el instalador
+        shell: bash
+        env:
+          MAKENSIS: "C:/Program Files (x86)/NSIS/makensis.exe"
+        run: scripts/windows.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: target/windows/dist/*
+
+  release:
+    needs: [linux, windows]
+    if: ${{ !cancelled() && needs.linux.result == 'success' }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true     # Windows puede faltar si falló
+
       - name: Crear la release en borrador
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" target/appimage/dist/* \
+          gh release create "$GITHUB_REF_NAME" dist/* \
             --draft --title "Tutti $GITHUB_REF_NAME" --generate-notes

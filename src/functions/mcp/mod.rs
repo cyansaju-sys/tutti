@@ -130,8 +130,10 @@ pub struct Spec {
     pub env: BTreeMap<String, String>,
 }
 
+/// La carpeta personal: `HOME` o, en Windows, `USERPROFILE`.
 pub fn home() -> PathBuf {
     std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
         .unwrap_or_default()
 }
@@ -151,11 +153,17 @@ pub fn extended_path() -> std::ffi::OsString {
         dirs.push(home().join(extra));
     }
     dirs.push("/usr/local/bin".into());
+    // Donde npm deja las CLI en Windows.
+    if cfg!(windows)
+        && let Some(data) = std::env::var_os("APPDATA")
+    {
+        dirs.push(PathBuf::from(data).join("npm"));
+    }
     std::env::join_paths(dirs).unwrap_or_default()
 }
 
 pub fn installed(agent: Agent) -> bool {
-    std::env::split_paths(&extended_path()).any(|d| d.join(agent.command()).is_file())
+    crate::functions::prefs::resolve_executable(agent.command()).is_some()
 }
 
 /// El JSON de un archivo; vacío si no existe o está roto.

@@ -12,7 +12,9 @@ Es una app nativa escrita en Rust: no lleva Electron ni un navegador por debajo.
 
 ## Instalar
 
-Por ahora hay paquete para **Linux x86_64**.
+Hay paquete para Linux y Windows de 64 bits (x86_64).
+
+### Linux
 
 ```bash
 curl -fsSL https://github.com/cyansaju-sys/tutti/releases/latest/download/install.sh | bash
@@ -20,7 +22,13 @@ curl -fsSL https://github.com/cyansaju-sys/tutti/releases/latest/download/instal
 
 Descarga el AppImage de la última release en `~/.local/share/tutti/`, y crea el comando `tutti` y la entrada del menú de aplicaciones. No hace falta ser administrador. Para quitarla, ejecuta `install.sh --uninstall`; tus ajustes en `~/.config/tutti` se conservan.
 
-Desde la terminal:
+### Windows
+
+Descarga `Tutti-Setup-X.Y.Z.exe` de la [última release](https://github.com/cyansaju-sys/tutti/releases/latest) y ábrelo. Se instala para tu usuario, sin permisos de administrador, y añade el comando `tutti` a tu PATH. Si tenías la versión anterior, la quita.
+
+El instalador no está firmado: si Windows muestra el aviso de SmartScreen, pulsa **Más información → Ejecutar de todas formas**. Hace falta tener git instalado.
+
+### Desde la terminal
 
 | Comando | Qué abre |
 | --- | --- |
@@ -29,9 +37,9 @@ Desde la terminal:
 | `tutti ruta/al/archivo` | Su repositorio (o su carpeta) con ese archivo en el editor |
 | `tutti --new-window` | Una ventana sin proyecto |
 
-**Actualizaciones.** Cuando hay una versión nueva aparece un botón en la barra de título. En el AppImage la descarga, comprueba su hash y se reinicia; de otra forma abre la página de la versión. Al abrirse tras actualizar muestra las novedades, que salen de [CHANGELOG.md](CHANGELOG.md).
+**Actualizaciones.** Cuando hay una versión nueva aparece un botón en la barra de título. Instalada con el AppImage o con el instalador de Windows, la descarga, comprueba su hash y se reinicia; de otra forma abre la página de la versión. Al abrirse tras actualizar muestra las novedades, que salen de [CHANGELOG.md](CHANGELOG.md).
 
-**Si vienes de la versión anterior (Electron):** se conservan tus ajustes, y su botón de actualizar te pasa a esta. El chat necesita ahora que tengas instaladas las CLI de los agentes. El dictado por voz todavía no está, y no hay paquete para Windows.
+**Si vienes de la versión anterior (Electron):** se conservan tus ajustes, y su botón de actualizar te pasa a esta. El chat necesita ahora que tengas instaladas las CLI de los agentes. El dictado por voz todavía no está.
 
 ## Qué incluye
 
@@ -116,6 +124,7 @@ cargo run
 | Formato | `cargo fmt` |
 | Lint | `cargo clippy --all-targets` |
 | AppImage | `scripts/appimage.sh` (necesita `appimagetool`) |
+| Instalador de Windows | `scripts/windows.sh` (en Windows; necesita NSIS e ImageMagick) |
 
 ```text
 src/
@@ -134,8 +143,8 @@ Las convenciones del código están en [AGENTS.md](AGENTS.md).
 
 1. Sube `version` en `Cargo.toml` y añade su sección a `CHANGELOG.md` y `CHANGELOG.en.md`.
 2. Con el cambio en `master`, crea y sube el tag: `git tag vX.Y.Z && git push origin master vX.Y.Z`.
-3. GitHub Actions pasa las pruebas, crea el AppImage, `latest-linux.yml` e `install.sh`, y deja la release **en borrador**.
-4. Prueba el AppImage y publica el borrador.
+3. GitHub Actions pasa las pruebas, crea los paquetes de Linux y Windows con sus `latest*.yml` e `install.sh`, y deja la release **en borrador**. Si falla Windows, sale solo Linux.
+4. Prueba los paquetes y publica el borrador.
 
 ## Privacidad
 

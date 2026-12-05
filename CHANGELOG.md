@@ -7,7 +7,7 @@ Cada versión lleva su sección `## Nombre (x.y.z)` (el nombre es opcional) con 
 ### Tutti en Rust
 
 - **Reescrito desde cero:** Tutti deja Electron y ahora es una app nativa. Tus ajustes se conservan.
-- **Actualizaciones:** cuando haya una versión nueva aparece un botón en la barra de título. Como AppImage se descarga, se comprueba y la app se reinicia sola; si no, se abre la página de la versión.
+- **Actualizaciones:** cuando haya una versión nueva aparece un botón en la barra de título. Como AppImage o instalada en Windows se descarga, se comprueba y la app se reinicia sola; si no, se abre la página de la versión.
 - **Lo de siempre:** explorador, editor, terminales, git, servidores MCP y la carpeta `.tutti` de cada proyecto.
 
 ### Modo agentes

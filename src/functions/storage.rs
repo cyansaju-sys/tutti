@@ -7,7 +7,9 @@ pub fn config_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("TUTTI_CONFIG_DIR") {
         return Some(PathBuf::from(dir));
     }
+    // En Windows, `%APPDATA%`: donde la dejaba la app anterior.
     let base = std::env::var_os("XDG_CONFIG_HOME")
+        .or_else(|| std::env::var_os("APPDATA").filter(|_| cfg!(windows)))
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
     Some(base.join("tutti"))

@@ -107,7 +107,7 @@ pub fn run_command(
     } else {
         ("sh", "-c")
     };
-    let mut child = Command::new(shell)
+    let mut child = crate::functions::bundle::quiet(&mut Command::new(shell))
         .arg(flag)
         .arg(command)
         .current_dir(project)

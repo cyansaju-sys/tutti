@@ -77,8 +77,18 @@ pub fn resolve_executable(name: &str) -> Option<PathBuf> {
     if name.contains(std::path::MAIN_SEPARATOR) {
         return is_executable(Path::new(name)).then(|| PathBuf::from(name));
     }
+    // En Windows las CLI son `.exe` o, instaladas con npm, `.cmd`.
+    let endings: &[&str] = if cfg!(windows) && Path::new(name).extension().is_none() {
+        &[".exe", ".cmd", ".bat"]
+    } else {
+        &[""]
+    };
     std::env::split_paths(&mcp::extended_path())
-        .map(|dir| dir.join(name))
+        .flat_map(|dir| {
+            endings
+                .iter()
+                .map(move |end| dir.join(format!("{name}{end}")))
+        })
         .find(|p| is_executable(p))
 }
 

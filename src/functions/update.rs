@@ -1,9 +1,10 @@
-//! Actualizaciones: avisa cuando hay en GitHub una release más nueva y, si la app corre como
-//! AppImage, la descarga, comprueba su hash y la pone en el sitio de la actual. De cualquier otra
-//! forma solo se ofrece abrir la página de la release.
+//! Actualizaciones: avisa cuando hay en GitHub una release más nueva. Como AppImage, la descarga,
+//! comprueba su hash y la pone en el sitio de la actual; instalada en Windows, descarga el
+//! instalador, lo comprueba y lo ejecuta al reiniciar. De cualquier otra forma solo se ofrece abrir
+//! la página de la release.
 //!
 //! La app Electron anterior se actualiza a esta por su cuenta: la release marcada como «latest»
-//! lleva el AppImage y el `latest-linux.yml` que ella lee (`scripts/appimage.sh`).
+//! lleva los paquetes y los `latest*.yml` que ella lee (`scripts/appimage.sh` y `windows.sh`).
 //!
 //! Compilada en depuración no pregunta nada. `TUTTI_UPDATE_URL` cambia de dónde se lee la lista de
 //! releases (el mismo JSON que da GitHub), para probar.
@@ -24,7 +25,7 @@ const FIRST: Duration = Duration::from_secs(8);
 const EVERY: Duration = Duration::from_secs(30 * 60);
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-/// El AppImage que trae una release.
+/// El paquete de una release para este sistema.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Asset {
     pub url: String,
@@ -64,8 +65,11 @@ pub struct Updater {
     pub state: State,
     sender: Sender<Message>,
     inbox: Receiver<Message>,
-    /// El archivo que se está ejecutando, si se puede sustituir.
-    appimage: Option<PathBuf>,
+    /// Lo que se está ejecutando, si se puede actualizar solo: el AppImage o, en Windows, la app
+    /// instalada.
+    target: Option<PathBuf>,
+    /// Lo que hay que abrir al reiniciar.
+    next: Option<PathBuf>,
 }
 
 impl Default for Updater {
@@ -75,8 +79,18 @@ impl Default for Updater {
             state: State::Idle,
             sender,
             inbox,
-            appimage: None,
+            target: None,
+            next: None,
         }
+    }
+}
+
+/// ¿Es el paquete de este sistema?
+fn is_package(name: &str) -> bool {
+    if cfg!(windows) {
+        name.starts_with("Tutti-Setup-") && name.ends_with(".exe")
+    } else {
+        name.ends_with(".AppImage")
     }
 }
 
@@ -94,7 +108,7 @@ pub fn offered(releases: &Value, current: &str) -> Option<Offer> {
         .as_array()
         .into_iter()
         .flatten()
-        .find(|a| a["name"].as_str().is_some_and(|n| n.ends_with(".AppImage")))
+        .find(|a| a["name"].as_str().is_some_and(is_package))
         .and_then(|a| {
             Some(Asset {
                 url: a["browser_download_url"].as_str()?.to_owned(),
@@ -176,8 +190,9 @@ fn replace(
             return Err(t("m.upd.hash").to_owned());
         }
         // Con los permisos del actual, que ya se puede ejecutar.
-        let permissions = std::fs::metadata(target).map_err(failed)?.permissions();
-        std::fs::set_permissions(&partial, permissions).map_err(failed)?;
+        if let Ok(current) = std::fs::metadata(target) {
+            std::fs::set_permissions(&partial, current.permissions()).map_err(failed)?;
+        }
         std::fs::rename(&partial, target).map_err(failed)
     })();
     if written.is_err() {
@@ -200,10 +215,12 @@ fn download(asset: &Asset, target: &Path, progress: impl Fn(u8)) -> Result<(), S
 impl Updater {
     /// Pregunta al poco de arrancar y después cada media hora.
     pub fn start(wake: Wake) -> Self {
-        // El AppImage solo se publica para x86_64.
-        let appimage = bundle::appimage().filter(|_| cfg!(target_arch = "x86_64"));
+        // Solo se publica para x86_64.
+        let target = bundle::appimage()
+            .or_else(bundle::windows_install)
+            .filter(|_| cfg!(target_arch = "x86_64"));
         let updater = Self {
-            appimage,
+            target,
             ..Self::default()
         };
         if !cfg!(debug_assertions) || std::env::var_os("TUTTI_UPDATE_URL").is_some() {
@@ -220,7 +237,7 @@ impl Updater {
 
     /// ¿Se puede descargar e instalar sola?
     pub fn can_install(&self) -> bool {
-        self.appimage.is_some()
+        self.target.is_some()
             && matches!(&self.state, State::Available(offer) if offer.asset.is_some())
     }
 
@@ -245,13 +262,20 @@ impl Updater {
     /// Descarga la versión ofrecida; no hace nada si no se puede instalar sola.
     pub fn install(&mut self, wake: Wake) {
         let (true, State::Available(offer), Some(target)) =
-            (self.can_install(), &self.state, self.appimage.clone())
+            (self.can_install(), &self.state, self.target.clone())
         else {
             return;
         };
-        let Some(asset) = offer.asset.clone() else {
+        let (Some(asset), version) = (offer.asset.clone(), offer.version.clone()) else {
             return;
         };
+        // En Windows no se puede pisar lo que se ejecuta: se baja el instalador aparte.
+        let target = if cfg!(windows) {
+            std::env::temp_dir().join(format!("Tutti-Setup-{version}.exe"))
+        } else {
+            target
+        };
+        self.next = Some(target.clone());
         self.state = State::Downloading(0);
         let sender = self.sender.clone();
         std::thread::spawn(move || {
@@ -273,11 +297,13 @@ impl Updater {
 
     /// Abre la versión nueva; quien llama debe cerrar esta.
     pub fn relaunch(&self) -> Result<(), String> {
-        let target = self.appimage.as_ref().ok_or_else(String::new)?;
-        std::process::Command::new(target)
-            .spawn()
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+        let next = self.next.as_ref().ok_or_else(String::new)?;
+        let mut command = std::process::Command::new(next);
+        if cfg!(windows) {
+            // El instalador espera a que se cierre esta y abre la nueva.
+            command.args(["/S", "--force-run"]);
+        }
+        command.spawn().map(|_| ()).map_err(|e| e.to_string())
     }
 }
 
