@@ -12,6 +12,7 @@ use super::{Creating, Dialog, TuttiView, file_icon};
 use crate::functions::tutti::ask;
 use crate::functions::tutti::forms::Form;
 use crate::functions::tutti::hooks::{self, Hook};
+use crate::functions::tutti::skills;
 use crate::functions::tutti::{DOC_CATEGORIES, Entry, Section, category, create_doc};
 use crate::i18n::t;
 use crate::ui::glyphs::chevron;
@@ -134,7 +135,7 @@ impl TuttiView {
                 }
                 self.refresh();
             }
-            if dashed_button(ui, "Nuevo documento", true, true, "") {
+            if dashed_button(ui, t("tutti.docsTip"), true, true, "") {
                 self.start_doc();
             }
         }
@@ -157,7 +158,7 @@ impl TuttiView {
             .inner_margin(egui::Margin::symmetric(4, 2))
             .show(ui, |ui| {
                 ui.add(
-                    input::single(&mut c.name, "Nombre del archivo")
+                    input::single(&mut c.name, t("tutti.nameFile"))
                         .id(ui.scope_id().with("tutti-create"))
                         .desired_width(f32::INFINITY),
                 )
@@ -232,7 +233,7 @@ impl TuttiView {
 
     pub(super) fn specs_body(&mut self, ui: &mut Ui, opened: &mut Option<PathBuf>) {
         if self.data.specs.is_empty() {
-            note(ui, "Aún no hay specs: crea la primera con «+»", MUTED.get());
+            note(ui, t("sp.noSpecs"), MUTED.get());
         }
         let specs = std::mem::take(&mut self.data.specs);
         for spec in &specs {
@@ -290,7 +291,7 @@ impl TuttiView {
             self.changed = true;
             self.refresh();
         }
-        if empty && dashed_button(ui, "Nuevo hook", true, true, "") {
+        if empty && dashed_button(ui, t("tutti.add.hooks"), true, true, "") {
             self.choice = Some(Choice::default());
         }
     }
@@ -310,13 +311,7 @@ impl TuttiView {
         if hook.error.is_none() {
             let on = hook.enabled && self.data.trusted;
             let id = ("hook-switch", &hook.file, hook.index);
-            if switch(
-                ui,
-                pos2(right - 14.0, cy),
-                id,
-                on,
-                "Activar o desactivar este hook",
-            ) {
+            if switch(ui, pos2(right - 14.0, cy), id, on, t("tutti.hookToggle")) {
                 if !self.data.trusted {
                     self.dialog = Some(Dialog::Trust);
                 } else {
@@ -334,14 +329,14 @@ impl TuttiView {
                 pos2(right - 10.0, cy),
                 ("hook-edit", &hook.file, hook.index),
                 icon!("edit"),
-                "Editar este hook",
+                t("tutti.hookEdit"),
                 true,
             )
             .clicked()
         {
             match Form::edit_hook(&hook.file, hook.index) {
                 Some(form) => self.form = Some(form),
-                None => self.error("No se pudo leer el hook: revisa su archivo".to_owned()),
+                None => self.error(t("hf.editFail").to_owned()),
             }
         }
         right -= 22.0;
@@ -386,7 +381,7 @@ impl TuttiView {
             && hook.error.is_none()
             && badge_rect.is_some_and(|r| ui.rect_contains_pointer(r))
         {
-            "Tutti no ejecuta este evento: pertenece a la sesión interna de cada agente".to_owned()
+            t("tutti.hookNoRun").to_owned()
         } else if let Some(error) = &hook.error {
             error.clone()
         } else if !hook.description.is_empty() {
@@ -439,7 +434,9 @@ impl TuttiView {
                 *opened = Some(entry.path.clone());
             }
         }
-        if self.data.steering.is_empty() && dashed_button(ui, "Nuevo steering", true, true, "") {
+        if self.data.steering.is_empty()
+            && dashed_button(ui, t("tutti.add.steering"), true, true, "")
+        {
             self.form = Some(Form::new(Section::Steering));
         }
     }
@@ -454,8 +451,28 @@ impl TuttiView {
                 };
             }
         }
-        if self.data.skills.is_empty() && dashed_button(ui, "Nueva skill", true, true, "") {
+        if self.data.skills.is_empty() && dashed_button(ui, t("tutti.add.skills"), true, true, "") {
             self.form = Some(Form::new(Section::Skills));
+        }
+        if dashed_button(ui, t("skf.import"), false, true, t("skf.importHint")) {
+            self.import_skill(opened);
+        }
+    }
+
+    fn import_skill(&mut self, opened: &mut Option<PathBuf>) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let Some(source) = rfd::FileDialog::new().pick_folder() else {
+            return;
+        };
+        match skills::import(&project, &source) {
+            Ok(file) => {
+                self.notices.push((false, t("skf.imported").to_owned()));
+                self.refresh();
+                *opened = Some(file);
+            }
+            Err(e) => self.notices.push((true, e)),
         }
     }
 }

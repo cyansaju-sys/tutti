@@ -1,6 +1,7 @@
 //! Formularios guiados para crear hooks, steering y skills (como en la app anterior): los campos, qué falta
 //! para poder crear y el archivo que se escribe. No dibuja nada.
 
+use crate::i18n::t;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -15,6 +16,12 @@ pub enum Input {
     Choice(&'static [(&'static str, &'static str)]),
     /// Lista desplegable: valor, nombre y una explicación al lado.
     Select(&'static [(&'static str, &'static str, &'static str)]),
+}
+
+/// Los textos de los campos son claves de idioma; los ejemplos de código no, y salen tal cual.
+pub fn text(key: &'static str) -> &'static str {
+    let found = t(key);
+    if found.is_empty() { key } else { found }
 }
 
 pub struct Field {
@@ -34,115 +41,83 @@ const fn field(key: &'static str, label: &'static str, input: Input, hint: &'sta
 }
 
 const HOOK: &[Field] = &[
-    field("name", "Nombre", Input::Text("Revisar al guardar"), ""),
-    field("description", "Descripción (opcional)", Input::Text(""), ""),
+    field("name", "hf.name", Input::Text("hf.namePh"), ""),
+    field("description", "hf.description", Input::Text(""), ""),
     field(
         "trigger",
-        "Cuándo se ejecuta",
+        "hf.trigger",
         Input::Select(&[
-            ("PostFileSave", "PostFileSave", "al guardarse un archivo"),
-            ("PreToolUse", "PreToolUse", "antes de usar una herramienta"),
-            (
-                "PostToolUse",
-                "PostToolUse",
-                "después de usar una herramienta",
-            ),
-            ("Stop", "Stop", "al terminar el agente"),
+            ("PostFileSave", "PostFileSave", "hf.t.PostFileSave"),
+            ("PreToolUse", "PreToolUse", "hf.t.PreToolUse"),
+            ("PostToolUse", "PostToolUse", "hf.t.PostToolUse"),
+            ("Stop", "Stop", "hf.t.Stop"),
         ]),
         "",
     ),
     field(
         "matcher",
-        "Filtro (expresión regular, opcional)",
+        "hf.matcher",
         Input::Text("\\.(ts|tsx)$"),
-        "Sobre la ruta del archivo. Vacío: todos.",
+        "hf.matcherHint",
     ),
     field(
         "action",
-        "Qué hace",
-        Input::Choice(&[
-            ("agent", "Pedírselo al agente"),
-            ("command", "Ejecutar un comando"),
-        ]),
+        "hf.action",
+        Input::Choice(&[("agent", "hf.nlSend"), ("command", "hf.a.command")]),
         "",
     ),
-    field(
-        "prompt",
-        "Qué le pides al agente",
-        Input::Long("Revisa el archivo que se acaba de guardar y avísame si hay algo roto."),
-        "",
-    ),
+    field("prompt", "hf.prompt", Input::Long("hf.promptPh"), ""),
     field(
         "command",
-        "Comando",
+        "hf.command",
         Input::Text("npx eslint --fix $TUTTI_HOOK_FILE"),
-        "Se ejecuta en la raíz del proyecto. $TUTTI_HOOK_FILE es el archivo.",
+        "hf.commandHint",
     ),
-    field("timeout", "Tiempo máximo (segundos)", Input::Text("60"), ""),
+    field("timeout", "hf.timeout", Input::Text("60"), ""),
 ];
 
 const STEERING: &[Field] = &[
-    field("name", "Nombre", Input::Text("Estándares de la API"), ""),
+    field("name", "hf.name", Input::Text("stf.namePh"), ""),
     field(
         "scope",
-        "¿Dónde vale?",
-        Input::Choice(&[
-            ("project", "Este proyecto"),
-            ("global", "Todos mis proyectos"),
-        ]),
+        "stf.scope",
+        Input::Choice(&[("project", "stf.s.project"), ("global", "stf.s.global")]),
         "",
     ),
     field(
         "inclusion",
-        "¿Cuándo se entrega?",
+        "stf.when",
         Input::Select(&[
-            ("always", "Siempre", "se entrega entero en cada sesión"),
-            (
-                "fileMatch",
-                "Por archivos",
-                "entero cuando cambian archivos que coinciden",
-            ),
-            (
-                "manual",
-                "Manual",
-                "se lista con su ruta; se lee si lo mencionas",
-            ),
-            (
-                "auto",
-                "Automático",
-                "se lista con su descripción; se lee si viene al caso",
-            ),
+            ("always", "stf.m.always", "tt.d.always"),
+            ("fileMatch", "stf.m.fileMatch", "tt.d.fileMatch"),
+            ("manual", "stf.m.manual", "tt.d.manual"),
+            ("auto", "stf.m.auto", "tt.d.auto"),
         ]),
         "",
     ),
     field(
         "patterns",
-        "Patrones de archivos",
+        "stf.patterns",
         Input::Text("src/**/*.rs, **/*.toml"),
-        "Separados por comas.",
+        "stf.patternsHint",
     ),
     field(
         "description",
-        "Descripción",
-        Input::Text("Cuándo debe leerlo el agente"),
+        "stf.description",
+        Input::Text("tt.descriptionWhen"),
         "",
     ),
 ];
 
 const SKILL: &[Field] = &[
-    field("name", "Nombre", Input::Text("Revisar pull requests"), ""),
+    field("name", "hf.name", Input::Text("skf.namePh"), ""),
     field(
         "description",
-        "Cuándo usarla",
-        Input::Text("Qué hace y cuándo usarla"),
-        "El agente elige la skill por esta descripción.",
+        "tt.whenToUse",
+        Input::Text("skf.description"),
+        "skf.descriptionHint",
     ),
-    field(
-        "instructions",
-        "Instrucciones (opcional)",
-        Input::Long(""),
-        "",
-    ),
+    field("instructions", "skf.instructions", Input::Long(""), ""),
     field("useAgent", "", Input::AskAgent, ""),
 ];
 
@@ -153,37 +128,20 @@ pub fn has_form(s: Section) -> bool {
 
 /// Título y explicación del formulario; `dir` es el nombre de la carpeta de Tutti (`.tutti` o `.agents`).
 pub fn heading(s: Section, dir: &str) -> (&'static str, String) {
-    match s {
-        Section::Hooks => (
-            "Crear un hook",
-            format!(
-                "Elige cuándo se ejecuta y qué hace. Se guarda como un archivo JSON en {dir}/hooks."
-            ),
-        ),
-        Section::Steering => (
-            "Crear un steering",
-            format!(
-                "Guías en Markdown que los agentes reciben en cada sesión, para no repetir tus convenciones. Se guardan en {dir}/steering."
-            ),
-        ),
-        _ => (
-            "Crear una skill",
-            format!(
-                "Instrucciones que el agente elige según su descripción. Se guardan en {dir}/skills."
-            ),
-        ),
-    }
+    let (title, subtitle) = match s {
+        Section::Hooks => ("hf.title", "hf.subtitle"),
+        Section::Steering => ("stf.title", "stf.subtitle"),
+        _ => ("skf.title", "skf.subtitle"),
+    };
+    // Los textos hablan de `.tutti`; el proyecto puede usar `.agents`.
+    (t(title), t(subtitle).replace(".tutti", dir))
 }
 
 /// Nota antes de los botones, si el formulario la lleva.
 pub fn note(s: Section) -> Option<&'static str> {
     match s {
-        Section::Hooks => {
-            Some("El hook no se ejecuta hasta que permitas los hooks en este proyecto.")
-        }
-        Section::Steering => Some(
-            "Dentro del texto puedes enlazar archivos reales con #[[file:ruta]], #[[file:ruta:12-28]] o #[[folder:ruta]]: se sustituyen por su contenido al entregarlo.",
-        ),
+        Section::Hooks => Some(t("hf.trustNote")),
+        Section::Steering => Some(t("stf.refs")),
         _ => None,
     }
 }
@@ -191,22 +149,12 @@ pub fn note(s: Section) -> Option<&'static str> {
 /// La explicación de un campo que cambia con lo elegido.
 pub fn choice_hint(key: &str, value: &str) -> Option<&'static str> {
     Some(match (key, value) {
-        ("scope", "global") => {
-            "Se guarda en la configuración de Tutti, fuera de cualquier repositorio. Si el proyecto tiene un archivo con el mismo nombre, manda el del proyecto."
-        }
-        ("scope", _) => {
-            "Se guarda en .tutti/steering: se versiona con git y lo comparte el equipo."
-        }
-        ("inclusion", "always") => "Se entrega entero en cada sesión. Es el modo por defecto.",
-        ("inclusion", "fileMatch") => {
-            "Se entrega entero cuando hay cambios en archivos que coinciden con el patrón; si no, solo se lista con su ruta."
-        }
-        ("inclusion", "manual") => {
-            "No se copia: se lista con su ruta para que el agente la lea cuando la menciones."
-        }
-        ("inclusion", "auto") => {
-            "No se copia: se lista con su descripción para que el agente la lea cuando venga al caso."
-        }
+        ("scope", "global") => t("stf.sh.global"),
+        ("scope", _) => t("stf.sh.project"),
+        ("inclusion", "always") => t("stf.h.always"),
+        ("inclusion", "fileMatch") => t("stf.h.fileMatch"),
+        ("inclusion", "manual") => t("stf.h.manual"),
+        ("inclusion", "auto") => t("stf.h.auto"),
         _ => return None,
     })
 }
@@ -214,9 +162,9 @@ pub fn choice_hint(key: &str, value: &str) -> Option<&'static str> {
 /// Texto del botón que crea.
 pub fn submit_label(s: Section) -> &'static str {
     match s {
-        Section::Hooks => "Crear hook",
-        Section::Steering => "Crear steering",
-        _ => "Crear skill",
+        Section::Hooks => t("hf.create"),
+        Section::Steering => t("stf.create"),
+        _ => t("skf.create"),
     }
 }
 
@@ -286,19 +234,16 @@ impl Form {
 
     pub fn title(&self) -> &'static str {
         match (self.section, &self.editing) {
-            (Section::Hooks, Some(_)) => "Editar hook",
-            (Section::Hooks, None) => "Nuevo hook",
-            (Section::Steering, _) => "Nuevo steering",
-            _ => "Nueva skill",
+            (Section::Hooks, Some(_)) => t("hf.editTab"),
+            (Section::Hooks, None) => t("hf.tabTitle"),
+            (Section::Steering, _) => t("stf.tabTitle"),
+            _ => t("skf.tabTitle"),
         }
     }
 
     pub fn heading(&self, dir: &str) -> (&'static str, String) {
         if self.editing.is_some() {
-            (
-                "Editar un hook",
-                "Los cambios se guardan en su archivo JSON; el resto de hooks del archivo y su interruptor no se tocan.".to_owned(),
-            )
+            (t("hf.editTitle"), t("hf.editSubtitle").to_owned())
         } else {
             heading(self.section, dir)
         }
@@ -306,7 +251,7 @@ impl Form {
 
     pub fn submit_label(&self) -> &'static str {
         if self.editing.is_some() {
-            "Guardar cambios"
+            t("hf.save")
         } else {
             submit_label(self.section)
         }
@@ -342,44 +287,41 @@ impl Form {
     /// Qué falta para poder crear, o `Ok`.
     fn validate(&self) -> Result<(), (&'static str, &'static str)> {
         if self.get("name").trim().is_empty() {
-            return Err(("name", "Falta el nombre"));
+            return Err(("name", t("tt.needName")));
         }
         match self.section {
             Section::Hooks => {
                 let matcher = self.get("matcher").trim();
                 if !matcher.is_empty() && fancy_regex::Regex::new(matcher).is_err() {
-                    return Err(("matcher", "No es una expresión regular válida"));
+                    return Err(("matcher", t("hf.matcherBad")));
                 }
                 if self.get("action") == "command" {
                     if self.get("command").trim().is_empty() {
-                        return Err(("command", "Escribe el comando"));
+                        return Err(("command", t("tt.needCommand")));
                     }
-                    let t = self.get("timeout").trim();
-                    let ok = !t.is_empty()
-                        && t.chars().all(|c| c.is_ascii_digit())
-                        && t.parse::<u32>().is_ok_and(|n| n <= 3600);
+                    let seconds = self.get("timeout").trim();
+                    let ok = !seconds.is_empty()
+                        && seconds.chars().all(|c| c.is_ascii_digit())
+                        && seconds.parse::<u32>().is_ok_and(|n| n <= 3600);
                     if !ok {
-                        return Err(("timeout", "El tiempo máximo son segundos, hasta 3600"));
+                        return Err(("timeout", t("tt.badTimeout")));
                     }
                 } else if self.get("prompt").trim().is_empty() {
-                    return Err(("prompt", "Escribe qué le pides al agente"));
+                    return Err(("prompt", t("tt.needPrompt")));
                 }
             }
             Section::Steering => {
                 if self.get("inclusion") == "fileMatch" && patterns(self.get("patterns")).is_empty()
                 {
-                    return Err(("patterns", "Escribe al menos un patrón"));
+                    return Err(("patterns", t("tt.needPattern")));
                 }
                 if self.get("inclusion") == "auto" && self.get("description").trim().is_empty() {
-                    return Err(("description", "Escribe la descripción"));
+                    return Err(("description", t("tt.needDescription")));
                 }
             }
             _ => {
                 if self.get("description").trim().is_empty() {
-                    return Err((
-                        "description",
-                        "Escribe cuándo usarla: sin descripción el agente no sabría elegirla",
-                    ));
+                    return Err(("description", t("tt.needWhen")));
                 }
             }
         }
@@ -395,13 +337,12 @@ impl Form {
     pub fn create(&self, root: &Path) -> Result<PathBuf, String> {
         self.validate().map_err(|(_, message)| message.to_owned())?;
         if let Some((file, index)) = &self.editing {
-            super::hooks::replace(file, *index, self.hook_fields())
-                .ok_or("No se pudo leer el hook: revisa su archivo")?;
+            super::hooks::replace(file, *index, self.hook_fields()).ok_or(t("hf.editFail"))?;
             return Ok(file.clone());
         }
         // El steering global vive en la configuración de Tutti, fuera de los repositorios.
         let dir = if self.section == Section::Steering && self.get("scope") == "global" {
-            steering::global_dir().ok_or("No hay carpeta de configuración")?
+            steering::global_dir().ok_or(t("tt.noConfigDir"))?
         } else {
             root.join(self.section.folder())
         };
@@ -419,7 +360,7 @@ impl Form {
             _ => (dir.join(&id).join("SKILL.md"), self.skill_file(&id)),
         };
         if file.exists() {
-            return Err("Ya existe".to_owned());
+            return Err(t("tt.exists").to_owned());
         }
         if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent).map_err(io)?;
@@ -504,9 +445,7 @@ impl Form {
         let body = self.get("instructions").trim();
         let name = self.get("name").trim();
         let text = if body.is_empty() {
-            format!(
-                "\n# {name}\n\n## Cuándo usarla\n\n- \n\n## Pasos\n\n1. \n2. \n\n## Notas\n\n- \n"
-            )
+            format!("\n# {name}\n\n{}", t("tpl.skill"))
         } else {
             format!("\n# {name}\n\n{body}\n")
         };
@@ -516,34 +455,25 @@ impl Form {
 
 /// Los tres archivos base (producto, tecnología y estructura), que se entregan siempre.
 const FOUNDATION: [(&str, &str); 3] = [
-    (
-        "product.md",
-        "# Producto\n\n## Propósito\n\n## Usuarios\n\n## Funciones clave\n\n## Objetivos\n",
-    ),
-    (
-        "tech.md",
-        "# Tecnología\n\n## Lenguajes y frameworks\n\n## Librerías y herramientas\n\n## Comandos (ejecutar, probar, compilar)\n\n## Restricciones técnicas\n",
-    ),
-    (
-        "structure.md",
-        "# Estructura\n\n## Organización de archivos\n\n## Convenciones de nombres\n\n## Patrones de importación\n\n## Arquitectura\n",
-    ),
+    ("product.md", "tpl.product"),
+    ("tech.md", "tpl.tech"),
+    ("structure.md", "tpl.structure"),
 ];
 
 /// Crea los que falten en `steering/` (los que existan no se tocan); devuelve product.md.
 pub fn create_foundation(project: &Path) -> Result<PathBuf, String> {
     let dir = super::ensure_dir(project, "steering")?;
     let mut created = false;
-    for (name, body) in FOUNDATION {
+    for (name, key) in FOUNDATION {
         let file = dir.join(name);
         if !file.exists() {
-            std::fs::write(file, format!("---\ninclusion: always\n---\n\n{body}"))
+            std::fs::write(file, format!("---\ninclusion: always\n---\n\n{}", t(key)))
                 .map_err(|e| e.to_string())?;
             created = true;
         }
     }
     if !created {
-        return Err("Los archivos base ya existen".to_owned());
+        return Err(t("stf.baseExists").to_owned());
     }
     Ok(dir.join("product.md"))
 }

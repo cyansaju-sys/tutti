@@ -9,7 +9,7 @@ use eframe::egui::{
 use super::parts::{Chip, chip};
 use super::picker::Picker;
 use crate::functions::tutti::Section;
-use crate::functions::tutti::forms::{Form, Input, choice_hint, note};
+use crate::functions::tutti::forms::{Form, Input, choice_hint, note, text};
 use crate::i18n::t;
 use crate::ui::input;
 use crate::ui::theme::{ACCENT, ACCENT_BG, BG, DANGER, LINE, MUTED, TEXT, overlay};
@@ -59,7 +59,7 @@ pub fn show(ui: &mut Ui, form: &mut Form, dir: &str, picker: &mut Picker) -> Out
                         }
                         let bad = problem.filter(|p| p.0 == f.key);
                         if !f.label.is_empty() {
-                            ui.label(RichText::new(f.label).size(11.0).color(MUTED.get()));
+                            ui.label(RichText::new(text(f.label)).size(11.0).color(MUTED.get()));
                             ui.add_space(4.0);
                         }
                         // Si las instrucciones las redacta el agente, no se escriben aquí.
@@ -77,7 +77,7 @@ pub fn show(ui: &mut Ui, form: &mut Form, dir: &str, picker: &mut Picker) -> Out
                                 };
                                 let response = ui.add_enabled(
                                     !delegated,
-                                    input::styled(edit, hint).desired_width(width),
+                                    input::styled(edit, text(hint)).desired_width(width),
                                 );
                                 if bad.is_some() {
                                     ring(ui, response.rect);
@@ -100,8 +100,12 @@ pub fn show(ui: &mut Ui, form: &mut Form, dir: &str, picker: &mut Picker) -> Out
                             }
                             Input::Select(options) => {
                                 let current = form.get(f.key).to_owned();
+                                let shown: Vec<_> = options
+                                    .iter()
+                                    .map(|&(value, name, note)| (value, text(name), text(note)))
+                                    .collect();
                                 let (response, picked) =
-                                    menu::select(ui, options, &current, width, SelectStyle::Field);
+                                    menu::select(ui, &shown, &current, width, SelectStyle::Field);
                                 if bad.is_some() {
                                     ring(ui, response.rect);
                                 }
@@ -121,7 +125,7 @@ pub fn show(ui: &mut Ui, form: &mut Form, dir: &str, picker: &mut Picker) -> Out
                             ui.add_space(4.0);
                             ui.label(RichText::new(message).size(10.0).color(DANGER.get()));
                         } else if let Some(hint) = choice_hint(f.key, form.get(f.key))
-                            .or_else(|| (!f.hint.is_empty()).then_some(f.hint))
+                            .or_else(|| (!f.hint.is_empty()).then(|| text(f.hint)))
                         {
                             ui.add_space(4.0);
                             ui.label(RichText::new(hint).size(10.0).color(MUTED.get()));
@@ -143,7 +147,7 @@ pub fn show(ui: &mut Ui, form: &mut Form, dir: &str, picker: &mut Picker) -> Out
                         if action_button(ui, form.submit_label()) {
                             outcome = Outcome::Submit;
                         }
-                        if cancel_button(ui, "Cancelar") {
+                        if cancel_button(ui, t("dlg.cancel")) {
                             outcome = Outcome::Cancel;
                         }
                     });
@@ -185,10 +189,15 @@ fn foundation_box(ui: &mut Ui, ask: &mut bool, picker: &mut Picker) -> bool {
         .inner_margin(16)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("Archivos base").size(13.0).strong().color(TEXT.get()));
+            ui.label(
+                RichText::new(t("stf.baseTitle"))
+                    .size(13.0)
+                    .strong()
+                    .color(TEXT.get()),
+            );
             ui.add_space(4.0);
             ui.label(
-                RichText::new("Crea product.md (el producto), tech.md (la tecnología) y structure.md (la estructura): los tres se entregan siempre.")
+                RichText::new(t("stf.baseBody"))
                     .size(12.0)
                     .color(MUTED.get()),
             );
@@ -200,7 +209,7 @@ fn foundation_box(ui: &mut Ui, ask: &mut bool, picker: &mut Picker) -> bool {
             };
             checkbox(ui, ask, text, picker);
             ui.add_space(10.0);
-            chip(ui, "Crear los tres archivos", None, Chip::Outline, true, "")
+            chip(ui, t("stf.baseCreate"), None, Chip::Outline, true, "")
         })
         .inner
 }
@@ -285,9 +294,9 @@ fn radio(
         } else {
             MUTED.get()
         };
-        let g = ui
-            .painter()
-            .layout_no_wrap((*label).to_owned(), FontId::proportional(12.0), color);
+        let g =
+            ui.painter()
+                .layout_no_wrap(text(label).to_owned(), FontId::proportional(12.0), color);
         let at = r.center() - g.size() / 2.0;
         ui.painter().galley(at, g.clone(), color);
         if selected {

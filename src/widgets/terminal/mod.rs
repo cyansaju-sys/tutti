@@ -16,6 +16,7 @@ use crate::functions::orchestra::launch::Launch;
 use crate::functions::orchestra::session::Session;
 use crate::functions::problems::Problem;
 use crate::functions::{mcp, prefs};
+use crate::i18n::t;
 use crate::ui::palette;
 use crate::ui::tab;
 use crate::ui::theme;
@@ -716,7 +717,7 @@ fn problem_list(ui: &mut Ui, rect: Rect, cwd: &Path, problems: &[Problem]) -> Op
     ui.scope_builder(UiBuilder::new().max_rect(rect.shrink(6.0)), |ui| {
         if problems.is_empty() {
             ui.label(
-                egui::RichText::new("No hay problemas en el proyecto.")
+                egui::RichText::new(t("pb.none"))
                     .size(11.0)
                     .color(MUTED.get()),
             );

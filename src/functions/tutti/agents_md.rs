@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::steering::{self, Inclusion};
 use super::{dir_name, tutti_dir};
+use crate::i18n::{in_every_language, t};
 
 const START: &str = "<!-- tutti:start -->";
 const END: &str = "<!-- tutti:end -->";
@@ -26,12 +27,21 @@ pub fn strip_block(text: &str) -> String {
     }
 }
 
-/// El bloque: dice qué hay en la carpeta de Tutti (la que use el proyecto).
+fn block_with(project: &Path, template: &str) -> String {
+    let body = template.replace("{dir}", dir_name(project));
+    format!("{START}\n{body}{END}\n")
+}
+
+/// El bloque: dice qué hay en la carpeta de Tutti (la que use el proyecto), en el idioma en uso.
 pub fn block(project: &Path) -> String {
-    let dir = dir_name(project);
-    format!(
-        "{START}\n## Contexto del proyecto (Tutti)\n\nEste proyecto guarda lo que necesitas saber en `{dir}/`, y lo mantiene Tutti (no edites este bloque a mano). Léelo antes de empezar y consúltalo cuando aplique a lo que haces. Se versiona con git: así todo el equipo comparte lo mismo. Las subcarpetas solo aparecen cuando se añade algo desde la pestaña Tutti.\n\n- `{dir}/specs/`: las especificaciones, una carpeta por spec con `requirements.md` (qué debe hacer), `design.md` (cómo) y `tasks.md` (las tareas, como casillas).\n- `{dir}/docs/`: documentación por categorías (Diátaxis): `tutorials`, `how-to`, `reference` y `explanation`.\n- `{dir}/steering/`: guías para los agentes. `contexto.md` es el contexto del proyecto. Una cabecera `inclusion: always | fileMatch | manual | auto` dice cuándo se entrega cada una.\n- `{dir}/hooks/`: un `.json` por hook, en el formato de Kiro. No se ejecutan hasta que se permiten en el proyecto.\n- `{dir}/skills/`: habilidades reutilizables (una carpeta por skill, con su `SKILL.md`).\n- `{dir}/settings.json`: los permisos del proyecto.\n{END}\n"
-    )
+    block_with(project, t("tpl.agentsBlock"))
+}
+
+/// Vale en cualquier idioma: el archivo se comparte con git y cada cual usa Tutti en el suyo.
+fn is_current(project: &Path, written: &str) -> bool {
+    in_every_language("tpl.agentsBlock")
+        .iter()
+        .any(|template| written == block_with(project, template))
 }
 
 pub struct Pointer {
@@ -51,7 +61,7 @@ pub fn state(project: &Path) -> Pointer {
     Pointer {
         exists,
         has_block: range.is_some(),
-        up_to_date: range.is_some_and(|(a, b)| text[a..b] == block(project)),
+        up_to_date: range.is_some_and(|(a, b)| is_current(project, &text[a..b])),
         own_content: !strip_block(&text).trim().is_empty(),
         file,
     }

@@ -7,18 +7,18 @@ const ICON: f32 = 14.0;
 
 /// Flechita de carpeta (▸ cerrada, ▾ abierta), dibujada con trazos.
 pub fn chevron(painter: &egui::Painter, c: Pos2, open: bool, color: egui::Color32) {
-    let stroke = Stroke::new(1.3, color);
+    let stroke = Stroke::new(1.4, color);
     let (a, b, d) = if open {
         (
-            pos2(c.x - 3.0, c.y - 1.5),
-            pos2(c.x, c.y + 1.5),
-            pos2(c.x + 3.0, c.y - 1.5),
+            pos2(c.x - 4.0, c.y - 2.0),
+            pos2(c.x, c.y + 2.0),
+            pos2(c.x + 4.0, c.y - 2.0),
         )
     } else {
         (
-            pos2(c.x - 1.5, c.y - 3.0),
-            pos2(c.x + 1.5, c.y),
-            pos2(c.x - 1.5, c.y + 3.0),
+            pos2(c.x - 2.0, c.y - 4.0),
+            pos2(c.x + 2.0, c.y),
+            pos2(c.x - 2.0, c.y + 4.0),
         )
     };
     painter.line_segment([a, b], stroke);

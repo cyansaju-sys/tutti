@@ -54,6 +54,11 @@ pub fn tv(key: &str, vars: &[(&str, &str)]) -> String {
     })
 }
 
+/// El texto de una clave en todos los idiomas: para reconocer lo que Tutti escribió con otro.
+pub fn in_every_language(key: &str) -> [&'static str; 2] {
+    [false, true].map(|english| texts(english).get(key).map_or("", String::as_str))
+}
+
 /// «auto» sigue al sistema: español si su idioma empieza por «es», inglés en cualquier otro caso.
 fn is_english(pref: Pref, locale: &str) -> bool {
     match pref {

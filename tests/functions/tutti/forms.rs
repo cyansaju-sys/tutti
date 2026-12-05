@@ -59,3 +59,24 @@ fn steering_and_skill_files() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn every_field_text_has_its_translation() {
+    // Las claves de los formularios no pasan por `t("…")` y la prueba general no las ve.
+    let key = |s: &&str| {
+        let prefix = s.split('.').next().unwrap_or_default();
+        ["hf", "stf", "skf", "tt"].contains(&prefix)
+    };
+    for field in [HOOK, STEERING, SKILL].into_iter().flatten() {
+        let mut texts = vec![field.label, field.hint];
+        match &field.input {
+            Input::Text(hint) | Input::Long(hint) => texts.push(hint),
+            Input::Select(options) => texts.extend(options.iter().flat_map(|o| [o.1, o.2])),
+            Input::Choice(options) => texts.extend(options.iter().map(|o| o.1)),
+            Input::AskAgent => {}
+        }
+        for found in texts.into_iter().filter(key) {
+            assert!(!t(found).is_empty(), "{found}");
+        }
+    }
+}

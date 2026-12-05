@@ -11,16 +11,22 @@ use super::parts::{
 use super::{Dialog, TuttiView, file_icon};
 use crate::functions::tutti::ask;
 use crate::functions::tutti::roadmap::{self, Item, Status};
-use crate::i18n::t;
+use crate::i18n::{t, tv};
 use crate::ui::glyphs::chevron;
 use crate::ui::theme::{ACCENT, ACCENT_BG, MUTED, OK, TEXT, WARNING, overlay};
 
 fn status_tip(it: &Item) -> String {
     match it.status {
-        Status::Done => "Hecho".to_owned(),
-        Status::Active => format!("En marcha: {}/{} tareas", it.done, it.total),
-        Status::Pending => "Sin spec todavía".to_owned(),
-        Status::Unknown => "Sin casilla ni spec: el agente lo verifica en el código".to_owned(),
+        Status::Done => t("rm.st.done").to_owned(),
+        Status::Active => tv(
+            "rm.st.active",
+            &[
+                ("done", &it.done.to_string()),
+                ("total", &it.total.to_string()),
+            ],
+        ),
+        Status::Pending => t("rm.st.pending").to_owned(),
+        Status::Unknown => t("rm.st.unknown").to_owned(),
     }
 }
 
@@ -41,12 +47,8 @@ impl TuttiView {
             return;
         };
         if !map.exists {
-            note(
-                ui,
-                "El plan por fases, cada una con sus specs. Tutti lee .tutti/roadmap.md o, si no, el ROADMAP.md de la raíz.",
-                MUTED.get(),
-            );
-            let create = dashed_button(ui, "Crear con plantilla", true, true, "");
+            note(ui, t("rm.what"), MUTED.get());
+            let create = dashed_button(ui, t("rm.create"), true, true, "");
             let (can, tip) = (self.can_ask(), self.ask_tip(t("rm.draftTip")));
             let draft = dashed_button(ui, t("rm.draft"), false, can, tip);
             let rel = map.rel.clone();
@@ -92,9 +94,9 @@ impl TuttiView {
             self.send(ask::resume(&project, &map));
         }
         if map.phases.is_empty() {
-            note(ui, "No tiene fases: cada «## …» es una fase", MUTED.get());
+            note(ui, t("rm.noPhases"), MUTED.get());
         } else if map.current.is_none() {
-            note(ui, "Todas las fases están hechas", OK.get());
+            note(ui, t("rm.allDone"), OK.get());
         }
 
         for (pi, phase) in map.phases.iter().enumerate() {
@@ -205,7 +207,7 @@ impl TuttiView {
                     pos2(right - 10.0, cy),
                     ("rm-spec", it.line),
                     icon!("note_add"),
-                    "Crear la spec de este ítem",
+                    t("rm.newSpec"),
                     true,
                 )
                 .clicked()

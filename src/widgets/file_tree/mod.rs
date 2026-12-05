@@ -54,6 +54,7 @@ pub enum TreeEvent {
         to: PathBuf,
     },
     Removed(PathBuf),
+    SendToAgent(Vec<PathBuf>),
     /// Algo cambió en el disco desde aquí.
     Changed,
     Error(String),
@@ -114,6 +115,7 @@ enum Command {
     CopyText(String),
     Rename(PathBuf, bool),
     Delete(Vec<PathBuf>),
+    Send(Vec<PathBuf>),
 }
 
 /// Lo que espera a que se confirme.
@@ -270,6 +272,11 @@ impl FileTree {
     }
 
     /// Dibuja cabecera y árbol; lo que pida el usuario queda en `take_events`.
+    /// Plegado, lo único que ocupa es la cabecera: devuelve su alto.
+    pub fn folded_height(&self) -> Option<f32> {
+        (!self.root_open).then_some(HEADER_HEIGHT)
+    }
+
     pub fn ui(&mut self, ui: &mut Ui, actions: &[Action]) {
         let Some(root) = self.root.clone() else {
             self.no_project(ui);
@@ -885,6 +892,10 @@ impl FileTree {
             let relative = |p: &Path| p.strip_prefix(root).unwrap_or(p).display().to_string();
             let targets = self.targets(entry, rows);
             if targets.len() > 1 {
+                let many = tv("fs.sendMany", &[("n", &targets.len().to_string())]);
+                if item(ui, icon!("send"), &many) {
+                    command = Some(Command::Send(targets.clone()));
+                }
                 if item(ui, icon!("cut"), t("fs.cut")) {
                     command = Some(Command::Cut(targets.clone()));
                 }
@@ -916,6 +927,9 @@ impl FileTree {
             } else {
                 entry.path.parent().unwrap_or(root).to_path_buf()
             };
+            if item(ui, icon!("send"), t("fs.sendToAgent")) {
+                command = Some(Command::Send(targets.clone()));
+            }
             if item(ui, icon!("new_file"), t("fs.newFile")) {
                 command = Some(Command::New(folder.clone(), false));
             }
@@ -1170,6 +1184,7 @@ impl FileTree {
                 });
             }
             Command::Delete(paths) => self.ask_delete(&files::outermost(&paths)),
+            Command::Send(paths) => self.events.push(TreeEvent::SendToAgent(paths)),
         }
         ctx.request_repaint();
     }

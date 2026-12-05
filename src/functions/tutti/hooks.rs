@@ -2,6 +2,7 @@
 //! `{ "version": "v1", "hooks": [{ "name", "description", "trigger", "matcher", "action", "timeout", "enabled" }] }`.
 //! Aquí se leen, se encienden o apagan y se autoriza el proyecto.
 
+use crate::i18n::{t, tv};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
@@ -46,10 +47,10 @@ pub fn parse(file: &Path, content: &str) -> Vec<Hook> {
         }]
     };
     let Ok(data) = serde_json::from_str::<Value>(content) else {
-        return bad("No es un JSON válido");
+        return bad(t("m.hooks.badJson"));
     };
     let (true, Some(hooks)) = (data["version"] == "v1", data["hooks"].as_array()) else {
-        return bad("Falta «version»: «v1» y la lista «hooks»");
+        return bad(t("m.hooks.badShape"));
     };
     hooks
         .iter()
@@ -68,13 +69,13 @@ pub fn parse(file: &Path, content: &str) -> Vec<Hook> {
             let trigger = text(h, "trigger");
             let error = if !TRIGGERS.contains(&trigger.as_str()) {
                 let shown = if trigger.is_empty() { "—" } else { &trigger };
-                Some(format!("Evento desconocido: {shown}"))
+                Some(tv("tt.unknownEvent", &[("event", shown)]))
             } else if action.is_empty() {
-                Some("La acción debe ser «command» o «agent»".to_owned())
+                Some(t("m.hooks.badAction").to_owned())
             } else if action == "command" && !h["action"]["command"].is_string() {
-                Some("Falta el comando de la acción".to_owned())
+                Some(t("m.hooks.noCommand").to_owned())
             } else if action == "agent" && !h["action"]["prompt"].is_string() {
-                Some("Falta el prompt de la acción".to_owned())
+                Some(t("m.hooks.noPrompt").to_owned())
             } else {
                 None
             };
@@ -119,7 +120,7 @@ pub fn set_enabled(file: &Path, index: usize, enabled: bool) -> Result<(), Strin
     edit(file, index, |h| {
         h.insert("enabled".into(), enabled.into());
     })
-    .ok_or_else(|| "No se pudo cambiar el hook: revisa el archivo".to_owned())
+    .ok_or_else(|| t("tutti.hookEditFail").to_owned())
 }
 
 /// El hook número `index` de un archivo, tal como está escrito.

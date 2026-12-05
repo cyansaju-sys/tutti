@@ -1,11 +1,14 @@
 //! Selector de ramas al estilo de VS Code (crear, crear desde…, desproteger) y árboles de trabajo.
 
+use std::path::PathBuf;
+
 use eframe::egui::{
-    self, Align2, Color32, FontId, Key, Painter, Pos2, Response, RichText, Sense, Shape, Stroke,
-    Ui, pos2, vec2,
+    self, Align2, Color32, FontId, Image, Key, Painter, Pos2, Response, RichText, Sense, Shape,
+    Stroke, Ui, pos2, vec2,
 };
 
 use super::{Event, Git, icon_branch};
+use crate::functions::agents::{self, Agent};
 use crate::functions::git::ago;
 use crate::functions::git::branches::{self, Branch, Worktree};
 use crate::i18n::{t, tv};
@@ -25,8 +28,15 @@ enum View {
         base: Option<String>,
     },
     Worktrees,
-    /// Elegir la rama del árbol nuevo.
-    WorktreeBranch,
+    /// Elegir la rama del árbol nuevo; con `agent`, después se abre un agente en él.
+    WorktreeBranch {
+        agent: bool,
+    },
+    /// Elegir el agente que trabajará en un árbol.
+    Agent {
+        dir: PathBuf,
+        label: String,
+    },
 }
 
 pub struct Picker {
@@ -37,6 +47,8 @@ pub struct Picker {
     focus: bool,
     /// Worktree que se está por quitar: si ya hay que forzarlo, y la pregunta.
     removing: Option<(Worktree, bool, Confirm)>,
+    /// Los agentes instalados; se buscan al llegar a elegir uno.
+    agents: Vec<Agent>,
 }
 
 /// Lo que se eligió en la lista.
@@ -46,6 +58,7 @@ enum Pick {
     Create(String),
     Worktree(Worktree),
     Remove(Worktree),
+    Agent(Agent),
 }
 
 impl Picker {
@@ -58,10 +71,14 @@ impl Picker {
             worktrees: branches::worktrees(&top),
             focus: true,
             removing: None,
+            agents: Vec::new(),
         })
     }
 
     fn go(&mut self, view: View) {
+        if matches!(view, View::Agent { .. }) {
+            self.agents = agents::detect();
+        }
         self.view = view;
         self.query.clear();
         self.focus = true;
@@ -94,7 +111,8 @@ impl Picker {
             View::Base { detach: false } => t("br.pickBase"),
             View::Name { .. } => t("br.namePlaceholder"),
             View::Worktrees => t("wt.placeholder"),
-            View::WorktreeBranch => t("wt.pickBranch"),
+            View::WorktreeBranch { .. } => t("wt.pickBranch"),
+            View::Agent { .. } => t("dlg.pickAgent"),
         }
     }
 
@@ -133,10 +151,35 @@ impl Picker {
             return (enter && problem.is_none() && !name.is_empty()).then_some(Pick::Create(name));
         }
 
+        if let View::Agent { label, .. } = &self.view {
+            let title = tv("wt.pickAgent", &[("name", label)]);
+            ui.label(RichText::new(title).size(11.0).color(MUTED.get()));
+            let found: Vec<&Agent> = self
+                .agents
+                .iter()
+                .filter(|a| a.name.to_lowercase().contains(self.query.trim()))
+                .collect();
+            if found.is_empty() {
+                let none = RichText::new(t("dlg.noAgentMatch")).size(11.0);
+                ui.label(none.color(MUTED.get()));
+            }
+            search_dialog::list(ui, |ui| {
+                for a in &found {
+                    if row(ui, None, &a.name, "", &a.command, false, false).0 {
+                        pick = Some(Pick::Agent((*a).clone()));
+                    }
+                }
+            });
+            return pick.or_else(|| {
+                let first = found.first().map(|a| Pick::Agent((*a).clone()));
+                first.filter(|_| enter)
+            });
+        }
+
         // La primera fila que coincide es la que elige Enter.
         let mut first = None;
         search_dialog::list(ui, |ui| {
-            let action = |ui: &mut Ui, text: &str| row(ui, None, text, "", "", false).0;
+            let action = |ui: &mut Ui, text: &str| row(ui, None, text, "", "", false, false).0;
             match &self.view {
                 View::Branches if name.is_empty() => {
                     if action(ui, &format!("+ {}", t("br.createNew"))) {
@@ -160,10 +203,14 @@ impl Picker {
                         pick = Some(Pick::Create(name.clone()));
                     }
                 }
-                View::Worktrees if action(ui, &format!("+ {}", t("wt.new"))) => {
-                    pick = Some(Pick::View(View::WorktreeBranch));
+                View::Worktrees => {
+                    for (key, agent) in [("wt.new", false), ("wt.newAgent", true)] {
+                        if action(ui, &format!("+ {}", t(key))) {
+                            pick = Some(Pick::View(View::WorktreeBranch { agent }));
+                        }
+                    }
                 }
-                View::WorktreeBranch
+                View::WorktreeBranch { .. }
                     if !name.is_empty()
                         && !taken
                         && action(
@@ -193,16 +240,22 @@ impl Picker {
                     .collect();
                     let title = w.branch.as_deref().unwrap_or(t("wt.detached"));
                     let removable = !w.main && !w.current;
-                    let (clicked, remove) = row(
+                    let (clicked, remove, agent) = row(
                         ui,
                         None,
                         title,
                         &format!("{} • {path}", w.hash),
                         &tags.join(", "),
+                        !w.prunable,
                         removable,
                     );
                     first.get_or_insert_with(|| Pick::Worktree(w.clone()));
-                    if remove {
+                    if agent {
+                        pick = Some(Pick::View(View::Agent {
+                            dir: w.path.clone(),
+                            label: name_of(w),
+                        }));
+                    } else if remove {
                         pick = Some(Pick::Remove(w.clone()));
                     } else if clicked {
                         pick = Some(Pick::Worktree(w.clone()));
@@ -216,7 +269,7 @@ impl Picker {
                 .iter()
                 .filter(|b| b.name.to_lowercase().contains(&query))
                 .filter(|b| {
-                    self.view != View::WorktreeBranch
+                    !matches!(self.view, View::WorktreeBranch { .. })
                         || (!b.remote
                             && !self
                                 .worktrees
@@ -247,7 +300,7 @@ impl Picker {
                 };
                 first.get_or_insert_with(|| Pick::Branch(b.clone()));
                 let icon = if b.remote { Icon::Remote } else { Icon::Local };
-                if row(ui, Some(icon), &b.name, &detail, &tag, false).0 {
+                if row(ui, Some(icon), &b.name, &detail, &tag, false, false).0 {
                     pick = Some(Pick::Branch(b.clone()));
                 }
             }
@@ -255,7 +308,7 @@ impl Picker {
         if enter && pick.is_none() {
             let creating = !name.is_empty()
                 && !taken
-                && matches!(self.view, View::Branches | View::WorktreeBranch)
+                && matches!(self.view, View::Branches | View::WorktreeBranch { .. })
                 && first.is_none();
             pick = if creating {
                 Some(Pick::Create(name))
@@ -267,26 +320,22 @@ impl Picker {
     }
 
     fn apply(&mut self, ctx: &egui::Context, git: &mut Git, pick: Pick) -> bool {
-        let worktree = |git: &mut Git, branch: String, new: bool| {
-            let Some(top) = git.top() else {
-                return;
-            };
-            // Crear el árbol es local y rápido; hace falta su carpeta para abrirlo.
-            match branches::add_worktree(&top, &branch, new) {
-                Ok(folder) => {
-                    git.push(Event::Notice {
-                        error: false,
-                        text: tv("wt.created", &[("dir", &folder.display().to_string())]),
-                    });
-                    git.push(Event::OpenProject(folder));
-                }
-                Err(text) => git.push(Event::Notice { error: true, text }),
-            }
-        };
         match pick {
             Pick::View(_) => return true,
+            Pick::Agent(agent) => {
+                if let View::Agent { dir, label } = &self.view {
+                    git.push(Event::OpenAgentIn {
+                        dir: dir.clone(),
+                        label: label.clone(),
+                        agent,
+                    });
+                }
+            }
             Pick::Create(name) => match &self.view {
-                View::WorktreeBranch => worktree(git, name, true),
+                View::WorktreeBranch { agent } => {
+                    let agent = *agent;
+                    return self.create_worktree(git, name, true, agent);
+                }
                 View::Name { base } => {
                     let base = base.clone();
                     git.run(ctx, t("br.creating"), None, move |top| {
@@ -298,7 +347,10 @@ impl Picker {
                 }),
             },
             Pick::Branch(b) => match &self.view {
-                View::WorktreeBranch => worktree(git, b.name, false),
+                View::WorktreeBranch { agent } => {
+                    let agent = *agent;
+                    return self.create_worktree(git, b.name, false, agent);
+                }
                 View::Base { detach: false } => {
                     self.go(View::Name { base: Some(b.name) });
                     return true;
@@ -320,13 +372,40 @@ impl Picker {
             }
             Pick::Remove(w) => {
                 let question = Confirm::new(
-                    tv("wt.confirmRemove", &[("name", &name(&w))]),
+                    tv("wt.confirmRemove", &[("name", &name_of(&w))]),
                     t("wt.removeTitle"),
                 );
                 self.removing = Some((w, false, question));
                 ctx.request_repaint();
                 return true;
             }
+        }
+        false
+    }
+
+    /// Crea el árbol y lo abre como proyecto o, con `agent`, pasa a elegir quién trabaja en él.
+    /// Devuelve si el diálogo sigue abierto.
+    fn create_worktree(&mut self, git: &mut Git, branch: String, new: bool, agent: bool) -> bool {
+        let Some(top) = git.top() else {
+            return false;
+        };
+        // Crear el árbol es local y rápido; hace falta su carpeta para abrirlo.
+        match branches::add_worktree(&top, &branch, new) {
+            Ok(folder) => {
+                git.push(Event::Notice {
+                    error: false,
+                    text: tv("wt.created", &[("dir", &folder.display().to_string())]),
+                });
+                if agent {
+                    self.go(View::Agent {
+                        dir: folder,
+                        label: branch,
+                    });
+                    return true;
+                }
+                git.push(Event::OpenProject(folder));
+            }
+            Err(text) => git.push(Event::Notice { error: true, text }),
         }
         false
     }
@@ -356,7 +435,7 @@ impl Picker {
         });
         if dirty && !force {
             let question = Confirm::new(
-                tv("wt.confirmForce", &[("name", &name(&w))]),
+                tv("wt.confirmForce", &[("name", &name_of(&w))]),
                 t("wt.removeAndLose"),
             )
             .danger();
@@ -375,7 +454,7 @@ impl Picker {
     }
 }
 
-fn name(w: &Worktree) -> String {
+fn name_of(w: &Worktree) -> String {
     w.branch
         .clone()
         .unwrap_or_else(|| w.path.display().to_string())
@@ -423,15 +502,16 @@ fn cloud(painter: &Painter, c: Pos2, color: Color32) {
 }
 
 /// Fila de la lista: icono (si lo lleva), título y etiqueta arriba y, debajo, el detalle. Devuelve
-/// (pulsada, quitar).
+/// (pulsada, quitar, abrir un agente).
 fn row(
     ui: &mut Ui,
     icon: Option<Icon>,
     title: &str,
     detail: &str,
     tag: &str,
+    agentable: bool,
     removable: bool,
-) -> (bool, bool) {
+) -> (bool, bool, bool) {
     // Las acciones no llevan ni icono ni detalle.
     let (rect, response) = if icon.is_none() && detail.is_empty() {
         search_dialog::action_row(ui)
@@ -455,6 +535,21 @@ fn row(
             },
         );
         remove = close.on_hover_text(t("wt.remove")).clicked();
+        right -= 24.0;
+    }
+    let mut agent = false;
+    if agentable {
+        let r = egui::Rect::from_center_size(pos2(right - 8.0, rect.center().y), vec2(18.0, 18.0));
+        let open = ui.interact(r, response.id.with("agent"), Sense::click());
+        let tint = if open.hovered() {
+            ACCENT.get()
+        } else {
+            MUTED.get()
+        };
+        Image::new(egui::include_image!("../../../assets/sidebar/agents.svg"))
+            .tint(tint)
+            .paint_at(ui, r.shrink(2.0));
+        agent = open.on_hover_text(t("wt.openAgent")).clicked();
         right -= 24.0;
     }
     let painter = ui.painter_at(rect);
@@ -499,7 +594,7 @@ fn row(
         FontId::proportional(10.5),
         MUTED.get(),
     );
-    (response.clicked() && !remove, remove)
+    (response.clicked() && !remove && !agent, remove, agent)
 }
 
 #[cfg(test)]

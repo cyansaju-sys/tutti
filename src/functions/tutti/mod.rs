@@ -3,10 +3,13 @@
 pub mod agents_md;
 pub mod ask;
 pub mod forms;
+pub mod hook_run;
 pub mod hooks;
 pub mod roadmap;
+pub mod skills;
 pub mod steering;
 
+use crate::i18n::t;
 use std::path::{Path, PathBuf};
 
 /// Carpeta de Tutti en un proyecto, como en la app anterior: `.tutti`, salvo que no exista y `.agents` sí.
@@ -168,10 +171,10 @@ pub const DOC_CATEGORIES: [&str; 4] = ["tutorials", "how-to", "reference", "expl
 /// Nombre de una categoría de la documentación (las carpetas de `docs/`).
 pub fn category(name: &str) -> &str {
     match name {
-        "tutorials" => "Tutoriales",
-        "how-to" => "Guías prácticas",
-        "reference" => "Referencia",
-        "explanation" => "Explicación",
+        "tutorials" => t("tutti.cat.tutorials"),
+        "how-to" => t("tutti.cat.how-to"),
+        "reference" => t("tutti.cat.reference"),
+        "explanation" => t("tutti.cat.explanation"),
         other => other,
     }
 }
@@ -291,7 +294,7 @@ pub fn read_data(project: &Path) -> Data {
 /// Crea un documento en su categoría y devuelve el archivo (sin extensión, `.md`).
 pub fn create_doc(project: &Path, category: &str, name: &str) -> Result<PathBuf, String> {
     if name.contains(['/', '\\']) || name.starts_with('.') {
-        return Err("Nombre no válido".to_owned());
+        return Err(t("tt.badName").to_owned());
     }
     let dir = ensure_dir(project, &format!("docs/{category}"))?;
     let has_ext = Path::new(name).extension().is_some();
@@ -306,7 +309,7 @@ pub fn create_doc(project: &Path, category: &str, name: &str) -> Result<PathBuf,
 
 fn new_file(file: &Path, content: &str) -> Result<(), String> {
     if file.exists() {
-        return Err("Ya existe".to_owned());
+        return Err(t("tt.exists").to_owned());
     }
     std::fs::write(file, content).map_err(|e| e.to_string())
 }
@@ -326,11 +329,11 @@ pub fn spec_name(description: &str) -> String {
 pub fn create_spec(project: &Path, description: &str) -> Result<PathBuf, String> {
     let name = spec_name(description);
     if name.is_empty() {
-        return Err("Escribe qué quieres".to_owned());
+        return Err(t("tt.needWish").to_owned());
     }
     let spec = ensure_dir(project, "specs")?.join(name);
     if spec.exists() {
-        return Err("Ya existe".to_owned());
+        return Err(t("tt.exists").to_owned());
     }
     std::fs::create_dir_all(&spec).map_err(|e| e.to_string())?;
     for file in ["design.md", "tasks.md", "requirements.md"] {

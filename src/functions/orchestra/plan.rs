@@ -2,7 +2,7 @@
 //! dependencias: un rol empieza cuando terminaron aquellos de los que depende.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
@@ -101,6 +101,13 @@ pub fn roles(project: &Path) -> Vec<Role> {
             parse_role(&name[..name.len() - 3], &text)
         })
         .collect()
+}
+
+/// El archivo de un rol, para editarlo.
+pub fn role_file(project: &Path, name: &str) -> PathBuf {
+    tutti::tutti_dir(project)
+        .join("agents")
+        .join(format!("{name}.md"))
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

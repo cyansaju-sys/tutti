@@ -9,6 +9,7 @@ pub mod picker;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
@@ -17,7 +18,7 @@ use eframe::egui::{
     TextEdit, Ui, pos2, vec2,
 };
 
-use crate::functions::git::{self, Blame, File, Mark, Status};
+use crate::functions::git::{self, Blame, File, Mark, Status, message};
 use crate::functions::storage;
 use crate::i18n::{t, tv};
 use crate::ui::dialog::{Answer, Confirm};
@@ -61,6 +62,12 @@ pub enum Event {
         after: String,
     },
     OpenProject(PathBuf),
+    /// Un agente que trabaje en otro árbol de trabajo, sin cambiar de proyecto.
+    OpenAgentIn {
+        dir: PathBuf,
+        label: String,
+        agent: crate::functions::agents::Agent,
+    },
     ShowBranches,
     ShowCommits,
     ShowFiles,
@@ -96,6 +103,8 @@ pub struct Git {
     info: HashMap<PathBuf, (u64, Arc<FileInfo>)>,
     reading_info: Option<(PathBuf, u64, Receiver<FileInfo>)>,
     message: String,
+    /// El mensaje que se está pidiendo a un agente, y cómo cancelarlo.
+    writing: Option<Writing>,
     /// Rama de la que ya se consultó el remoto al abrir el apartado.
     fetched: Option<String>,
     discarding: Option<Discard>,
@@ -103,6 +112,9 @@ pub struct Git {
     /// Alto del grafo, si se ha arrastrado su borde.
     graph_height: Option<f32>,
 }
+
+/// El mensaje y quién lo escribió (o por qué no se pudo), y la señal para cancelarlo.
+type Writing = (Receiver<Result<(String, String), String>>, Arc<AtomicBool>);
 
 /// Cambios que se van a descartar, a la espera de que se confirme.
 struct Discard {
@@ -553,8 +565,83 @@ impl Git {
         }
     }
 
+    /// Pide el mensaje a un agente; si ya se está pidiendo, lo cancela.
+    fn suggest_message(&mut self, ctx: &egui::Context) {
+        if let Some((_, cancel)) = self.writing.take() {
+            cancel.store(true, Ordering::Relaxed);
+            return;
+        }
+        let Some(top) = self.status.as_ref().map(|s| s.top.clone()) else {
+            return;
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let result = background(ctx, move || message::suggest(&top, &flag));
+        self.writing = Some((result, cancel));
+    }
+
+    fn take_message(&mut self) {
+        let Some((result, _)) = &self.writing else {
+            return;
+        };
+        let Ok(result) = result.try_recv() else {
+            return;
+        };
+        self.writing = None;
+        match result {
+            Ok((text, agent)) => {
+                self.message = text;
+                self.events.push(Event::Notice {
+                    error: false,
+                    text: tv("git.messageBy", &[("agent", &agent)]),
+                });
+            }
+            Err(text) => self.events.push(Event::Notice { error: true, text }),
+        }
+    }
+
+    /// La varita, dentro de la caja del mensaje, arriba a la derecha. Redactando late y, al
+    /// pulsarla, cancela.
+    fn suggest_button(&mut self, ui: &mut Ui, boxed: Rect) {
+        let writing = self.writing.is_some();
+        let rect = Rect::from_min_size(
+            egui::pos2(boxed.right() - 25.0, boxed.top() + 1.0),
+            vec2(24.0, 24.0),
+        );
+        let response = ui.interact(rect, Id::unique("git-suggest"), Sense::click());
+        let tint = if writing {
+            let time = ui.input(|i| i.time);
+            ui.ctx().request_repaint();
+            ACCENT
+                .get()
+                .gamma_multiply(0.7 + 0.3 * (time * 5.0).sin() as f32)
+        } else if response.hovered() {
+            ACCENT.get()
+        } else {
+            MUTED.get()
+        };
+        egui::Image::new(egui::include_image!(
+            "../../../assets/menu/auto_awesome.svg"
+        ))
+        .tint(tint)
+        .paint_at(ui, Rect::from_center_size(rect.center(), vec2(14.0, 14.0)));
+        let tip = if writing {
+            t("git.cancelWriting")
+        } else {
+            t("git.generateTip")
+        };
+        if response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(tip)
+            .clicked()
+        {
+            self.suggest_message(ui.ctx());
+        }
+    }
+
     /// El mensaje y, debajo, el botón único (Commit, Pull o Push según toque) con sus variantes.
     fn commit_box(&mut self, ui: &mut Ui, status: &Status) {
+        self.take_message();
         let ctx = ui.ctx().clone();
         let id = Id::unique("git-message");
         // Enter confirma; Mayús+Enter salta de línea. Se consume antes de que la caja lo vea.
@@ -570,7 +657,7 @@ impl Git {
                     .fill(overlay(8))
                     .stroke(Stroke::new(1.0, border))
                     .corner_radius(6.0);
-                message.show(ui, |ui| {
+                let boxed = message.show(ui, |ui| {
                     ScrollArea::vertical()
                         .id_salt("git-message-scroll")
                         .max_height(72.0)
@@ -581,15 +668,19 @@ impl Git {
                                     .hint_text(t("git.messagePlaceholder"))
                                     .font(FontId::proportional(12.0))
                                     .text_color(TEXT.get())
-                                    .frame(
-                                        egui::Frame::NONE
-                                            .inner_margin(egui::Margin::symmetric(6, 6)),
-                                    )
+                                    // A la derecha queda el hueco de la varita.
+                                    .frame(egui::Frame::NONE.inner_margin(egui::Margin {
+                                        left: 6,
+                                        right: 26,
+                                        top: 6,
+                                        bottom: 6,
+                                    }))
                                     .desired_rows(1)
                                     .desired_width(f32::INFINITY),
                             );
                         });
                 });
+                self.suggest_button(ui, boxed.response.rect);
 
                 let written = !self.message.trim().is_empty();
                 let can_push =

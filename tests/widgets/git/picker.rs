@@ -39,6 +39,7 @@ fn the_list_grows_again_after_clearing_the_search() {
         worktrees: Vec::new(),
         focus: true,
         removing: None,
+        agents: Vec::new(),
     };
     let ctx = egui::Context::default();
     let full = height(&ctx, &mut picker, "");

@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 
 use crate::functions::mcp::{self, Spec, manage, probe};
 use crate::functions::storage;
-use crate::functions::tutti::{self, steering};
-use crate::i18n::tv;
+use crate::functions::tutti::{self, skills, steering};
+use crate::i18n::{t, tv};
 
 /// «consultas» y «consultar» comparten «consu»: coinciden aunque cambie la terminación.
 const STEM: usize = 5;
@@ -70,6 +70,15 @@ fn read_mcp(file: &Path) -> Option<Vec<Spec>> {
         .collect()
 }
 
+/// La misma regla que para los nombres de servidores MCP.
+pub fn valid_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
 /// El Power de una carpeta; `None` si no es válido.
 fn parse(dir: &Path) -> Option<Power> {
     let fallback = dir.file_name()?.to_string_lossy().into_owned();
@@ -94,13 +103,7 @@ fn parse(dir: &Path) -> Option<Power> {
         (name, head.description, header_keywords(&raw))
     };
     let name = if name.is_empty() { fallback } else { name };
-    // La misma regla que para los nombres de servidores MCP.
-    let valid = name.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && name.len() <= 64
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    if !valid {
+    if !valid_name(&name) {
         return None;
     }
     let mcp = match find_file(dir, "mcp.json") {
@@ -138,6 +141,60 @@ pub fn list(project: &Path) -> Vec<Power> {
         powers.extend(others.into_iter().filter(|p| !names.contains(&p.name)));
     }
     powers
+}
+
+/// Los instalados para enseñarlos: los del proyecto (si hay) y los globales (`true`).
+pub fn installed(project: Option<&Path>) -> Vec<(Power, bool)> {
+    let mut found: Vec<(Power, bool)> = project
+        .map(|p| read_dir(&tutti::tutti_dir(p).join("powers")))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| (p, false))
+        .collect();
+    if let Some(global) = storage::config_dir() {
+        let names: HashSet<String> = found.iter().map(|(p, _)| p.name.clone()).collect();
+        let others = read_dir(&global.join("powers"));
+        found.extend(
+            others
+                .into_iter()
+                .filter(|p| !names.contains(&p.name))
+                .map(|p| (p, true)),
+        );
+    }
+    found
+}
+
+/// Copia la carpeta de un Power al proyecto o, sin él, a la configuración. No pisa nada.
+pub fn install(project: Option<&Path>, source: &Path) -> Result<PathBuf, String> {
+    let root = match project {
+        Some(project) => tutti::ensure_dir(project, "powers")?,
+        None => storage::config_dir()
+            .ok_or_else(|| t("m.power.needProject").to_owned())?
+            .join("powers"),
+    };
+    install_into(&root, source)
+}
+
+fn install_into(root: &Path, source: &Path) -> Result<PathBuf, String> {
+    let power = parse(source).ok_or_else(|| {
+        let name = source.file_name().unwrap_or_default().to_string_lossy();
+        tv("m.power.noPluginJson", &[("name", &name)])
+    })?;
+    let error = |key: &str| tv(key, &[("name", &power.name)]);
+    std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    let target = root.join(&power.name);
+    if target.exists() {
+        return Err(error("m.fs.exists"));
+    }
+    if !skills::copy(source, &target).map_err(|e| e.to_string())? {
+        return Err(error("m.power.tooBig"));
+    }
+    Ok(target)
+}
+
+/// El archivo que se abre al pulsar un Power: su guía o, si no tiene, su `plugin.json`.
+pub fn main_file(power: &Power) -> Option<PathBuf> {
+    find_file(&power.dir, "power.md").or_else(|| find_file(&power.dir, "plugin.json"))
 }
 
 fn stems(text: &str) -> Vec<String> {

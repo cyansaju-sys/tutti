@@ -60,11 +60,6 @@ pub struct Attention {
     pub name: String,
 }
 
-/// Cuántos roles tiene el proyecto.
-pub fn role_count(project: &Path) -> usize {
-    plan::roles(project).len()
-}
-
 impl State {
     /// Avisa una vez de cada pregunta nueva: si tras responderla sigue en pantalla, es la misma.
     fn check_attention(&mut self) {

@@ -7,11 +7,12 @@ use eframe::egui::{
 
 use crate::functions::storage;
 use crate::i18n::t;
+use crate::ui::keys;
 use crate::ui::theme::{self, BG, DANGER, MUTED, TEXT, overlay};
 use crate::widgets::menu;
 
-const HEIGHT: f32 = 31.0;
-const BUTTON_SIZE: egui::Vec2 = vec2(30.0, 22.0);
+const HEIGHT: f32 = 36.0;
+const BUTTON_SIZE: egui::Vec2 = vec2(30.0, 26.0);
 
 /// Lo que la barra le pide a la aplicación.
 pub enum Action {
@@ -80,7 +81,7 @@ pub fn show(ui: &mut egui::Ui, state: &State) -> Option<Action> {
             bar.center(),
             Align2::CENTER_CENTER,
             name,
-            FontId::proportional(12.0),
+            FontId::proportional(14.0),
             MUTED.get(),
         );
     }
@@ -143,7 +144,7 @@ fn file_menu(ui: &mut egui::Ui, ctx: &egui::Context, state: &State, action: &mut
     entry(
         ui,
         t("title.file.newWindow"),
-        Some(t("key.newWindow")),
+        None,
         Action::NewWindow,
         action,
     );
@@ -152,7 +153,7 @@ fn file_menu(ui: &mut egui::Ui, ctx: &egui::Context, state: &State, action: &mut
         entry(
             ui,
             t("title.file.openFile"),
-            Some("Ctrl+E"),
+            Some(&keys::label("quickOpen")),
             Action::OpenFile,
             action,
         );
@@ -190,7 +191,7 @@ fn file_menu(ui: &mut egui::Ui, ctx: &egui::Context, state: &State, action: &mut
         entry(
             ui,
             t("title.file.save"),
-            Some("Ctrl+S"),
+            Some(&keys::label("save")),
             Action::Save,
             action,
         );
@@ -207,7 +208,7 @@ fn file_menu(ui: &mut egui::Ui, ctx: &egui::Context, state: &State, action: &mut
         entry(
             ui,
             t("title.file.closeEditor"),
-            Some("Ctrl+W"),
+            Some(&keys::label("closeTab")),
             Action::CloseEditor,
             action,
         );
@@ -224,7 +225,7 @@ fn file_menu(ui: &mut egui::Ui, ctx: &egui::Context, state: &State, action: &mut
     if menu::item(ui, t("title.file.closeWindow"), Some("Alt+F4"), true).clicked() {
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }
-    if menu::item(ui, t("title.file.exit"), Some("Ctrl+Q"), true).clicked() {
+    if menu::item(ui, t("title.file.exit"), Some(&keys::label("quit")), true).clicked() {
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }
 }

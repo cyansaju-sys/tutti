@@ -5,6 +5,7 @@ pub mod branches;
 pub mod conflicts;
 pub mod diff;
 pub mod history;
+pub mod message;
 
 use crate::i18n::{t, tv};
 use std::collections::BTreeMap;

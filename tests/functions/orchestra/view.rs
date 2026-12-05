@@ -65,6 +65,6 @@ fn running_roles_needs_them_and_an_agent_in_the_project() {
         hub.run_roles(&project, "x").unwrap_err(),
         t("m.hub.noCaller")
     );
-    assert_eq!(role_count(&project), 1);
+    assert_eq!(crate::functions::orchestra::plan::roles(&project).len(), 1);
     std::fs::remove_dir_all(project).unwrap();
 }

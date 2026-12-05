@@ -6,6 +6,7 @@ pub mod git;
 pub mod markdown;
 pub mod menu;
 pub mod panes;
+pub mod powers;
 pub mod quick_open;
 pub mod resize;
 pub mod search;

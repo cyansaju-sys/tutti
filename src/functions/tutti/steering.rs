@@ -2,6 +2,7 @@
 //! `always` va entero; `fileMatch` va entero si hay cambios en archivos que coinciden y si no solo se
 //! lista; `manual` y `auto` se listan con su ruta.
 
+use crate::i18n::t;
 use std::path::{Path, PathBuf};
 
 use crate::functions::storage;
@@ -17,10 +18,10 @@ pub enum Inclusion {
 impl Inclusion {
     pub fn label(self) -> &'static str {
         match self {
-            Inclusion::Always => "Siempre",
-            Inclusion::FileMatch => "Por archivos",
-            Inclusion::Manual => "Manual",
-            Inclusion::Auto => "Automático",
+            Inclusion::Always => t("stf.m.always"),
+            Inclusion::FileMatch => t("stf.m.fileMatch"),
+            Inclusion::Manual => t("stf.m.manual"),
+            Inclusion::Auto => t("stf.m.auto"),
         }
     }
 }

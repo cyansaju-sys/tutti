@@ -3,14 +3,19 @@ use eframe::egui::{
     ViewportCommand, pos2, vec2,
 };
 
+use crate::functions::agent_ref;
+use crate::functions::cli;
 use crate::functions::lsp::{Lsp, Wake};
 use crate::functions::orchestra::{Hub, View};
 use crate::functions::problems::{self, Problem};
+use crate::functions::session::{self, Session};
+use crate::functions::tutti::hook_run;
 use crate::i18n::{t, tv};
-use crate::ui::dialog::{Answer, Confirm};
+use crate::ui::dialog::{self, Answer, Confirm, Kind};
+use crate::ui::keys;
 use crate::ui::theme;
 use crate::ui::theme::{BG, PANEL, SURFACE, TERMINAL, TEXT};
-use crate::widgets::agents::{self, AgentsPanel};
+use crate::widgets::agents::{self, AgentsPanel, picker as agent_picker};
 use crate::widgets::file_editor::FileEditor;
 use crate::widgets::file_tree::{Action as TreeAction, FileTree, TreeEvent};
 use crate::widgets::footer::{self, Footer};
@@ -18,6 +23,7 @@ use crate::widgets::git::graph::Graph;
 use crate::widgets::git::picker::Picker;
 use crate::widgets::git::{self as git_view, Event, Git};
 use crate::widgets::panes::Panes;
+use crate::widgets::powers::PowersPanel;
 use crate::widgets::quick_open::{self, QuickOpen};
 use crate::widgets::resize;
 use crate::widgets::search::{self, SearchPanel};
@@ -95,13 +101,22 @@ pub struct App {
     form_tab: bool,
     /// Buscador de «Abrir archivo…».
     quick_open: Option<QuickOpen>,
+    /// El diálogo «Ir a línea», con lo escrito.
+    go_line: Option<String>,
+    /// El selector de agentes, abierto con su atajo.
+    agent_picker: Option<agent_picker::Picker>,
     search: SearchPanel,
     agents: AgentsPanel,
     panes: Panes,
     /// Lo que se ve en el centro sin nada abierto.
     welcome: Welcome,
+    powers: PowersPanel,
     /// Reparto de tareas entre agentes (servidor MCP «tutti»); `None` si está desactivado.
     hub: Option<Hub>,
+    /// El proyecto cuya sesión está puesta y lo último que se guardó de ella.
+    session: Option<(std::path::PathBuf, Session)>,
+    /// Ejecuta los hooks del proyecto al guardarse un archivo.
+    hooks: Option<hook_run::Watcher>,
     /// Cuándo se pulsó Ctrl+K, a la espera del Ctrl+O.
     chord: Option<f64>,
     /// Pregunta por los cambios sin guardar y lo que se hará después.
@@ -123,13 +138,25 @@ impl Default for App {
         let mut tree = FileTree::default();
         // Se abre el proyecto que se dejó abierto la última vez, salvo en una ventana nueva.
         let empty = std::env::args().any(|a| a == NEW_WINDOW);
-        if !empty && let Some(project) = crate::functions::storage::last_project() {
+        // `tutti <ruta>` manda sobre el último proyecto. Las pruebas reciben sus propios argumentos.
+        let asked = std::env::args()
+            .nth(1)
+            .filter(|a| !cfg!(test) && !a.starts_with('-'))
+            .and_then(|a| cli::target(&a, &std::env::current_dir().unwrap_or_default()));
+        let mut editor = FileEditor::default();
+        if let Some(target) = asked {
+            crate::functions::storage::remember_project(&target.project);
+            tree.set_root(target.project);
+            if let Some(file) = target.file {
+                editor.open(file);
+            }
+        } else if !empty && let Some(project) = crate::functions::storage::last_project() {
             tree.set_root(project);
         }
         Self {
             tree,
             tutti: TuttiView::default(),
-            editor: FileEditor::default(),
+            editor,
             sidebar: Sidebar::default(),
             settings: Settings::default(),
             terminals: Terminals::default(),
@@ -143,11 +170,16 @@ impl Default for App {
             lsp: Lsp::default(),
             form_tab: false,
             quick_open: None,
+            go_line: None,
+            agent_picker: None,
             search: SearchPanel::default(),
             agents: AgentsPanel::default(),
             panes: Panes::default(),
             welcome: Welcome::default(),
+            powers: PowersPanel::default(),
             hub: None,
+            hooks: None,
+            session: None,
             chord: None,
             discarding: None,
             quitting: false,
@@ -159,9 +191,11 @@ impl App {
     /// La app de la ventana: además arranca el reparto de tareas entre agentes.
     pub fn new(ctx: &egui::Context) -> Self {
         let mut app = Self::default();
-        let ctx = ctx.clone();
-        app.hub = Hub::start(move || ctx.request_repaint());
+        let wake = ctx.clone();
+        app.hub = Hub::start(move || wake.request_repaint());
         app.panes.set_hub(app.hub.clone());
+        let wake = ctx.clone();
+        app.hooks = Some(hook_run::Watcher::start(move || wake.request_repaint()));
         app
     }
 
@@ -193,6 +227,62 @@ impl App {
                 ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
                     egui::UserAttentionType::Informational,
                 ));
+            }
+        }
+    }
+
+    /// Al cambiar de proyecto reabre sus archivos; mientras, guarda los que haya abiertos.
+    fn sync_session(&mut self) {
+        // Las pruebas no tocan los ajustes del usuario.
+        if cfg!(test) {
+            return;
+        }
+        let Some(root) = self.tree.root() else {
+            self.session = None;
+            return;
+        };
+        match &mut self.session {
+            Some((project, last)) if project == root => {
+                let now = self.editor.session();
+                if *last != now {
+                    session::save(root, &now);
+                    *last = now;
+                }
+            }
+            _ => {
+                let saved = session::load(root);
+                // Lo abierto por la línea de órdenes se queda delante.
+                let asked = self.editor.session().active;
+                self.editor.restore(&saved);
+                if let Some(file) = asked {
+                    self.editor.open(file);
+                }
+                self.session = Some((root.to_path_buf(), self.editor.session()));
+            }
+        }
+    }
+
+    /// Vigila el proyecto abierto y hace lo que pidan sus hooks.
+    fn hook_events(&mut self) {
+        let Some(hooks) = &self.hooks else {
+            return;
+        };
+        hooks.watch(self.tree.root());
+        for event in hooks.take() {
+            match event {
+                hook_run::Event::Notice { error, text } => {
+                    self.editor.reload_clean();
+                    self.footer.notify(error, text);
+                }
+                hook_run::Event::Agent { name, prompt } => {
+                    let sent = self.panes.type_into_current(&prompt, true);
+                    let key = if sent {
+                        "m.hooks.sent"
+                    } else {
+                        "m.hooks.noAgent"
+                    };
+                    self.footer.notify(!sent, tv(key, &[("name", &name)]));
+                }
             }
         }
     }
@@ -345,11 +435,43 @@ impl App {
                 Event::OpenProject(folder) => {
                     self.after_discard(ctx, Pending::OpenProject(folder));
                 }
+                Event::OpenAgentIn {
+                    dir,
+                    label,
+                    mut agent,
+                } => {
+                    agent.name = format!("{} · {label}", agent.name);
+                    self.panes.open(ctx, &dir, &agent);
+                }
                 Event::ShowBranches => self.picker = Picker::new(&self.git),
                 Event::ShowCommits => self.editor.open_graph(),
                 Event::ShowFiles => self.sidebar.tab = Tab::Files,
             }
         }
+    }
+
+    /// El árbol de archivos y, fijos abajo, los roles del proyecto.
+    fn explorer(&mut self, ui: &mut egui::Ui) {
+        let Some(project) = self.tree.root().map(std::path::Path::to_path_buf) else {
+            self.tree.ui(ui, TreeAction::ALL);
+            return;
+        };
+        let area = ui.available_rect_before_wrap();
+        // Con el árbol plegado, los roles suben bajo su cabecera y usan el resto, como en git.
+        let height = match self.tree.folded_height() {
+            Some(header) => area.height() - header,
+            None => self.agents.roles_height(area.height()).min(area.height()),
+        };
+        let (top, bottom) = area.split_top_bottom_at_y(area.bottom() - height);
+        let part = |ui: &mut egui::Ui, rect: egui::Rect| {
+            let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
+            child.set_clip_rect(rect.intersect(ui.clip_rect()));
+            child
+        };
+        self.tree.ui(&mut part(ui, top), TreeAction::ALL);
+        let can_run = self.hub.is_some();
+        self.agents
+            .roles_section(&mut part(ui, bottom), &project, can_run);
     }
 
     fn tree_events(&mut self, ctx: &egui::Context) {
@@ -360,6 +482,7 @@ impl App {
                 TreeEvent::Renamed { from, to } => self.editor.rename_paths(&from, &to),
                 TreeEvent::Removed(path) => self.editor.drop_paths(&path),
                 TreeEvent::Changed => self.git.invalidate(),
+                TreeEvent::SendToAgent(paths) => self.send_files(&paths),
                 TreeEvent::Error(text) => self.footer.notify(true, text),
             }
         }
@@ -477,6 +600,71 @@ impl App {
         }
     }
 
+    /// Escribe en el agente activo las referencias a esos archivos.
+    fn send_files(&mut self, paths: &[std::path::PathBuf]) {
+        let root = self.cwd();
+        let sent = self.panes.current_command().map(|command| {
+            let refs: Vec<String> = paths
+                .iter()
+                .map(|p| agent_ref::reference(command, &root, p))
+                .collect();
+            refs.join(" ") + " "
+        });
+        self.send_to_agent(sent);
+    }
+
+    /// Ctrl+L: la selección (o la línea del cursor) al agente activo.
+    fn send_selection(&mut self) {
+        let Some((path, lines, code)) = self.editor.selection() else {
+            return;
+        };
+        let root = self.cwd();
+        let text = self
+            .panes
+            .current_command()
+            .map(|command| agent_ref::selection(command, &root, &path, lines, &code));
+        self.send_to_agent(text);
+    }
+
+    fn send_to_agent(&mut self, text: Option<String>) {
+        let sent = text.is_some_and(|text| self.panes.type_into_current(&text, false));
+        if !sent {
+            self.footer.notify(true, t("fs.noAgent").to_owned());
+        }
+    }
+
+    fn go_line_dialog(&mut self, ctx: &egui::Context) {
+        let Some(value) = &mut self.go_line else {
+            return;
+        };
+        let file = self.editor.text_path().map(std::path::Path::to_path_buf);
+        let mut go = false;
+        let mut cancel = false;
+        let closed = dialog::show(ctx, "go-line", 360.0, Some(t("dlg.goLine")), |ui| {
+            let field = dialog::field(ui, value, t("dlg.lineNumber"));
+            if !field.has_focus() && !field.lost_focus() {
+                field.request_focus();
+            }
+            go |= field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if file.is_none() {
+                dialog::text(ui, t("dlg.noTextFile"));
+            }
+            dialog::actions(ui, |ui| {
+                go |= dialog::button(ui, t("dlg.go"), Kind::Primary, file.is_some()).clicked();
+                cancel |= dialog::button(ui, t("dlg.cancel"), Kind::Ghost, true).clicked();
+            });
+        });
+        value.retain(|c| c.is_ascii_digit());
+        let line = value.parse::<usize>().ok().filter(|&n| n > 0);
+        if go && let (Some(line), Some(file)) = (line, file) {
+            self.panes.show_files();
+            self.editor.open_at(file, line, 0, 0);
+            self.go_line = None;
+        } else if closed || cancel {
+            self.go_line = None;
+        }
+    }
+
     /// Los atajos del menú «Archivo». Con el teclado en la terminal son suyos (Ctrl+E, Ctrl+K…).
     fn shortcuts(&mut self, ctx: &egui::Context) {
         self.panes.shortcuts(ctx);
@@ -488,19 +676,62 @@ impl App {
         }
         let now = ctx.input(|i| i.time);
         let command = Modifiers::COMMAND;
-        let shifted = Modifiers::COMMAND | Modifiers::SHIFT;
-        // Con Mayús primero: sin ella en la combinación también se aceptaría.
         let press = |m: Modifiers, key: Key| ctx.input_mut(|i| i.consume_key(m, key));
-        let replace = press(shifted, Key::H);
-        if replace || press(shifted, Key::F) {
+        let taken = |id: &str| keys::take(ctx, id);
+        let replace = taken("replaceProject");
+        if replace || taken("tab:search") {
             self.sidebar.tab = Tab::Search;
             self.sidebar.open = true;
             self.search.focus(replace);
             return;
         }
-        let action = if press(shifted, Key::N) {
-            Some(Action::NewWindow)
-        } else if press(shifted, Key::P) || press(command, Key::E) {
+        if taken("toggleSidebar") {
+            self.sidebar.open = !self.sidebar.open;
+            return;
+        }
+        if taken("toggleTerminal") {
+            return self.title_action(ctx, Action::OpenTerminal);
+        }
+        if taken("toggleEdit") {
+            self.editor.read_only = !self.editor.read_only;
+            let key = if self.editor.read_only {
+                "title.readOnly"
+            } else {
+                "title.editing"
+            };
+            self.footer.notify(false, t(key).to_owned());
+            return;
+        }
+        for (id, tab) in [
+            ("tab:files", Tab::Files),
+            ("tab:agents", Tab::Agents),
+            ("tab:git", Tab::Git),
+            ("tab:tutti", Tab::Tutti),
+            ("tab:powers", Tab::Powers),
+        ] {
+            if taken(id) {
+                self.sidebar.tab = tab;
+                self.sidebar.open = true;
+                return;
+            }
+        }
+        if taken("openAgent") {
+            if self.tree.root().is_some() {
+                self.agent_picker = Some(agent_picker::Picker::new());
+            } else {
+                self.footer
+                    .notify(true, t("store.openProjectFirst").to_owned());
+            }
+            return;
+        }
+        if press(command, Key::L) {
+            return self.send_selection();
+        }
+        if taken("goLine") {
+            self.go_line = Some(String::new());
+            return;
+        }
+        let action = if taken("quickOpen") || taken("quickOpenAlt") {
             Some(Action::OpenFile)
         } else if press(command, Key::K) {
             self.chord = Some(now);
@@ -508,7 +739,7 @@ impl App {
         } else if self.chord.is_some_and(|t| now - t < 2.0) && press(command, Key::O) {
             self.chord = None;
             Some(Action::OpenFolder)
-        } else if press(command, Key::Q) {
+        } else if taken("quit") {
             ctx.send_viewport_cmd(ViewportCommand::Close);
             None
         } else {
@@ -516,6 +747,22 @@ impl App {
         };
         if let Some(action) = action {
             self.title_action(ctx, action);
+        }
+    }
+
+    /// El diálogo de «Abrir un agente».
+    fn pick_agent(&mut self, ctx: &egui::Context) {
+        let Some(picker) = &mut self.agent_picker else {
+            return;
+        };
+        match picker.show(ctx) {
+            agent_picker::Outcome::Open => {}
+            agent_picker::Outcome::Closed => self.agent_picker = None,
+            agent_picker::Outcome::Chosen(agent) => {
+                self.agent_picker = None;
+                let cwd = self.cwd();
+                self.panes.open(ctx, &cwd, &agent);
+            }
         }
     }
 }
@@ -565,6 +812,7 @@ impl App {
         }
 
         self.panes.sync();
+        self.sync_session();
         self.refresh_git(ui.ctx());
         self.refresh_problems(ui.ctx());
 
@@ -648,16 +896,21 @@ impl App {
                                 );
                             });
                             ui.add_space(10.0);
-                            // El resto de apartados están todavía vacíos.
+                            // El consumo de IA está todavía vacío.
                             if tab == Tab::Files {
-                                self.tree.ui(ui, TreeAction::ALL);
+                                self.explorer(ui);
                             } else if tab == Tab::Search {
                                 let dirty = self.editor.dirty_paths();
                                 self.search.show(ui, self.tree.root(), &dirty);
                             } else if tab == Tab::Agents {
                                 let view: Option<std::sync::Arc<View>> =
                                     self.hub.as_ref().map(Hub::view);
-                                self.agents.show(ui, self.tree.root(), view.as_deref());
+                                self.agents.show(ui, view.as_deref());
+                            } else if tab == Tab::Powers {
+                                let root = self.tree.root().map(std::path::Path::to_path_buf);
+                                if let Some(file) = self.powers.show(ui, root.as_deref()) {
+                                    tree_event = Some(file);
+                                }
                             } else if tab == Tab::Git {
                                 self.git.panel(ui);
                             } else if tab == Tab::Tutti {
@@ -700,6 +953,9 @@ impl App {
                 self.footer.notify(true, e);
             }
         }
+        for (error, text) in self.powers.take_notices() {
+            self.footer.notify(error, text);
+        }
         for (error, text) in self.tutti.take_notices() {
             self.footer.notify(error, text);
         }
@@ -715,6 +971,8 @@ impl App {
                         .notify(true, t("store.openProjectFirst").to_owned());
                 }
                 agents::Event::Notice(text) => self.footer.notify(false, text),
+                agents::Event::Error(text) => self.footer.notify(true, text),
+                agents::Event::OpenFile(file) => self.open_file(file),
                 agents::Event::GoTo(id) => self.panes.focus_agent(&id),
                 agents::Event::ClearTasks => {
                     if let Some(hub) = &self.hub {
@@ -825,12 +1083,18 @@ impl App {
                 self.open_file(file);
             }
         }
+        if self.editor.take_send_selection() {
+            self.send_selection();
+        }
+        self.go_line_dialog(ui.ctx());
         self.orchestra_events(ui.ctx());
+        self.hook_events();
         self.panes.poll();
         for text in self.panes.take_errors() {
             self.footer.notify(true, text);
         }
         self.git.dialogs(ui.ctx());
+        self.pick_agent(ui.ctx());
         self.discard_dialog(ui.ctx());
         self.settings.dialogs(ui.ctx());
         self.git_events(ui.ctx());

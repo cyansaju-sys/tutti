@@ -42,27 +42,27 @@ const DETECT: Duration = Duration::from_secs(15);
 impl Section {
     fn title(self) -> &'static str {
         match self {
-            Section::Docs => "Documentación",
-            Section::Roadmap => "Roadmap",
-            Section::Specs => "Specs",
-            Section::Hooks => "Hooks",
-            Section::Steering => "Steering",
-            Section::Skills => "Skills",
-            Section::Mcp => "Servidores MCP",
-            Section::Agents => "Instrucciones para agentes",
+            Section::Docs => t("tutti.docs"),
+            Section::Roadmap => t("tutti.roadmap"),
+            Section::Specs => t("tutti.specs"),
+            Section::Hooks => t("tutti.hooks"),
+            Section::Steering => t("tutti.steering"),
+            Section::Skills => t("tutti.skills"),
+            Section::Mcp => t("tutti.mcp"),
+            Section::Agents => t("tutti.agentsTitle"),
         }
     }
 
     /// Texto del botón «+»; las instrucciones para agentes no añaden nada.
     fn add_tip(self) -> Option<&'static str> {
         match self {
-            Section::Docs => Some("Nuevo documento"),
-            Section::Roadmap => Some("Crear roadmap"),
-            Section::Specs => Some("Nuevo cambio"),
-            Section::Hooks => Some("Nuevo hook"),
-            Section::Steering => Some("Nuevo steering"),
-            Section::Skills => Some("Nueva skill"),
-            Section::Mcp => Some("Añadir un servidor MCP"),
+            Section::Docs => Some(t("tutti.docsTip")),
+            Section::Roadmap => Some(t("tutti.add.roadmap")),
+            Section::Specs => Some(t("tutti.add.specs")),
+            Section::Hooks => Some(t("tutti.add.hooks")),
+            Section::Steering => Some(t("tutti.add.steering")),
+            Section::Skills => Some(t("tutti.add.skills")),
+            Section::Mcp => Some(t("mcp.addTip")),
             Section::Agents => None,
         }
     }
@@ -257,11 +257,7 @@ impl TuttiView {
     pub fn ui(&mut self, ui: &mut Ui) -> Option<PathBuf> {
         let Some(project) = self.project.clone() else {
             ui.add_space(8.0);
-            parts::note(
-                ui,
-                "Abre un proyecto para ver su carpeta .tutti",
-                MUTED.get(),
-            );
+            parts::note(ui, t("tutti.noProject"), MUTED.get());
             return None;
         };
         let ctx = ui.ctx().clone();
@@ -279,7 +275,7 @@ impl TuttiView {
                 area.center(),
                 vec2(220.0_f32.min(area.width() - 24.0), 28.0),
             );
-            if parts::filled_button(ui, button, "Crear .tutti") {
+            if parts::filled_button(ui, button, t("tutti.createDir")) {
                 if let Err(e) = ensure_dir(&project, "") {
                     self.error(e);
                 }
@@ -342,21 +338,14 @@ impl TuttiView {
                     ctx,
                     "tutti-trust",
                     400.0,
-                    Some("Permitir hooks"),
+                    Some(t("tutti.hookTrustTitle")),
                     |ui| {
-                        dialog::text(
-                            ui,
-                            "Los hooks ejecutan comandos de este repositorio. Actívalos solo si confías en él.",
-                        );
+                        dialog::text(ui, t("tutti.hookWarn"));
                         dialog::actions(ui, |ui| {
-                            accept = dialog::button(
-                                ui,
-                                "Permitir hooks en este proyecto",
-                                Kind::Primary,
-                                true,
-                            )
-                            .clicked();
-                            cancel = dialog::button(ui, "Cancelar", Kind::Ghost, true).clicked();
+                            accept = dialog::button(ui, t("tutti.hookTrust"), Kind::Primary, true)
+                                .clicked();
+                            cancel =
+                                dialog::button(ui, t("dlg.cancel"), Kind::Ghost, true).clicked();
                         });
                     },
                 );

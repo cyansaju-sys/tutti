@@ -2,6 +2,7 @@
 //! «Probar», un interruptor y un menú; más los diálogos de detalles, añadir/editar y quitar.
 //! Las CLI de los agentes y las pruebas tardan: van en hilos.
 
+use crate::i18n::{t, tv};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -344,16 +345,12 @@ impl McpPanel {
             self.reload();
         }
         if self.installed.is_empty() {
-            note(
-                ui,
-                "Ninguno de tus agentes instalados admite MCP desde aquí",
-                MUTED.get(),
-            );
+            note(ui, t("mcp.noneSupported"), MUTED.get());
             return;
         }
         let groups = self.groups();
         if groups.is_empty() {
-            if dashed_button(ui, "Añadir un servidor MCP", true, true, "") {
+            if dashed_button(ui, t("mcp.addTip"), true, true, "") {
                 self.add();
             }
             return;
@@ -395,7 +392,7 @@ impl McpPanel {
                 pos2(rect.right() - 14.0, cy),
                 ("mcp-add", scope.id()),
                 icon!("add"),
-                "Añadir un servidor MCP",
+                t("mcp.addTip"),
                 true,
             )
             .clicked()
@@ -439,26 +436,30 @@ impl McpPanel {
             pos2(right - 10.0, cy),
             ("mcp-more", &key),
             icon!("more"),
-            "Más acciones",
+            t("mcp.more"),
             true,
         );
         egui::Popup::menu(&more).show(|ui| {
             ui.set_width(150.0);
             ui.spacing_mut().item_spacing.y = 0.0;
-            if menu::icon_item(ui, icon!("settings"), "Ver detalles").clicked() {
+            if menu::icon_item(ui, icon!("settings"), t("mcp.details")).clicked() {
                 *action = Some(Action::Details(key.clone()));
             }
-            if menu::icon_item(ui, icon!("edit"), "Editar").clicked() {
+            if menu::icon_item(ui, icon!("edit"), t("mcp.edit")).clicked() {
                 *action = Some(Action::Edit(group.to_vec()));
             }
-            if menu::danger_item(ui, icon!("delete"), "Quitar").clicked() {
+            if menu::danger_item(ui, icon!("delete"), t("mcp.remove")).clicked() {
                 *action = Some(Action::Remove(group.to_vec()));
             }
         });
         right -= 22.0;
 
         let busy = self.job.as_ref().is_some_and(|j| j.name == key);
-        let tip = if on { "Apagar" } else { "Encender" };
+        let tip = if on {
+            t("mcp.turnOff")
+        } else {
+            t("mcp.turnOn")
+        };
         if switch(ui, pos2(right - 14.0, cy), ("mcp-switch", &key), on, tip) && !busy {
             *action = Some(Action::Toggle(group.to_vec()));
         }
@@ -506,7 +507,7 @@ impl McpPanel {
         ui.painter().text(
             button.center(),
             egui::Align2::CENTER_CENTER,
-            if running { "…" } else { "Probar" },
+            if running { "…" } else { t("mcp.probe") },
             FontId::proportional(11.5),
             if enabled {
                 TEXT.get()
@@ -531,7 +532,7 @@ impl McpPanel {
             right - x,
         );
         label(ui, x, rect.top() + 29.0, g, false);
-        if response.on_hover_text("Ver detalles").clicked() {
+        if response.on_hover_text(t("mcp.details")).clicked() {
             *action = Some(Action::Details(key));
         }
     }
@@ -557,26 +558,20 @@ impl McpPanel {
         let mut agents: Vec<&str> = targets.iter().map(|s| s.agent.name()).collect();
         agents.dedup();
         let (mut accept, mut cancel) = (false, false);
-        let closed = dialog::show(
-            ctx,
-            "mcp-remove",
-            400.0,
-            Some("¿Quitar este servidor?"),
-            |ui| {
-                let message = format!("«{}» se quitará de: {}.", group[0].name, agents.join(", "));
-                dialog::text(ui, message);
-                if group.iter().any(manage::is_source) {
-                    dialog::text(
-                        ui,
-                        "Se quita de .mcp.json, y Antigravity y Codex lo pierden con él.",
-                    );
-                }
-                dialog::actions(ui, |ui| {
-                    accept = dialog::button(ui, "Quitar", Kind::Danger, true).clicked();
-                    cancel = dialog::button(ui, "Cancelar", Kind::Ghost, true).clicked();
-                });
-            },
-        );
+        let closed = dialog::show(ctx, "mcp-remove", 400.0, Some(t("mcp.removeTitle")), |ui| {
+            let message = tv(
+                "tt.mcpRemoveText",
+                &[("name", &group[0].name), ("agents", &agents.join(", "))],
+            );
+            dialog::text(ui, message);
+            if group.iter().any(manage::is_source) {
+                dialog::text(ui, t("mcp.removeShared"));
+            }
+            dialog::actions(ui, |ui| {
+                accept = dialog::button(ui, t("mcp.remove"), Kind::Danger, true).clicked();
+                cancel = dialog::button(ui, t("dlg.cancel"), Kind::Ghost, true).clicked();
+            });
+        });
         if accept {
             let name = key_of(&group);
             self.probes.remove(&name);
@@ -584,7 +579,7 @@ impl McpPanel {
                 targets
                     .iter()
                     .filter_map(|s| manage::delete(s, project).err())
-                    .map(|e| format!("No se pudo quitar: {e}"))
+                    .map(|e| tv("mcp.removeFailed", &[("message", &e.to_string())]))
                     .collect()
             });
             return None;
@@ -597,9 +592,9 @@ impl McpPanel {
         let busy = self.job.as_ref().is_some_and(|j| j.form);
         let editing = !form.editing.is_empty();
         let title = if editing {
-            "Editar servidor MCP"
+            t("mcp.editTitle")
         } else {
-            "Añadir servidor MCP"
+            t("mcp.addTitle")
         };
         let has_project = self.project.is_some();
         let installed = self.installed.clone();
@@ -612,16 +607,16 @@ impl McpPanel {
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
                     ui.horizontal(|ui| {
-                        if choice(ui, "Remoto (URL)", form.remote, true) {
+                        if choice(ui, t("mcp.kindRemote"), form.remote, true) {
                             form.remote = true;
                         }
-                        if choice(ui, "Local (comando)", !form.remote, true) {
+                        if choice(ui, t("mcp.kindLocal"), !form.remote, true) {
                             form.remote = false;
                         }
                     });
                     ui.add_enabled(
                         !editing,
-                        input::single(&mut form.name, "Nombre (letras, números, - y _)")
+                        input::single(&mut form.name, t("mcp.namePlaceholder"))
                             .desired_width(f32::INFINITY),
                     );
                     if form.remote {
@@ -638,23 +633,15 @@ impl McpPanel {
                                 form.sse = true;
                             }
                         });
-                        multiline(
-                            ui,
-                            &mut form.headers,
-                            "Cabeceras (una por línea)\nAuthorization: Bearer …",
-                        );
+                        multiline(ui, &mut form.headers, t("mcp.headersPlaceholder"));
                     } else {
                         for (value, hint) in [
-                            (&mut form.command, "Comando (npx, uvx, node…)"),
-                            (&mut form.args, "Argumentos: -y @scope/paquete --flag"),
+                            (&mut form.command, t("mcp.cmdPlaceholder")),
+                            (&mut form.args, t("mcp.argsPlaceholder")),
                         ] {
                             ui.add(input::single(value, hint).desired_width(f32::INFINITY));
                         }
-                        multiline(
-                            ui,
-                            &mut form.env,
-                            "Variables de entorno (una por línea)\nCLAVE=valor",
-                        );
+                        multiline(ui, &mut form.env, t("mcp.envPlaceholder"));
                     }
                     if editing {
                         let mut names: Vec<&str> = manage::edit_targets(&form.editing)
@@ -662,13 +649,7 @@ impl McpPanel {
                             .map(|s| s.agent.name())
                             .collect();
                         names.dedup();
-                        dialog::text(
-                            ui,
-                            format!(
-                                "Se cambia en: {}. El nombre no se puede cambiar.",
-                                names.join(", ")
-                            ),
-                        );
+                        dialog::text(ui, tv("tt.mcpChangedIn", &[("agents", &names.join(", "))]));
                     } else {
                         if !form.in_project {
                             caption(ui, "AGENTES");
@@ -695,10 +676,7 @@ impl McpPanel {
                             }
                         });
                         if form.in_project {
-                            dialog::text(
-                                ui,
-                                "Se guarda solo en .mcp.json del proyecto. Antigravity y Codex lo reciben solos; Gemini CLI, Qwen Code y Cursor Agent, con «Añadir a…» en sus detalles.",
-                            );
+                            dialog::text(ui, t("mcp.projectHelp"));
                         }
                     }
                     if !form.error.is_empty() {
@@ -707,12 +685,12 @@ impl McpPanel {
                 });
             dialog::actions(ui, |ui| {
                 let text = match (busy, editing) {
-                    (true, _) => "Añadiendo…",
-                    (false, true) => "Guardar",
-                    (false, false) => "Añadir",
+                    (true, _) => t("mcp.adding"),
+                    (false, true) => t("mcp.save"),
+                    (false, false) => t("dlg.add"),
                 };
                 submit = dialog::button(ui, text, Kind::Primary, !busy).clicked();
-                cancel = dialog::button(ui, "Cancelar", Kind::Ghost, true).clicked();
+                cancel = dialog::button(ui, t("dlg.cancel"), Kind::Ghost, true).clicked();
             });
         });
         if submit {
@@ -749,7 +727,7 @@ impl McpPanel {
             (form.agents.clone(), Scope::Global)
         };
         if agents.is_empty() {
-            form.error = "Elige al menos un agente".to_owned();
+            form.error = t("mcp.pickOne").to_owned();
             return;
         }
         self.start(ctx, name, true, move |project| {
@@ -790,9 +768,9 @@ impl McpPanel {
                         tags.sort_unstable();
                         tags.dedup();
                         tags.push(if server.remote {
-                            "Remoto (HTTP)"
+                            t("mcp.remote")
                         } else {
-                            "Local (stdio)"
+                            t("mcp.local")
                         });
                         for tag in tags {
                             egui::Frame::NONE
@@ -806,15 +784,19 @@ impl McpPanel {
                     });
                     let running = matches!(self.probes.get(&key), Some(Probing::Running(_)));
                     ui.horizontal(|ui| {
-                        let text = if running { "Probando…" } else { "Probar" };
+                        let text = if running {
+                            t("mcp.probing")
+                        } else {
+                            t("mcp.probe")
+                        };
                         test = dialog::button(ui, text, Kind::Ghost, !running).clicked();
-                        if dialog::button(ui, "Editar", Kind::Ghost, true).clicked() {
+                        if dialog::button(ui, t("mcp.edit"), Kind::Ghost, true).clicked() {
                             next = Some(Open::Form(Box::new(AddForm::edit(
                                 group.clone(),
                                 project.as_deref(),
                             ))));
                         }
-                        if dialog::button(ui, "Quitar", Kind::Danger, true).clicked() {
+                        if dialog::button(ui, t("mcp.remove"), Kind::Danger, true).clicked() {
                             next = Some(Open::Remove(group.clone()));
                         }
                     });
@@ -861,17 +843,21 @@ impl McpPanel {
                                     .wrap()
                                     .selectable(true),
                             );
-                            if !value.is_empty() && ui.small_button("Copiar").clicked() {
+                            if !value.is_empty() && ui.small_button(t("mcp.copyTip")).clicked() {
                                 ui.ctx().copy_text(value.to_owned());
                             }
                         });
                     };
                     let target = server.target.as_str();
-                    let target_label = if server.remote { "URL" } else { "Comando" };
+                    let target_label = if server.remote {
+                        t("mcp.url")
+                    } else {
+                        t("mcp.command")
+                    };
                     field(ui, target_label, target, target);
                     for (name, map) in [
-                        ("Cabeceras", &spec.headers),
-                        ("Variables de entorno", &spec.env),
+                        (t("mcp.headers"), &spec.headers),
+                        (t("mcp.envVars"), &spec.env),
                     ] {
                         if map.is_empty() {
                             continue;
@@ -891,7 +877,7 @@ impl McpPanel {
                     files.sort();
                     files.dedup();
                     let files = files.join("\n");
-                    field(ui, "Guardado en", &files, &files);
+                    field(ui, t("mcp.savedIn"), &files, &files);
 
                     caption(ui, "APLICADO EN");
                     ui.horizontal_wrapped(|ui| {
@@ -931,14 +917,12 @@ impl McpPanel {
                         }
                         for &(agent, state) in &followed {
                             let (mark, about) = match state {
-                                Sync::Ok => (ACCENT.get(), "Sigue .mcp.json"),
-                                Sync::Launch => {
-                                    (MUTED.get(), "Aún no se le pasa al abrirlo desde Tutti")
-                                }
-                                Sync::Missing => (WARNING.get(), "No lo tiene"),
-                                Sync::Differs => (WARNING.get(), "Su copia es distinta"),
-                                Sync::Disabled => (MUTED.get(), "Desactivado"),
-                                Sync::Unsupported => (WARNING.get(), "No admite cabeceras"),
+                                Sync::Ok => (ACCENT.get(), t("mcp.viaMirror")),
+                                Sync::Launch => (MUTED.get(), t("tt.mcpNotPassed")),
+                                Sync::Missing => (WARNING.get(), t("mcp.viaMissing")),
+                                Sync::Differs => (WARNING.get(), t("mcp.viaDiffers")),
+                                Sync::Disabled => (MUTED.get(), t("mcp.viaDisabled")),
+                                Sync::Unsupported => (WARNING.get(), t("tt.mcpNoHeaders")),
                             };
                             let entry = group
                                 .iter()
@@ -950,7 +934,7 @@ impl McpPanel {
                                         ui,
                                         ("add", agent.id()),
                                         icon!("add"),
-                                        "Añadir",
+                                        t("dlg.add"),
                                         !busy,
                                     )
                                     && let Some(from) = from
@@ -968,7 +952,7 @@ impl McpPanel {
                                         ui,
                                         ("sync", agent.id()),
                                         icon!("sync"),
-                                        "Usar el de Claude",
+                                        t("mcp.syncUseSource"),
                                         !busy,
                                     )
                                     && let (Some(from), Some(entry)) = (from, entry)
@@ -1014,9 +998,9 @@ impl McpPanel {
                         .any(|k| is_secret(k))
                     {
                         let text = if reveal {
-                            "Ocultar valores"
+                            t("mcp.hideValues")
                         } else {
-                            "Mostrar valores"
+                            t("mcp.showValues")
                         };
                         if dialog::button(ui, text, Kind::Ghost, true).clicked() {
                             reveal = !reveal;
@@ -1031,7 +1015,7 @@ impl McpPanel {
                             .collect();
                         ui.horizontal_wrapped(|ui| {
                             for agent in missing {
-                                let text = format!("Copiar a {}", agent.name());
+                                let text = tv("mcp.copyTo", &[("agent", agent.name())]);
                                 if dialog::button(ui, &text, Kind::Ghost, !busy).clicked() {
                                     let mut spec = spec.clone();
                                     spec.name = server.name.clone();

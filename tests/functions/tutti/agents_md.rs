@@ -44,3 +44,16 @@ fn a_new_tutti_folder_is_explained_in_agents_md_instead_of_a_readme() {
     assert!(!project.join("AGENTS.md").exists());
     let _ = std::fs::remove_dir_all(project);
 }
+
+#[test]
+fn a_block_written_in_another_language_is_still_up_to_date() {
+    let project = std::env::temp_dir().join(format!("tutti-lang-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&project);
+    std::fs::create_dir_all(&project).unwrap();
+    for template in in_every_language("tpl.agentsBlock") {
+        assert!(template.contains("{dir}/specs/"));
+        std::fs::write(project.join("AGENTS.md"), block_with(&project, template)).unwrap();
+        assert!(state(&project).up_to_date);
+    }
+    let _ = std::fs::remove_dir_all(project);
+}

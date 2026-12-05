@@ -22,24 +22,20 @@ impl TuttiView {
         };
         let ok = pointer.has_block && pointer.up_to_date;
         let status = if !pointer.exists {
-            "AGENTS.md no existe: crea uno que apunte a .tutti"
+            t("tutti.agentsNone")
         } else if !pointer.has_block {
-            "AGENTS.md no apunta a .tutti"
+            t("tutti.agentsNoBlock")
         } else if !pointer.up_to_date {
-            "El bloque de AGENTS.md está desactualizado"
+            t("tutti.agentsStale")
         } else {
-            "AGENTS.md apunta a .tutti"
+            t("tutti.agentsOk")
         };
-        note(
-            ui,
-            "El archivo AGENTS.md: lo primero que leen los agentes de tu proyecto. Aquí apunta a .tutti para que sepan dónde está el resto.",
-            MUTED.get(),
-        );
+        note(ui, t("tutti.agentsWhat"), MUTED.get());
         if pointer.exists {
             ui.horizontal(|ui| {
                 ui.add_space(10.0);
                 let link = egui::Label::new(
-                    RichText::new("Abrir AGENTS.md")
+                    RichText::new(t("tutti.agentsOpen"))
                         .size(11.0)
                         .color(MUTED.get())
                         .underline(),
@@ -63,21 +59,21 @@ impl TuttiView {
             ui.add_space(8.0);
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             if !pointer.exists {
-                create = chip(ui, "Crear AGENTS.md", None, Chip::Accent, true, "");
+                create = chip(ui, t("tutti.agentsCreate"), None, Chip::Accent, true, "");
             }
             if pointer.exists && !pointer.own_content {
                 fill = chip(ui, t("tutti.agentsFill"), None, Chip::Accent, can, fill_tip);
             }
             if pointer.exists && !ok {
                 let text = if pointer.has_block {
-                    "Actualizar"
+                    t("tutti.agentsUpdate")
                 } else {
-                    "Añadir el bloque"
+                    t("tutti.agentsAdd")
                 };
                 write = chip(ui, text, None, Chip::Accent, true, "");
             }
             if pointer.has_block {
-                remove = chip(ui, "Quitar el bloque", None, Chip::Plain, true, "");
+                remove = chip(ui, t("tutti.agentsRemove"), None, Chip::Plain, true, "");
             }
         });
         ui.add_space(6.0);
@@ -145,7 +141,11 @@ impl TuttiView {
                 let (rect, response) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
                 let cy = rect.center().y;
-                let color = if response.hovered() { TEXT.get() } else { MUTED.get() };
+                let color = if response.hovered() {
+                    TEXT.get()
+                } else {
+                    MUTED.get()
+                };
                 chevron(
                     ui.painter(),
                     pos2(rect.left() + 12.0, cy),
@@ -155,12 +155,16 @@ impl TuttiView {
                 let tokens = ui.painter().layout_no_wrap(
                     format!("~{total} tokens"),
                     egui::FontId::proportional(11.0),
-                    if total > BIG_TOKENS { DANGER.get() } else { ACCENT.get() },
+                    if total > BIG_TOKENS {
+                        DANGER.get()
+                    } else {
+                        ACCENT.get()
+                    },
                 );
                 let right = rect.right() - 8.0 - tokens.size().x;
                 label(ui, right, cy, tokens, false);
                 let x = rect.left() + 22.0;
-                let g = elided(ui, "Lo que reciben los agentes", 11.0, color, right - x - 6.0);
+                let g = elided(ui, t("ctx.receives"), 11.0, color, right - x - 6.0);
                 label(ui, x, cy, g, false);
                 if response.clicked() {
                     self.show_sources = !self.show_sources;
@@ -171,7 +175,7 @@ impl TuttiView {
                 ui.painter()
                     .hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, LINE.get()));
                 if self.sources.is_empty() {
-                    note(ui, "Todavía no hay nada que entregar.", MUTED.get());
+                    note(ui, t("ctx.nothing"), MUTED.get());
                 }
                 for source in &self.sources {
                     let (rect, response) =
@@ -207,11 +211,7 @@ impl TuttiView {
                     }
                 }
                 if total > BIG_TOKENS {
-                    note(
-                        ui,
-                        "Es largo: cada agente lo lee entero al empezar y gasta tokens. Conviene acortarlo.",
-                        DANGER.get(),
-                    );
+                    note(ui, t("ctx.big"), DANGER.get());
                 }
             })
             .response

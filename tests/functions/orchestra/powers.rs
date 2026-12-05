@@ -26,3 +26,24 @@ fn reads_keywords_from_the_old_header() {
     let raw = "---\nname: x\nkeywords: [a, \"b c\"]\n---\n# x";
     assert_eq!(header_keywords(raw), ["a", "b c"]);
 }
+
+#[test]
+fn a_power_is_installed_once_and_a_plain_folder_never() {
+    let base = std::env::temp_dir().join(format!("tutti-power-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (project, source) = (base.join("p"), base.join("consultas"));
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&source).unwrap();
+    assert!(install(Some(&project), &source).is_err());
+    std::fs::write(source.join("plugin.json"), r#"{"name":"consultas"}"#).unwrap();
+    let target = install(Some(&project), &source).unwrap();
+    assert!(target.join("plugin.json").is_file());
+    assert!(install(Some(&project), &source).is_err());
+    let found = installed(Some(&project));
+    assert!(
+        found
+            .iter()
+            .any(|(p, global)| p.name == "consultas" && !global)
+    );
+    let _ = std::fs::remove_dir_all(base);
+}

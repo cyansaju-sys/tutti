@@ -1,3 +1,4 @@
+mod complete;
 mod find;
 
 use std::path::{Path, PathBuf};
@@ -5,8 +6,8 @@ use std::sync::Arc;
 
 use eframe::egui::text::{CCursor, CCursorRange, CharIndex, LayoutJob, TextFormat};
 use eframe::egui::{
-    self, Align, Align2, FontId, Id, Image, Key, KeyboardShortcut, Layout, Modifiers,
-    PointerButton, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2,
+    self, Align, Align2, FontId, Id, Image, Key, Layout, Modifiers, PointerButton, Rect, RichText,
+    ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2,
 };
 
 use crate::functions::git::conflicts::{self, Choice};
@@ -15,6 +16,7 @@ use crate::functions::git::{Mark, ago};
 use crate::functions::highlight::{Highlighter, Span};
 use crate::functions::prefs;
 use crate::functions::problems::Problem;
+use crate::functions::session::Session;
 use crate::i18n::{t, tv};
 use crate::ui::dialog::{Answer, Confirm};
 use crate::ui::tab;
@@ -22,10 +24,11 @@ use crate::ui::theme::{
     ACCENT, ACCENT_BG, DANGER, GIT_ADDED, GIT_STAGED, LINE, MUTED, OK, SURFACE, TEXT, WARNING,
     overlay,
 };
-use crate::ui::{code, icons, theme};
+use crate::ui::{code, icons, keys, theme};
 use crate::widgets::file_editor::find::{Find, Step};
 use crate::widgets::git::{self as git_widgets, FileInfo};
 use crate::widgets::markdown;
+use crate::widgets::menu;
 
 /// Por encima de este tamaño no se carga el archivo.
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -64,6 +67,7 @@ enum Content {
     Graph,
     /// Lo que no se puede editar, con el motivo.
     Unsupported(String),
+    Image,
 }
 
 /// Cómo se ve un Markdown.
@@ -127,12 +131,19 @@ struct Doc {
     jump: Option<Jump>,
     /// La última selección del texto, en caracteres.
     selection: (usize, usize),
+    /// Las sugerencias junto al cursor.
+    complete: complete::Popup,
 }
 
 impl Doc {
     fn load(path: PathBuf) -> Self {
         let mut text = String::new();
+        let image = path.extension().is_some_and(|e| {
+            let e = e.to_string_lossy().to_lowercase();
+            ["png", "jpg", "jpeg", "gif", "webp"].contains(&e.as_str())
+        });
         let content = match std::fs::metadata(&path) {
+            Ok(m) if image && m.len() <= 8 * MAX_BYTES => Content::Image,
             Err(e) => Content::Unsupported(tv("ed.readFailed", &[("error", &e.to_string())])),
             Ok(m) if m.len() > MAX_BYTES => Content::Unsupported(tv(
                 "ed.tooLarge",
@@ -175,6 +186,7 @@ impl Doc {
             selection: (0, 0),
             scroll_to: None,
             error: None,
+            complete: complete::Popup::default(),
         }
     }
 
@@ -199,6 +211,7 @@ impl Doc {
             highlighter: None,
             view: View::Source,
             error: None,
+            complete: complete::Popup::default(),
         }
     }
 
@@ -247,6 +260,10 @@ pub struct FileEditor {
     closing: Option<(PathBuf, Confirm)>,
     /// Archivo que se quiere devolver a lo guardado en disco, y la pregunta.
     reverting: Option<(PathBuf, Confirm)>,
+    /// Solo lectura: se puede seleccionar y copiar, pero no cambiar nada.
+    pub read_only: bool,
+    /// Se pidió desde el menú del texto enviar la selección al agente.
+    send_selection: bool,
 }
 
 /// Lo que pasó en la fila de pestañas con la pestaña extra.
@@ -468,6 +485,72 @@ impl FileEditor {
         });
     }
 
+    /// Los archivos abiertos y el que está delante, para recordarlos.
+    pub fn session(&self) -> Session {
+        let real = |d: &&Doc| !d.is_virtual();
+        Session {
+            files: self
+                .docs
+                .iter()
+                .filter(real)
+                .map(|d| d.path.clone())
+                .collect(),
+            active: self
+                .docs
+                .get(self.active)
+                .filter(real)
+                .map(|d| d.path.clone()),
+        }
+    }
+
+    /// Reabre lo recordado que siga existiendo, sin ponerlo por delante de nada.
+    pub fn restore(&mut self, session: &Session) {
+        let was_opened = self.opened;
+        for path in session.files.iter().filter(|p| p.is_file()) {
+            self.open(path.clone());
+        }
+        if let Some(active) = &session.active
+            && let Some(i) = self.docs.iter().position(|d| &d.path == active)
+        {
+            self.active = i;
+        }
+        self.opened = was_opened;
+    }
+
+    /// El archivo de texto activo, las líneas de la selección (desde 1) y su texto. Sin nada
+    /// seleccionado, la línea del cursor.
+    pub fn selection(&self) -> Option<(PathBuf, (usize, usize), String)> {
+        let doc = self.docs.get(self.active)?;
+        if !matches!(doc.content, Content::Text) || doc.is_virtual() {
+            return None;
+        }
+        let (from, to) = doc.selection;
+        let (from, to) = (byte_at(&doc.text, from), byte_at(&doc.text, to));
+        let line_of = |at: usize| doc.text[..at].matches('\n').count() + 1;
+        let first = line_of(from);
+        // Una selección que acaba justo tras un salto no incluye la línea siguiente.
+        let end = if to > from && doc.text[..to].ends_with('\n') {
+            to - 1
+        } else {
+            to
+        };
+        let last = line_of(end).max(first);
+        let code = if from == to {
+            doc.text
+                .lines()
+                .nth(first - 1)
+                .unwrap_or_default()
+                .to_owned()
+        } else {
+            doc.text[from..to].to_owned()
+        };
+        Some((doc.path.clone(), (first, last), code))
+    }
+
+    pub fn take_send_selection(&mut self) -> bool {
+        std::mem::take(&mut self.send_selection)
+    }
+
     /// Si desde la última vez se abrió algo.
     pub fn take_opened(&mut self) -> bool {
         std::mem::take(&mut self.opened)
@@ -634,8 +717,7 @@ impl FileEditor {
         }
         // Ctrl+W cierra la pestaña en primer plano. Se consume antes de dibujar el texto, que si no
         // lo toma como «borrar palabra».
-        let close = KeyboardShortcut::new(Modifiers::COMMAND, Key::W);
-        if shortcuts && ui.input_mut(|i| i.consume_shortcut(&close)) {
+        if shortcuts && keys::take(ui.ctx(), "closeTab") {
             if extra.is_some() && (self.extra_active || self.docs.is_empty()) {
                 shown.extra_closed = true;
                 return shown;
@@ -677,6 +759,17 @@ impl FileEditor {
             return shown;
         }
 
+        if matches!(doc.content, Content::Image) {
+            // Ajustada al hueco, sin ampliarla.
+            let uri = format!("file://{}", doc.path.display());
+            ScrollArea::both().auto_shrink(false).show(ui, |ui| {
+                ui.centered_and_justified(|ui| {
+                    ui.add(Image::from_uri(uri).max_size(ui.available_size() - vec2(24.0, 24.0)));
+                });
+            });
+            return shown;
+        }
+
         if let Content::Unsupported(reason) = &doc.content {
             ui.add_space(16.0);
             ui.horizontal(|ui| {
@@ -686,8 +779,7 @@ impl FileEditor {
             return shown;
         }
 
-        let save = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
-        if ui.input_mut(|i| i.consume_shortcut(&save)) {
+        if keys::take(ui.ctx(), "save") {
             doc.save();
         }
         let folder = doc.path.parent().unwrap_or(Path::new(".")).to_path_buf();
@@ -696,7 +788,13 @@ impl FileEditor {
             conflict_bar(ui, doc);
         }
         match doc.view {
-            View::Source => Self::body(ui, doc, &mut self.find),
+            View::Source => Self::body(
+                ui,
+                doc,
+                &mut self.find,
+                self.read_only,
+                &mut self.send_selection,
+            ),
             View::Preview => {
                 ui.push_id(&doc.path, |ui| markdown::show(ui, &doc.text, folder));
             }
@@ -708,7 +806,13 @@ impl FileEditor {
                     child.set_clip_rect(rect.intersect(ui.clip_rect()));
                     child
                 };
-                Self::body(&mut child(ui, left), doc, &mut self.find);
+                Self::body(
+                    &mut child(ui, left),
+                    doc,
+                    &mut self.find,
+                    self.read_only,
+                    &mut self.send_selection,
+                );
                 let mut preview = child(ui, right);
                 preview.push_id(&doc.path, |ui| markdown::show(ui, &doc.text, folder));
                 ui.painter()
@@ -920,7 +1024,7 @@ impl FileEditor {
         }
     }
 
-    fn body(ui: &mut Ui, doc: &mut Doc, find: &mut Option<Find>) {
+    fn body(ui: &mut Ui, doc: &mut Doc, find: &mut Option<Find>, read_only: bool, send: &mut bool) {
         let lines = doc.text.bytes().filter(|&b| b == b'\n').count() + 1;
         if lines != doc.numbered_lines {
             doc.numbers = (1..=lines)
@@ -948,6 +1052,7 @@ impl FileEditor {
         if let Some(y) = doc.scroll_to.take() {
             scroll = scroll.vertical_scroll_offset(y);
         }
+        let json = matches!(language(&doc.path), "JSON");
         let code_area = text_area.with_max_x(text_area.right() - RIGHT_GAP);
         let mut text_ui = ui.new_child(egui::UiBuilder::new().max_rect(code_area));
         let mut row_height = FONT_SIZE * 1.2;
@@ -967,21 +1072,63 @@ impl FileEditor {
                     job.wrap.max_width = wrap_width;
                     ui.fonts_mut(|f| f.layout_job(job))
                 };
-                let edit = TextEdit::multiline(&mut doc.text)
+                let id = ui.make_persistent_id(("file-text", &salt));
+                if read_only {
+                    doc.complete.close();
+                } else if doc.complete.before(ui, id, &mut doc.text) {
+                    doc.dirty = true;
+                    doc.error = None;
+                }
+                let filter = doc.complete.filter();
+                // Una cadena prestada se puede seleccionar, pero no escribir.
+                let mut locked = if read_only { doc.text.as_str() } else { "" };
+                let buffer: &mut dyn egui::TextBuffer = if read_only {
+                    &mut locked
+                } else {
+                    &mut doc.text
+                };
+                let edit = TextEdit::multiline(buffer)
                     .layouter(&mut layouter)
-                    .id_salt(("file-text", &salt))
+                    .id(id)
                     .font(font.clone())
                     .text_color(TEXT.get())
                     .frame(egui::Frame::NONE)
                     .margin(egui::Margin::ZERO)
-                    .lock_focus(true)
+                    .event_filter(filter)
                     .desired_width(width)
                     .desired_rows(viewport_rows.max(lines));
                 let output = edit.show(ui);
                 let response = &output.response;
+                response.context_menu(|ui| {
+                    if menu::item(ui, t("ed.sendSelection"), Some("Ctrl+L"), true).clicked() {
+                        *send = true;
+                    }
+                });
                 if let Some(range) = output.cursor_range {
                     let [a, b] = range.sorted_cursors();
                     doc.selection = (a.index.0, b.index.0);
+                }
+                // Se pinta aparte para poder tocar el texto, que el campo tiene prestado.
+                let cursor = output
+                    .cursor_range
+                    .filter(|r| r.is_empty())
+                    .map(|r| r.primary);
+                let below = cursor.map_or(output.galley_pos, |c| {
+                    output.galley_pos + output.galley.pos_from_cursor(c).left_bottom().to_vec2()
+                });
+                let focused = response.has_focus();
+                if response.changed() {
+                    doc.dirty = true;
+                    doc.error = None;
+                }
+                if !read_only {
+                    let cursor = cursor.map(|c| byte_at(&doc.text, c.index.0));
+                    let popup = &mut doc.complete;
+                    if popup.after(ui, id, &mut doc.text, cursor, json, below, focused) {
+                        doc.dirty = true;
+                        doc.error = None;
+                        ui.ctx().request_repaint();
+                    }
                 }
                 if let Some(find) = find {
                     highlight_matches(ui, find, &doc.text, &output.galley, output.galley_pos);
@@ -1004,10 +1151,6 @@ impl FileEditor {
                         Some(Align::Center),
                     );
                     ui.ctx().request_repaint();
-                }
-                if response.changed() {
-                    doc.dirty = true;
-                    doc.error = None;
                 }
                 row_height = response.rect.height() / viewport_rows.max(lines) as f32;
                 doc.row_height = row_height;

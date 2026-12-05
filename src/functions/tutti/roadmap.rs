@@ -2,6 +2,7 @@
 //! cada «##» es una fase y cada elemento de lista de primer nivel un ítem; el `nombre` del principio lo
 //! vincula a una spec. El estado de cada ítem sale de su casilla y de `specs/`.
 
+use crate::i18n::{t, tv};
 use std::path::{Path, PathBuf};
 
 use super::{task_progress, tutti_dir};
@@ -252,15 +253,14 @@ pub fn state(project: &Path) -> Roadmap {
     }
 }
 
-const TEMPLATE: &str = "# Roadmap\n\nUna fase por «##»; cada ítem es una spec. Empiézalo con su `nombre-del-cambio` (la carpeta en .tutti/specs) para vincularlo.\n\n## Fase 1 — Base\n\n- [ ] `primer-cambio` — qué entrega\n- [ ] `segundo-cambio` — qué entrega\n\n## Fase 2 — \n\n- [ ] \n";
-
 /// Crea `roadmap.md` en la carpeta de Tutti con la plantilla; devuelve el archivo.
 pub fn create(project: &Path) -> Result<PathBuf, String> {
     let file = super::ensure_dir(project, "")?.join("roadmap.md");
     if file.exists() {
-        return Err("Ya existe".to_owned());
+        return Err(t("tt.exists").to_owned());
     }
-    std::fs::write(&file, TEMPLATE).map_err(|e| e.to_string())?;
+    let template = tv("tpl.roadmap", &[("dir", super::dir_name(project))]);
+    std::fs::write(&file, template).map_err(|e| e.to_string())?;
     Ok(file)
 }
 

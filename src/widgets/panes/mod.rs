@@ -17,6 +17,7 @@ use crate::functions::orchestra::{self, launch};
 use crate::functions::orchestra::{Hub, Mark, View};
 use crate::i18n::{t, tv};
 use crate::ui::icons;
+use crate::ui::keys;
 use crate::ui::tab;
 use crate::ui::theme::{
     ACCENT, ACCENT_BG, DANGER, LINE, MUTED, OK, SURFACE, TERMINAL, TEXT, overlay,
@@ -81,6 +82,34 @@ impl Panes {
     /// Los agentes se ven al lado de los archivos: ninguno queda detrás del otro.
     pub fn beside_files(&mut self) {
         self.files = false;
+    }
+
+    /// El comando del agente activo.
+    pub fn current_command(&self) -> Option<&str> {
+        let id = self.groups.layout().current()?;
+        self.panes.get(&id).map(|p| p.agent.command.as_str())
+    }
+
+    /// Escribe `text` en el agente activo, como pegado y sin enviarlo (o enviándolo). Devuelve
+    /// `false` si no hay ninguno abierto.
+    pub fn type_into_current(&mut self, text: &str, submit: bool) -> bool {
+        let Some(pane) = self
+            .groups
+            .layout()
+            .current()
+            .and_then(|id| self.panes.get_mut(&id))
+        else {
+            return false;
+        };
+        let session = pane.terminal.session();
+        if submit {
+            session.send_prompt(text);
+        } else {
+            session.type_bytes(format!("\x1b[200~{text}\x1b[201~").as_bytes());
+            pane.terminal.focus();
+            self.files = false;
+        }
+        true
     }
 
     pub fn take_errors(&mut self) -> Vec<String> {
@@ -241,7 +270,7 @@ impl Panes {
         if self.files {
             return;
         }
-        if press(Modifiers::COMMAND | Modifiers::SHIFT, Key::W) {
+        if keys::take(ctx, "closePanel") {
             if let Some(id) = self.groups.layout().current() {
                 self.close(id);
             }
