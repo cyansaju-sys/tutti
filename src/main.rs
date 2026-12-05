@@ -12,6 +12,11 @@ fn main() -> eframe::Result {
         functions::orchestra::bridge::run();
         return Ok(());
     }
+    // Lo usa el comando `tutti` de la terminal.
+    if std::env::args().any(|a| a == "--tutti-version") {
+        println!("{}", functions::changelog::VERSION);
+        return Ok(());
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Tutti")

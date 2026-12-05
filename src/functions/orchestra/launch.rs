@@ -134,13 +134,10 @@ fn agy_config() -> PathBuf {
 
 /// Registra el puente en Antigravity, que no admite configuración por proceso.
 pub fn ensure_agy_bridge() -> Result<(), String> {
-    let exe = match std::env::var("APPIMAGE") {
-        Ok(path) => path,
-        Err(_) => std::env::current_exe()
-            .map_err(|e| e.to_string())?
-            .to_string_lossy()
-            .into_owned(),
-    };
+    let exe = crate::functions::bundle::executable()
+        .map_err(|e| e.to_string())?
+        .to_string_lossy()
+        .into_owned();
     let file = agy_config();
     let config = match std::fs::read_to_string(&file) {
         // Un archivo que no se entiende no se pisa.

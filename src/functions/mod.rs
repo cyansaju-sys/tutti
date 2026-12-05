@@ -2,6 +2,7 @@ pub mod agent_ref;
 pub mod agents;
 pub mod appearance;
 pub mod bridge;
+pub mod bundle;
 pub mod changelog;
 pub mod chat;
 pub mod cli;

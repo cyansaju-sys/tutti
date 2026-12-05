@@ -4324,6 +4324,7 @@ dependencies = [
  "include_dir",
  "portable-pty",
  "rfd",
+ "ring",
  "serde",
  "serde_json",
  "syntect",

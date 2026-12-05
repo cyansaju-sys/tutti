@@ -7,7 +7,7 @@ Cada versión lleva su sección `## Nombre (x.y.z)` (el nombre es opcional) con 
 ### Tutti en Rust
 
 - **Reescrito desde cero:** Tutti deja Electron y ahora es una app nativa. Tus ajustes se conservan.
-- **Actualizaciones:** cuando haya una versión nueva aparece un botón en la barra de título que abre su página.
+- **Actualizaciones:** cuando haya una versión nueva aparece un botón en la barra de título. Como AppImage se descarga, se comprueba y la app se reinicia sola; si no, se abre la página de la versión.
 - **Lo de siempre:** explorador, editor, terminales, git, servidores MCP y la carpeta `.tutti` de cada proyecto.
 
 ### Modo agentes
@@ -23,6 +23,10 @@ Cada versión lleva su sección `## Nombre (x.y.z)` (el nombre es opcional) con 
 
 - **Sugerencias al escribir código** en el editor, tras iniciar sesión con tu cuenta de GitHub, también con el plan gratuito.
 - **Consumo:** lo gastado de Copilot aparece junto al de los demás agentes.
+
+### Antes de actualizar
+
+- **El chat necesita las CLI instaladas:** esta versión ya no trae Claude ni Codex dentro; usa los que tengas en tu equipo.
 
 ### Todavía no está
 

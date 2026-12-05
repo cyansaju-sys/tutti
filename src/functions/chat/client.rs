@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::functions::lsp::Wake;
-use crate::functions::{bridge, mcp};
+use crate::functions::{bridge, bundle, mcp};
 use crate::i18n::{t, tv};
 
 /// Lo que se espera a que el puente se cierre solo.
@@ -42,7 +42,7 @@ impl Client {
     pub fn start(wake: Wake) -> Result<Self, String> {
         let dir = bridge::folder().ok_or_else(|| t("br.missing").to_owned())?;
         let failed = |e: std::io::Error| tv("br.failed", &[("error", &e.to_string())]);
-        let mut child = Command::new("node")
+        let mut child = Command::new(bundle::node())
             .arg(dir.join("bridge.mjs"))
             .current_dir(&dir)
             .env("PATH", mcp::extended_path())

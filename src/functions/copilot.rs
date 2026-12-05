@@ -562,7 +562,7 @@ fn start(root: Option<&Path>, wake: Wake) -> Result<Client, String> {
         .map(|dir| dir.join(SERVER))
         .filter(|script| script.is_file())
         .ok_or_else(|| t("cp.missing").to_owned())?;
-    let mut command = Command::new("node");
+    let mut command = Command::new(crate::functions::bundle::node());
     command
         .arg(script)
         .arg("--stdio")

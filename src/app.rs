@@ -13,7 +13,7 @@ use crate::functions::orchestra::{Hub, View};
 use crate::functions::problems::{self, Problem};
 use crate::functions::session::{self, Session};
 use crate::functions::tutti::hook_run;
-use crate::functions::update::Updater;
+use crate::functions::update::{self, Updater};
 use crate::i18n::{t, tv};
 use crate::ui::dialog::{self, Answer, Confirm, Kind};
 use crate::ui::keys;
@@ -69,7 +69,7 @@ const NEW_WINDOW: &str = "--new-window";
 
 /// Otra ventana es otra copia de la app.
 fn new_window() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = crate::functions::bundle::executable().map_err(|e| e.to_string())?;
     let mut child = std::process::Command::new(exe)
         .arg(NEW_WINDOW)
         .spawn()
@@ -794,14 +794,57 @@ impl App {
                 self.footer
                     .notify(true, t("store.openProjectFirst").to_owned());
             }
-            Action::Update => {
-                if let Some(offer) = &self.updater.offer {
-                    ctx.open_url(egui::OpenUrl::new_tab(offer.page.clone()));
-                }
-            }
+            Action::Update => self.update_clicked(ctx),
             Action::AgentMode => {
                 self.agent_mode = !self.agent_mode;
                 crate::functions::prefs::set("editor_full", self.agent_mode);
+            }
+        }
+    }
+
+    fn update_events(&mut self, ctx: &egui::Context) {
+        if !self.updater.poll() {
+            return;
+        }
+        match &self.updater.state {
+            update::State::Error(message) => {
+                let text = tv("app.updateFailed", &[("message", message)]);
+                self.footer.notify(true, text);
+            }
+            // Se reinicia sola, salvo que se pierda algo.
+            update::State::Ready => self.restart(ctx),
+            _ => {}
+        }
+    }
+
+    fn update_clicked(&mut self, ctx: &egui::Context) {
+        let wake: crate::functions::lsp::Wake = {
+            let ctx = ctx.clone();
+            std::sync::Arc::new(move || ctx.request_repaint())
+        };
+        match &self.updater.state {
+            update::State::Available(offer) if !self.updater.can_install() => {
+                ctx.open_url(egui::OpenUrl::new_tab(offer.page.clone()));
+            }
+            update::State::Available(_) => self.updater.install(wake),
+            update::State::Error(_) => self.updater.retry(wake),
+            update::State::Ready => self.restart(ctx),
+            update::State::Idle | update::State::Downloading(_) => {}
+        }
+    }
+
+    /// Cierra y abre la versión recién instalada.
+    fn restart(&mut self, ctx: &egui::Context) {
+        if self.editor.dirty() {
+            self.footer
+                .notify(false, t("app.updateSaveFirst").to_owned());
+            return;
+        }
+        match self.updater.relaunch() {
+            Ok(()) => ctx.send_viewport_cmd(ViewportCommand::Close),
+            Err(e) => {
+                let text = tv("app.updateFailed", &[("message", &e)]);
+                self.footer.notify(true, text);
             }
         }
     }
@@ -1134,7 +1177,8 @@ impl App {
             unsaved: self.editor.dirty(),
             terminals: self.terminals.any(),
             agent_mode: self.agent_mode,
-            update: self.updater.offer.as_ref(),
+            update: &self.updater.state,
+            can_install: self.updater.can_install(),
         };
         if let Some(action) = titlebar::show(ui, &state) {
             self.title_action(ui.ctx(), action);
@@ -1142,7 +1186,7 @@ impl App {
 
         self.panes.sync();
         self.sync_session();
-        self.updater.poll();
+        self.update_events(ui.ctx());
         // Tras actualizar, las novedades: después de reabrir los archivos, para quedar delante.
         if let Some(since) = self.updated_from.take() {
             self.open_news(Some(since));

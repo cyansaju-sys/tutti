@@ -29,7 +29,7 @@ pub enum Action {
     OpenTerminal,
     CloseTerminals,
     AgentMode,
-    /// El botón de la versión nueva.
+    /// El botón de actualizar, en la fase en que esté.
     Update,
 }
 
@@ -42,7 +42,9 @@ pub struct State<'a> {
     pub unsaved: bool,
     pub terminals: bool,
     pub agent_mode: bool,
-    pub update: Option<&'a update::Offer>,
+    pub update: &'a update::State,
+    /// La versión nueva se puede instalar sola.
+    pub can_install: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -249,28 +251,54 @@ fn file_menu(ui: &mut egui::Ui, ctx: &egui::Context, state: &State, action: &mut
     }
 }
 
-/// A la izquierda de los controles de ventana: solo aparece cuando hay una versión nueva. Devuelve
-/// `true` si se pulsa.
+/// A la izquierda de los controles de ventana: solo aparece cuando hay una versión nueva (o mientras
+/// se descarga). Devuelve `true` si se pulsa.
 fn update_button(ui: &mut egui::Ui, bar: Rect, state: &State) -> bool {
-    let Some(offer) = state.update else {
-        return false;
+    let (label, tip, fill, color) = match state.update {
+        update::State::Idle => return false,
+        update::State::Available(offer) => {
+            let (key, tip) = if state.can_install {
+                ("title.updateTo", "title.updateInstall")
+            } else {
+                ("title.newVersion", "title.updateOpen")
+            };
+            let label = tv(key, &[("v", &offer.version)]);
+            (label, t(tip), theme::ACCENT.get(), BG.get())
+        }
+        update::State::Downloading(percent) => {
+            let label = tv("title.downloading", &[("percent", &percent.to_string())]);
+            (label, "", theme::ACCENT_BG.get(), theme::ACCENT.get())
+        }
+        update::State::Ready => {
+            let label = t("title.restartNow").to_owned();
+            (label, "", theme::ACCENT.get(), BG.get())
+        }
+        update::State::Error(error) => {
+            let label = t("title.retryUpdate").to_owned();
+            let fill = DANGER.get().gamma_multiply(0.15);
+            (label, error.as_str(), fill, DANGER.get())
+        }
     };
-    let label = tv("title.newVersion", &[("v", &offer.version)]);
     let galley = ui
         .painter()
-        .layout_no_wrap(label, FontId::proportional(11.0), BG.get());
+        .layout_no_wrap(label, FontId::proportional(11.0), color);
     // Tras los tres controles de ventana.
     let right = bar.right() - 4.0 - 3.0 * (BUTTON_SIZE.x + 2.0) - 6.0;
     let size = vec2(galley.size().x + 24.0, 24.0);
     let rect = Rect::from_min_size(pos2(right - size.x, bar.center().y - 12.0), size);
     let response = ui.interact(rect, Id::unique("titlebar-update"), Sense::click());
-    ui.painter().rect_filled(rect, 12.0, theme::ACCENT.get());
+    ui.painter().rect_filled(rect, 12.0, fill);
     if response.hovered() {
         ui.painter().rect_filled(rect, 12.0, overlay(26));
     }
     let at = rect.center() - galley.size() / 2.0;
-    ui.painter().galley(at, galley, BG.get());
-    response.on_hover_text(t("title.updateOpen")).clicked()
+    ui.painter().galley(at, galley, color);
+    let response = if tip.is_empty() {
+        response
+    } else {
+        response.on_hover_text(tip)
+    };
+    response.clicked()
 }
 
 /// Minimizar, maximizar/restaurar y cerrar.

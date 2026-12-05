@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::functions::mcp;
+use crate::functions::{bundle, mcp};
 use crate::i18n::{t, tv};
 
 const SCRIPT: &str = "bridge.mjs";
@@ -44,7 +44,7 @@ fn answer(output: &str) -> Option<Result<Value, String>> {
 /// Pide algo al puente y espera la respuesta. Tarda: va en otro hilo.
 pub fn call(method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
     let dir = folder().ok_or_else(|| t("br.missing").to_owned())?;
-    run(OsStr::new("node"), &dir, method, params, timeout)
+    run(&bundle::node(), &dir, method, params, timeout)
 }
 
 fn run(
