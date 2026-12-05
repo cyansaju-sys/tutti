@@ -45,6 +45,9 @@ jobs:
           echo "46fdd785094c7f6e545b61afcfb0f3d98d8eab243f644b4b17698c01d06083d1  $RUNNER_TEMP/appimagetool" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/appimagetool"
 
+      - name: desktop-file-validate (lo exige appimagetool)
+        run: sudo apt-get update && sudo apt-get install -y desktop-file-utils
+
       - name: Empaquetar el AppImage
         env:
           APPIMAGETOOL: ${{ runner.temp }}/appimagetool

@@ -2,7 +2,7 @@
 # Empaqueta Tutti para Linux x86_64 en `target/appimage/dist/`: el AppImage (con su propio Node y el puente),
 # el `latest-linux.yml` con el que la app Electron anterior se actualiza a esta, y `install.sh`. No publica nada.
 #
-# Necesita `appimagetool` (en el PATH o en la variable APPIMAGETOOL).
+# Necesita `appimagetool` (en el PATH o en la variable APPIMAGETOOL) y `desktop-file-validate`.
 # Para publicar hay que compilar en un Linux antiguo (Ubuntu 22.04, por ejemplo): lo compilado exige al menos
 # la glibc del equipo donde se compila.
 set -euo pipefail
@@ -23,6 +23,7 @@ say() { printf '==> %s\n' "$*"; }
 fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
 [ "$(uname -sm)" = "Linux x86_64" ] || fail "solo en Linux x86_64"
 command -v "$TOOL" >/dev/null 2>&1 || fail "falta appimagetool (https://github.com/AppImage/appimagetool/releases)"
+command -v desktop-file-validate >/dev/null 2>&1 || fail "falta desktop-file-validate (paquete desktop-file-utils)"
 
 mkdir -p "$CACHE"
 rm -rf "$APPDIR" "$DIST"
