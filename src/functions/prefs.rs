@@ -49,6 +49,13 @@ pub fn copilot_enabled() -> bool {
         .unwrap_or(false)
 }
 
+/// El «Modo agentes»: el chat junto al editor.
+pub fn agent_mode() -> bool {
+    storage::setting("editor_full")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
 pub fn editor_font() -> Option<String> {
     text("editor_font")
 }

@@ -17,11 +17,14 @@ export function inProject(cwd, project) {
 
 const short = (text) => text.replace(/\s+/g, ' ').trim().slice(0, 90)
 
+/** Sin lo que Tutti pone delante del primer mensaje a Codex y Copilot. */
+export const withoutPrompt = (text) => (/^(Formatos de lo que se guarda|El terminal ya está en la carpeta)/.test(text) && text.includes('\n\n---\n\n') ? text.slice(text.indexOf('\n\n---\n\n') + 7) : text)
+
 /** El texto que escribió el usuario, no lo que mete la herramienta (empieza por «<»). */
 function typed(content) {
   const parts = typeof content === 'string' ? [{ text: content }] : Array.isArray(content) ? content : []
   const found = parts.map((p) => p?.text?.trim?.() ?? '').find((text) => text && !text.startsWith('<'))
-  return found ? short(found) : ''
+  return found ? short(withoutPrompt(found)) : ''
 }
 
 async function claudeSession(file) {

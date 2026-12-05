@@ -47,6 +47,12 @@ pub fn show(ui: &mut Ui, source: &str, folder: &Path) {
         });
 }
 
+/// El Markdown dentro de otra cosa (un mensaje del chat): sin desplazamiento ni márgenes propios.
+pub fn inline(ui: &mut Ui, source: &str, folder: &Path) {
+    ui.data_mut(|d| d.insert_temp(folder_id(), folder.to_path_buf()));
+    ui.scope(|ui| document(ui, &[], source));
+}
+
 fn folder_id() -> Id {
     Id::unique("markdown-folder")
 }

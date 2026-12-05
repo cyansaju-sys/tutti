@@ -54,7 +54,7 @@ impl Section {
     }
 
     /// Texto del botón «+»; las instrucciones para agentes no añaden nada.
-    fn add_tip(self) -> Option<&'static str> {
+    pub fn add_tip(self) -> Option<&'static str> {
         match self {
             Section::Docs => Some(t("tutti.docsTip")),
             Section::Roadmap => Some(t("tutti.add.roadmap")),
@@ -300,16 +300,7 @@ impl TuttiView {
                 self.section(ui, s, rect, &mut opened);
             });
         }
-        if let Some(mut open) = self.choice.take() {
-            match choice::show(&ctx, &mut open, &mut self.picker) {
-                Some(choice::Pick::Form) => self.form = Some(Form::new(Section::Hooks)),
-                Some(choice::Pick::Send(idea)) => self.send(ask::hook(&project, &idea)),
-                Some(choice::Pick::Close) => {}
-                None => self.choice = Some(open),
-            }
-        }
-        self.dialogs(&ctx, &mut opened);
-        self.mcp.dialogs(&ctx);
+        self.popups(&ctx, &project, &mut opened);
         opened
     }
 
@@ -395,16 +386,7 @@ impl TuttiView {
         let (toggle, add) = header(ui, head, s, is_open, self.count(s), tip);
         if add {
             self.set_open(Some(s));
-            self.refresh();
-            match s {
-                Section::Docs => self.start_doc(),
-                Section::Roadmap => self.create_roadmap(opened),
-                Section::Specs => self.dialog = Some(Dialog::spec(String::new())),
-                Section::Mcp => self.mcp.add(),
-                Section::Hooks => self.choice = Some(choice::Choice::default()),
-                _ if forms::has_form(s) => self.form = Some(Form::new(s)),
-                _ => {}
-            }
+            self.create(s, opened);
         } else if toggle {
             self.set_open(if is_open { None } else { Some(s) });
         }
@@ -420,19 +402,89 @@ impl TuttiView {
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    match s {
-                        Section::Docs => self.docs_body(ui, opened),
-                        Section::Roadmap => self.roadmap_body(ui, opened),
-                        Section::Specs => self.specs_body(ui, opened),
-                        Section::Hooks => self.hooks_body(ui, opened),
-                        Section::Steering => self.steering_body(ui, opened),
-                        Section::Skills => self.skills_body(ui, opened),
-                        Section::Mcp => self.mcp.body(ui),
-                        Section::Agents => self.agents_body(ui, opened),
-                    }
-                    ui.add_space(8.0);
+                    self.body(ui, s, opened);
                 });
         });
+    }
+
+    /// Lo que hace el «+» de una sección.
+    fn create(&mut self, s: Section, opened: &mut Option<PathBuf>) {
+        self.refresh();
+        match s {
+            Section::Docs => self.start_doc(),
+            Section::Roadmap => self.create_roadmap(opened),
+            Section::Specs => self.dialog = Some(Dialog::spec(String::new())),
+            Section::Mcp => self.mcp.add(),
+            Section::Hooks => self.choice = Some(choice::Choice::default()),
+            _ if forms::has_form(s) => self.form = Some(Form::new(s)),
+            _ => {}
+        }
+    }
+
+    /// El «+» de la sección que se ve sola (en «Personalización»).
+    pub fn add(&mut self, s: Section, opened: &mut Option<PathBuf>) {
+        self.create(s, opened);
+    }
+
+    /// Una sola sección, sin acordeón; devuelve el archivo que se debe abrir en el editor.
+    pub fn only(&mut self, ui: &mut Ui, s: Section) -> Option<PathBuf> {
+        let project = self.project.clone()?;
+        let ctx = ui.ctx().clone();
+        // Sin tocar la que recuerda el apartado Tutti.
+        let before = self.open.replace(Some(s));
+        if self.loaded.is_none_or(|t| t.elapsed() > REFRESH) || before != Some(Some(s)) {
+            self.refresh();
+        }
+        ctx.request_repaint_after(REFRESH);
+        self.detect();
+        let mut opened = None;
+        if !tutti_dir(&project).exists() {
+            if dialog::button(ui, t("tutti.createDir"), Kind::Primary, true).clicked() {
+                if let Err(e) = ensure_dir(&project, "") {
+                    self.error(e);
+                }
+                self.refresh();
+            }
+        } else {
+            ScrollArea::vertical()
+                .id_salt(("tutti-only", s as u8))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    self.body(ui, s, &mut opened);
+                });
+        }
+        self.popups(&ctx, &project, &mut opened);
+        self.open = before;
+        opened
+    }
+
+    /// Los diálogos que abren las secciones.
+    fn popups(&mut self, ctx: &egui::Context, project: &Path, opened: &mut Option<PathBuf>) {
+        if let Some(mut open) = self.choice.take() {
+            match choice::show(ctx, &mut open, &mut self.picker) {
+                Some(choice::Pick::Form) => self.form = Some(Form::new(Section::Hooks)),
+                Some(choice::Pick::Send(idea)) => self.send(ask::hook(project, &idea)),
+                Some(choice::Pick::Close) => {}
+                None => self.choice = Some(open),
+            }
+        }
+        self.dialogs(ctx, opened);
+        self.mcp.dialogs(ctx);
+    }
+
+    fn body(&mut self, ui: &mut Ui, s: Section, opened: &mut Option<PathBuf>) {
+        match s {
+            Section::Docs => self.docs_body(ui, opened),
+            Section::Roadmap => self.roadmap_body(ui, opened),
+            Section::Specs => self.specs_body(ui, opened),
+            Section::Hooks => self.hooks_body(ui, opened),
+            Section::Steering => self.steering_body(ui, opened),
+            Section::Skills => self.skills_body(ui, opened),
+            Section::Mcp => self.mcp.body(ui),
+            Section::Agents => self.agents_body(ui, opened),
+        }
+        ui.add_space(8.0);
     }
 
     /// Título de la pestaña del formulario abierto, si lo hay.

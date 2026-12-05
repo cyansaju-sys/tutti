@@ -110,6 +110,34 @@ impl History {
         }
     }
 
+    /// Las sesiones del proyecto (Claude y Codex), sin las de `open`, en filas seguidas
+    /// y sin desplazamiento propio: para la columna de chats.
+    pub fn rows(&mut self, ui: &mut Ui, open: &[String], events: &mut Vec<Event>) {
+        let list = match &self.sessions {
+            None => return note(ui, t("us.reading")),
+            Some(Err(error)) => return note(ui, error),
+            Some(Ok(list)) => list.clone(),
+        };
+        let marks = self.marks.get_or_insert_with(Marks::load);
+        let mut past: Vec<&Session> = list
+            .iter()
+            .enumerate()
+            .filter(|(at, s)| !open.contains(&s.id) && (*at < 50 || marks.pinned(s)))
+            .map(|(_, s)| s)
+            .collect();
+        past.sort_by_key(|s| !marks.pinned(s));
+        let mut chosen = None;
+        let now = usage::now_ms();
+        for session in past {
+            if let Some(pick) = row(ui, session, marks, now, true) {
+                chosen = Some((pick, session.clone()));
+            }
+        }
+        if let Some((pick, session)) = chosen {
+            self.act(pick, session, events);
+        }
+    }
+
     pub fn show(&mut self, ui: &mut Ui, events: &mut Vec<Event>) {
         if self.project.is_none() {
             return note(ui, t("us.openProject"));
@@ -136,7 +164,7 @@ impl History {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for session in ordered {
-                    if let Some(pick) = row(ui, session, marks, now) {
+                    if let Some(pick) = row(ui, session, marks, now, false) {
                         chosen = Some((pick, session.clone()));
                     }
                 }
@@ -237,7 +265,8 @@ impl History {
     }
 }
 
-fn row(ui: &mut Ui, session: &Session, marks: &Marks, now: u64) -> Option<Pick> {
+/// Con `icon`, como en la columna de chats: el icono de conversación delante.
+fn row(ui: &mut Ui, session: &Session, marks: &Marks, now: u64, icon: bool) -> Option<Pick> {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
     let pinned = marks.pinned(session);
     let more = Rect::from_center_size(pos2(rect.right() - 14.0, rect.center().y), vec2(20.0, 20.0));
@@ -250,7 +279,18 @@ fn row(ui: &mut Ui, session: &Session, marks: &Marks, now: u64) -> Option<Pick> 
     }
     let y = rect.center().y;
     let mut x = rect.left() + 8.0;
-    if pinned {
+    if icon {
+        let color = if pinned { ACCENT.get() } else { MUTED.get() };
+        let at = Rect::from_center_size(pos2(rect.left() + 15.0, y), vec2(12.0, 12.0));
+        // El mismo que llevan las abiertas de ese agente.
+        let source = if session.command == "codex" {
+            egui::include_image!("../../../assets/menu/code.svg")
+        } else {
+            egui::include_image!("../../../assets/menu/chat.svg")
+        };
+        egui::Image::new(source).tint(color).paint_at(ui, at);
+        x = rect.left() + 29.0;
+    } else if pinned {
         ui.painter()
             .circle_filled(pos2(x + 2.0, y), 3.0, ACCENT.get());
         x += 12.0;

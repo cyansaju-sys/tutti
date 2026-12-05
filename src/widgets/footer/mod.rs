@@ -21,6 +21,7 @@ pub enum Action {
     Branches,
     Sync,
     Commits,
+    News,
 }
 
 /// Pie de la ventana: problemas, rama, sincronizar y commits a la izquierda; avisos a la derecha.
@@ -228,6 +229,10 @@ impl Footer {
             });
         match pick {
             Some(Pick::Clear) => self.notices.clear(),
+            Some(Pick::News) => {
+                Popup::close_id(ui.ctx(), Popup::default_response_id(&response));
+                action = Some(Action::News);
+            }
             Some(Pick::Silence) => self.silenced = !self.silenced,
             Some(Pick::Hide) => Popup::close_id(ui.ctx(), Popup::default_response_id(&response)),
             Some(Pick::Close(i)) if i < self.notices.len() => {

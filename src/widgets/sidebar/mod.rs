@@ -6,6 +6,7 @@ use eframe::egui::{
 use crate::functions::storage;
 use crate::i18n::t;
 use crate::ui::theme::{ACCENT, ACCENT_BG, BG, MUTED, TEXT};
+use crate::widgets::menu;
 
 const BAR_WIDTH: f32 = 52.0;
 const BUTTON: f32 = 36.0;
@@ -228,6 +229,58 @@ impl Sidebar {
         if dropped || !ui.input(|i| i.pointer.primary_down()) {
             self.dragged = None;
         }
+    }
+
+    /// En «Modo agentes» no hay columna de iconos: pestañas Archivos y Cambios (más el apartado
+    /// abierto) y un «+» para los demás. Tutti y Powers están en «Personalización».
+    pub fn hub_tabs(&mut self, ui: &mut Ui) {
+        let mut shown = vec![Tab::Files, Tab::Git];
+        if !shown.contains(&self.tab) {
+            shown.push(self.tab);
+        }
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for &tab in &shown {
+                let selected = self.tab == tab;
+                let color = if selected { TEXT.get() } else { MUTED.get() };
+                let image = Image::new(tab.icon())
+                    .tint(color)
+                    .fit_to_exact_size(vec2(14.0, 14.0));
+                let label = match tab {
+                    Tab::Files => t("hub.files"),
+                    Tab::Git => t("hub.changes"),
+                    other => other.title(),
+                };
+                let label = egui::RichText::new(label).size(12.0).color(color);
+                let button = egui::Button::image_and_text(image, label)
+                    .fill(if selected {
+                        ACCENT_BG.get()
+                    } else {
+                        egui::Color32::TRANSPARENT
+                    })
+                    .corner_radius(6.0);
+                if ui.add(button).clicked() {
+                    self.tab = tab;
+                }
+            }
+            let more = ui
+                .add(egui::Button::new(egui::RichText::new("+").color(MUTED.get())).frame(false))
+                .on_hover_text(t("hub.more"));
+            egui::Popup::menu(&more).show(|ui| {
+                ui.set_width(200.0);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let hidden = [Tab::Tutti, Tab::Powers];
+                for tab in self.order.clone() {
+                    if !shown.contains(&tab)
+                        && !hidden.contains(&tab)
+                        && menu::icon_item(ui, tab.icon(), tab.title()).clicked()
+                    {
+                        self.tab = tab;
+                    }
+                }
+            });
+        });
     }
 
     pub const fn bar_width() -> f32 {

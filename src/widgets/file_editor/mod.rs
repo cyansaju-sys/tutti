@@ -69,6 +69,8 @@ enum Content {
     },
     /// El grafo de commits: lo dibuja la aplicación.
     Graph,
+    /// Las novedades: igual, las dibuja la aplicación.
+    News,
     /// Lo que no se puede editar, con el motivo.
     Unsupported(String),
     Image,
@@ -224,7 +226,10 @@ impl Doc {
     }
 
     fn is_virtual(&self) -> bool {
-        matches!(self.content, Content::Diff { .. } | Content::Graph)
+        matches!(
+            self.content,
+            Content::Diff { .. } | Content::Graph | Content::News
+        )
     }
 
     fn file_name(&self) -> String {
@@ -285,6 +290,8 @@ pub struct Shown {
     pub extra_closed: bool,
     /// Delante está el grafo de commits: hay que dibujarlo en el resto del espacio.
     pub graph_active: bool,
+    /// Delante están las novedades: igual.
+    pub news_active: bool,
 }
 
 impl FileEditor {
@@ -671,6 +678,12 @@ impl FileEditor {
         self.open_virtual(Doc::virtual_tab(path, "Commits".into(), Content::Graph));
     }
 
+    pub fn open_news(&mut self) {
+        let path = PathBuf::from("news:changelog");
+        let title = t("dlg.news").to_owned();
+        self.open_virtual(Doc::virtual_tab(path, title, Content::News));
+    }
+
     /// El archivo de texto que se está viendo.
     pub fn text_path(&self) -> Option<&Path> {
         let doc = self.docs.get(self.active)?;
@@ -790,6 +803,10 @@ impl FileEditor {
         let doc = &mut self.docs[self.active];
         if matches!(doc.content, Content::Graph) {
             shown.graph_active = true;
+            return shown;
+        }
+        if matches!(doc.content, Content::News) {
+            shown.news_active = true;
             return shown;
         }
         Self::crumbs(ui, doc, root);

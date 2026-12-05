@@ -40,6 +40,11 @@ fn texts(english: bool) -> &'static Texts {
         .get_or_init(|| serde_json::from_str(if english { EN } else { ES }).unwrap_or_default())
 }
 
+/// Si se está pintando en inglés.
+pub fn english() -> bool {
+    ENGLISH.load(Ordering::Relaxed)
+}
+
 /// El texto de una clave en el idioma en uso.
 pub fn t(key: &str) -> &'static str {
     texts(ENGLISH.load(Ordering::Relaxed))

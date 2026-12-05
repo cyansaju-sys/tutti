@@ -5,12 +5,12 @@ mod editor;
 mod shortcuts;
 mod theme_picker;
 
-use eframe::egui::{self, Image, Rect, RectAlign, Sense, Ui, vec2};
+use eframe::egui::{self, Align2, FontId, Image, Rect, RectAlign, Sense, Ui, pos2, vec2};
 
 use crate::functions::{appearance, prefs};
 use crate::i18n::{self, Pref, t, tv};
 use crate::ui::dialog::{self, Kind};
-use crate::ui::theme::{self, ACCENT, ACCENT_BG, DANGER, MUTED};
+use crate::ui::theme::{self, ACCENT, ACCENT_BG, DANGER, MUTED, TEXT};
 use crate::ui::{icons, input};
 use crate::widgets::menu;
 
@@ -107,6 +107,39 @@ impl Settings {
         };
         egui::Popup::menu(&response)
             .align(align)
+            .gap(8.0)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .info(egui::UiStackInfo::new(egui::UiKind::Menu))
+            .show(|ui| {
+                ui.set_width(230.0);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                self.items(ui);
+            });
+    }
+
+    /// La fila «Configuración» de la columna de chats, con el mismo menú que el engranaje.
+    pub fn row(&mut self, ui: &mut Ui) {
+        let (rect, response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
+        let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
+        let hot = open || response.hovered();
+        if hot {
+            ui.painter().rect_filled(rect, 6.0, ACCENT_BG.get());
+        }
+        let color = if hot { TEXT.get() } else { MUTED.get() };
+        let at = pos2(rect.left() + 15.0, rect.center().y);
+        Image::new(egui::include_image!("../../../assets/menu/settings.svg"))
+            .tint(color)
+            .paint_at(ui, Rect::from_center_size(at, vec2(14.0, 14.0)));
+        ui.painter().text(
+            pos2(rect.left() + 29.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            t("settings.title"),
+            FontId::proportional(12.0),
+            color,
+        );
+        egui::Popup::menu(&response)
+            .align(RectAlign::RIGHT_END)
             .gap(8.0)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .info(egui::UiStackInfo::new(egui::UiKind::Menu))

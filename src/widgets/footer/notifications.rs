@@ -24,6 +24,8 @@ pub enum Pick {
     /// «No molestar»: los avisos nuevos no saltan sobre la campana.
     Silence,
     Hide,
+    /// Abrir las novedades de la versión.
+    News,
     Close(usize),
 }
 
@@ -106,6 +108,9 @@ fn header(ui: &mut Ui, empty: bool, silenced: bool) -> Option<Pick> {
     if button(ui, "notif-silence", tip, silenced, silence_icon) {
         pick = Some(Pick::Silence);
     }
+    if button(ui, "notif-news", t("notif.news"), false, news_icon) {
+        pick = Some(Pick::News);
+    }
     if !empty && button(ui, "notif-clear", t("notif.clear"), false, clear_icon) {
         pick = Some(Pick::Clear);
     }
@@ -185,6 +190,18 @@ fn chevron_icon(ui: &Ui, c: Pos2, stroke: Stroke) {
         ],
         stroke,
     ));
+}
+
+/// Un destello de cuatro puntas («novedades»).
+fn news_icon(ui: &Ui, c: Pos2, stroke: Stroke) {
+    let points = (0..8)
+        .map(|i| {
+            let angle = std::f32::consts::FRAC_PI_4 * i as f32;
+            let radius = if i % 2 == 0 { 6.0 } else { 2.0 };
+            c + radius * vec2(angle.cos(), angle.sin())
+        })
+        .collect();
+    ui.painter().add(Shape::closed_line(points, stroke));
 }
 
 /// Una campana tachada.

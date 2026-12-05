@@ -1,4 +1,5 @@
 pub mod agents;
+pub mod chat;
 pub mod copilot;
 pub mod file_editor;
 pub mod file_tree;
@@ -6,6 +7,7 @@ pub mod footer;
 pub mod git;
 pub mod markdown;
 pub mod menu;
+pub mod news;
 pub mod panes;
 pub mod powers;
 pub mod quick_open;

@@ -1,7 +1,7 @@
 //! El apartado «Consumo e historial de IA»: por agente, las barras de sus límites o los tokens de
 //! la sesión y, debajo, las sesiones del proyecto. Cada sección se pliega.
 
-mod history;
+pub mod history;
 
 use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};

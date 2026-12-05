@@ -4,6 +4,7 @@ use eframe::egui::{
 };
 
 use crate::functions::agent_ref;
+use crate::functions::chat::{Agent, Chat};
 use crate::functions::cli;
 use crate::functions::copilot::Copilot;
 use crate::functions::history::Session as AgentSession;
@@ -12,12 +13,14 @@ use crate::functions::orchestra::{Hub, View};
 use crate::functions::problems::{self, Problem};
 use crate::functions::session::{self, Session};
 use crate::functions::tutti::hook_run;
+use crate::functions::update::Updater;
 use crate::i18n::{t, tv};
 use crate::ui::dialog::{self, Answer, Confirm, Kind};
 use crate::ui::keys;
 use crate::ui::theme;
 use crate::ui::theme::{BG, PANEL, SURFACE, TERMINAL, TEXT};
 use crate::widgets::agents::{self, AgentsPanel, picker as agent_picker};
+use crate::widgets::chat::{self as chat_view, ChatPanel};
 use crate::widgets::copilot as copilot_view;
 use crate::widgets::file_editor::{FileEditor, GhostAnswer};
 use crate::widgets::file_tree::{Action as TreeAction, FileTree, TreeEvent};
@@ -25,6 +28,7 @@ use crate::widgets::footer::{self, Footer};
 use crate::widgets::git::graph::Graph;
 use crate::widgets::git::picker::Picker;
 use crate::widgets::git::{self as git_view, Event, Git};
+use crate::widgets::news;
 use crate::widgets::panes::Panes;
 use crate::widgets::powers::PowersPanel;
 use crate::widgets::quick_open::{self, QuickOpen};
@@ -39,6 +43,10 @@ use crate::widgets::usage::{self as usage_view, UsagePanel};
 use crate::widgets::welcome::{self, Welcome};
 
 /// Una zona de la ventana como «tarjeta»: fondo propio, borde fino y esquinas redondeadas.
+/// La columna de sesiones del «Modo agentes» y el ancho de ventana desde el que cabe.
+const SESSIONS: f32 = 210.0;
+const SESSIONS_FITS: f32 = 480.0;
+
 fn card(ui: &mut Ui, fill: Color32, add: impl FnOnce(&mut Ui)) {
     Frame::NONE
         .fill(fill)
@@ -101,6 +109,19 @@ pub struct App {
     problems: Vec<Problem>,
     /// Servidores de lenguaje del proyecto.
     lsp: Lsp,
+    /// El «Modo agentes»: si está puesto, la conversación y su panel.
+    agent_mode: bool,
+    chat: Chat,
+    chat_panel: ChatPanel,
+    chat_toolbar: chat_view::toolbar::Toolbar,
+    /// Dónde está el chat: ahí aparece la barrita mientras no se mueva.
+    chat_home: Rect,
+    /// El apartado de «Personalización» que está abierto.
+    customize: Option<chat_view::customize::Item>,
+    /// La columna de chats cabe y se está viendo.
+    sessions_shown: bool,
+    /// Cómo estaba la barra lateral antes de entrar en «Modo agentes».
+    before_agents: Option<(Tab, bool)>,
     /// Sugerencias de GitHub Copilot y si su diálogo está abierto.
     copilot: Copilot,
     copilot_dialog: bool,
@@ -117,6 +138,10 @@ pub struct App {
     panes: Panes,
     /// Lo que se ve en el centro sin nada abierto.
     welcome: Welcome,
+    updater: Updater,
+    /// La versión desde la que se actualizó, hasta abrir las novedades.
+    updated_from: Option<String>,
+    news_since: Option<String>,
     powers: PowersPanel,
     usage: UsagePanel,
     /// Reparto de tareas entre agentes (servidor MCP «tutti»); `None` si está desactivado.
@@ -176,6 +201,14 @@ impl Default for App {
             git_changes: 0,
             problems: Vec::new(),
             lsp: Lsp::default(),
+            agent_mode: crate::functions::prefs::agent_mode(),
+            chat: Chat::default(),
+            chat_panel: ChatPanel::default(),
+            chat_toolbar: chat_view::toolbar::Toolbar::default(),
+            chat_home: Rect::NOTHING,
+            customize: None,
+            before_agents: None,
+            sessions_shown: false,
             copilot: Copilot::default(),
             copilot_dialog: false,
             form_tab: false,
@@ -186,6 +219,9 @@ impl Default for App {
             agents: AgentsPanel::default(),
             panes: Panes::default(),
             welcome: Welcome::default(),
+            updater: Updater::default(),
+            updated_from: None,
+            news_since: None,
             powers: PowersPanel::default(),
             usage: UsagePanel::default(),
             hub: None,
@@ -205,6 +241,9 @@ impl App {
         let wake = ctx.clone();
         app.hub = Hub::start(move || wake.request_repaint());
         app.panes.set_hub(app.hub.clone());
+        app.updated_from = crate::functions::changelog::startup();
+        let wake = ctx.clone();
+        app.updater = Updater::start(std::sync::Arc::new(move || wake.request_repaint()));
         let wake = ctx.clone();
         app.hooks = Some(hook_run::Watcher::start(move || wake.request_repaint()));
         app
@@ -402,6 +441,145 @@ impl App {
         self.editor.set_problems(&self.problems);
     }
 
+    /// El chat solo se ve en «Modo agentes» y con un proyecto abierto.
+    fn chatting(&self) -> bool {
+        self.chat_project().is_some()
+    }
+
+    fn chat_project(&self) -> Option<std::path::PathBuf> {
+        let root = self.tree.root().filter(|_| self.agent_mode)?;
+        Some(root.to_path_buf())
+    }
+
+    /// Atiende lo que llega del agente y lo que se pide desde sus paneles.
+    fn chat_step(&mut self, ctx: &egui::Context) {
+        let wake: Wake = {
+            let ctx = ctx.clone();
+            std::sync::Arc::new(move || ctx.request_repaint())
+        };
+        self.chat.sync(self.tree.root(), &wake);
+        if self.chat.take_touched() {
+            self.editor.reload_clean();
+            self.git.invalidate();
+        }
+        for event in self.chat_panel.take_events() {
+            match event {
+                chat_view::Event::OpenFile(file) => {
+                    let file = self.cwd().join(file);
+                    self.open_file(file);
+                }
+                chat_view::Event::Resume { session, title } => {
+                    self.resume(ctx, &session, &title);
+                }
+                chat_view::Event::Error(text) => self.footer.notify(true, text),
+                chat_view::Event::Customize(item) => self.customize = Some(item),
+            }
+        }
+    }
+
+    /// Al entrar en «Modo agentes» la barra lateral se abre en Archivos; al salir, vuelve como estaba.
+    fn agent_sidebar(&mut self) {
+        if self.agent_mode {
+            if self.before_agents.is_none() {
+                self.before_agents = Some((self.sidebar.tab, self.sidebar.open));
+                self.sidebar.tab = Tab::Files;
+                self.sidebar.open = true;
+            }
+        } else if let Some((tab, open)) = self.before_agents.take() {
+            self.sidebar.tab = tab;
+            self.sidebar.open = open;
+        }
+    }
+
+    /// El diálogo «Personalizaciones del agente».
+    fn customize_dialog(&mut self, ctx: &egui::Context) {
+        let Some(project) = self.chat_project() else {
+            self.customize = None;
+            return;
+        };
+        let Some(mut item) = self.customize else {
+            return;
+        };
+        let panels = chat_view::customize::Panels {
+            tutti: &mut self.tutti,
+            powers: &mut self.powers,
+            agents: &mut self.agents,
+            can_run: self.hub.is_some(),
+        };
+        let shown = chat_view::customize::show(ctx, &mut item, &project, panels);
+        self.customize = (!shown.close).then_some(item);
+        if let Some(file) = shown.open {
+            self.open_file(file);
+        }
+    }
+
+    /// La barrita flotante del «Modo agentes», que se mueve dentro de `area`.
+    fn toolbar(&mut self, ctx: &egui::Context, area: Rect) {
+        if !self.chatting() {
+            return;
+        }
+        use chat_view::toolbar::{State, Tool};
+        let open = self.sidebar.open;
+        let state = State {
+            files: open && self.sidebar.tab == Tab::Files,
+            changes: open && self.sidebar.tab == Tab::Git,
+            terminal: self.terminals.open,
+        };
+        match self.chat_toolbar.show(ctx, area, self.chat_home, state) {
+            // Un solo panel lateral: otro clic lo cierra.
+            Some(tool @ (Tool::Files | Tool::Changes)) => {
+                let (tab, on) = if tool == Tool::Files {
+                    (Tab::Files, state.files)
+                } else {
+                    (Tab::Git, state.changes)
+                };
+                self.sidebar.tab = tab;
+                self.sidebar.open = !on;
+            }
+            Some(Tool::Terminal) => {
+                let cwd = self.cwd();
+                self.terminals.toggle(ctx, &cwd);
+            }
+            None => {}
+        }
+    }
+
+    /// La tarjeta del chat.
+    fn chat_card(&mut self, ui: &mut Ui, project: &std::path::Path) {
+        let area = ui.max_rect();
+        let branch = self.git.status().map(|s| s.branch.clone());
+        let place = chat_view::Place {
+            project,
+            branch: branch.as_deref(),
+            compact: !self.sessions_shown,
+        };
+        card(ui, SURFACE.get(), |ui| {
+            self.chat_panel.show(ui, &mut self.chat, &place);
+        });
+        self.chat_home = area;
+    }
+
+    /// El chat a la izquierda del resto del centro, si hay algo que poner al lado.
+    fn chat_column(&mut self, ui: &mut Ui, project: &std::path::Path, alone: bool) {
+        if alone {
+            egui::CentralPanel::default()
+                .frame(Frame::NONE)
+                .show(ui, |ui| {
+                    self.chat_card(ui, project);
+                });
+            return;
+        }
+        let width = ui.available_width();
+        egui::Panel::left("chat-column")
+            .resizable(true)
+            .default_size(width / 2.0)
+            .min_size(SPLIT_MIN.min(width / 2.0))
+            .max_size((width - SPLIT_MIN).max(width / 2.0))
+            .show_separator_line(false)
+            .frame(gap(0, SPLIT_GAP, 0, 0))
+            .show(ui, |ui| self.chat_card(ui, project));
+    }
+
     /// Lleva a Copilot lo que se escribe y al editor lo que propone; y su diálogo.
     fn copilot_step(&mut self, ctx: &egui::Context) {
         let wake: Wake = {
@@ -500,6 +678,11 @@ impl App {
             self.tree.ui(ui, TreeAction::ALL);
             return;
         };
+        // En «Modo agentes» los roles están en «Personalización».
+        if self.chatting() {
+            self.tree.ui(ui, TreeAction::ALL);
+            return;
+        }
         let area = ui.available_rect_before_wrap();
         // Con el árbol plegado, los roles suben bajo su cabecera y usan el resto, como en git.
         let height = match self.tree.folded_height() {
@@ -520,6 +703,15 @@ impl App {
 
     /// Abre en un panel de agente una sesión del historial, en la carpeta donde se hizo.
     fn resume(&mut self, ctx: &egui::Context, session: &AgentSession, title: &str) {
+        if self.chatting() {
+            let agent = if session.command == "codex" {
+                Agent::Codex
+            } else {
+                Agent::Claude
+            };
+            self.chat.resume(agent, &session.id, &session.file);
+            return;
+        }
         let found = crate::functions::agents::detect()
             .into_iter()
             .find(|a| a.command == session.command);
@@ -598,6 +790,19 @@ impl App {
                 self.terminals.toggle(ctx, &cwd);
             }
             Action::CloseTerminals => self.terminals.close_all(),
+            Action::AgentMode if self.tree.root().is_none() => {
+                self.footer
+                    .notify(true, t("store.openProjectFirst").to_owned());
+            }
+            Action::Update => {
+                if let Some(offer) = &self.updater.offer {
+                    ctx.open_url(egui::OpenUrl::new_tab(offer.page.clone()));
+                }
+            }
+            Action::AgentMode => {
+                self.agent_mode = !self.agent_mode;
+                crate::functions::prefs::set("editor_full", self.agent_mode);
+            }
         }
     }
 
@@ -615,11 +820,18 @@ impl App {
                 self.footer
                     .notify(true, t("store.openProjectFirst").to_owned());
             }
+            welcome::Event::News => self.open_news(None),
             welcome::Event::MoreAgents => {
                 self.sidebar.tab = Tab::Agents;
                 self.sidebar.open = true;
             }
         }
+    }
+
+    /// Abre la pestaña de novedades; `since` es la versión desde la que se actualizó.
+    fn open_news(&mut self, since: Option<String>) {
+        self.news_since = since;
+        self.editor.open_news();
     }
 
     /// Los agentes a la izquierda y el editor a la derecha, cada uno en su tarjeta y con el reparto
@@ -648,9 +860,44 @@ impl App {
             });
     }
 
+    /// El centro: los agentes en terminal, el editor o la bienvenida.
+    fn center(&mut self, ui: &mut Ui, title: Option<&str>, opened: bool) {
+        // Con un agente y algo abierto, si cabe, se reparten el centro.
+        if self.panes.any()
+            && (!self.editor.is_empty() || title.is_some())
+            && ui.available_width() >= 2.0 * SPLIT_MIN
+        {
+            self.split_center(ui, title);
+            return;
+        }
+        if opened {
+            self.panes.show_files();
+        }
+        card(ui, SURFACE.get(), |ui| {
+            let files = self.editor.has_tab() || title.is_some();
+            if self.panes.any() {
+                self.panes.tabs(ui, files);
+            }
+            if self.panes.showing() {
+                let cwd = self.cwd();
+                self.panes.grid(ui, &cwd, files);
+                return;
+            }
+            if !self.panes.any() && self.editor.is_empty() && title.is_none() {
+                if let Some(event) = self.welcome.show(ui, self.tree.root()) {
+                    self.welcome_event(ui.ctx(), event);
+                }
+                return;
+            }
+            self.editor_area(ui, title);
+        });
+    }
+
     fn editor_area(&mut self, ui: &mut Ui, title: Option<&str>) {
         // Con el teclado en una terminal o en un agente, los atajos son suyos.
-        let shortcuts = !self.terminals.has_focus(ui.ctx()) && !self.panes.has_focus(ui.ctx());
+        let shortcuts = !self.terminals.has_focus(ui.ctx())
+            && !self.panes.has_focus(ui.ctx())
+            && !self.chat_panel.has_focus(ui.ctx());
         let shown = self.editor.ui(ui, self.tree.root(), title, shortcuts);
         if shown.extra_closed {
             self.tutti.cancel_form();
@@ -660,12 +907,23 @@ impl App {
             self.editor.open(file);
         } else if shown.graph_active {
             self.graph.show(ui, &mut self.git);
+        } else if shown.news_active {
+            news::show(ui, self.news_since.as_deref());
         }
     }
 
     /// Escribe en el agente activo las referencias a esos archivos.
     fn send_files(&mut self, paths: &[std::path::PathBuf]) {
         let root = self.cwd();
+        if self.chatting() {
+            let command = self.chat.conversation.agent.command();
+            let refs: Vec<String> = paths
+                .iter()
+                .map(|p| agent_ref::reference(command, &root, p))
+                .collect();
+            self.chat_panel.insert(&self.chat, &(refs.join(" ") + " "));
+            return;
+        }
         let sent = self.panes.current_command().map(|command| {
             let refs: Vec<String> = paths
                 .iter()
@@ -682,6 +940,12 @@ impl App {
             return;
         };
         let root = self.cwd();
+        if self.chatting() {
+            let command = self.chat.conversation.agent.command();
+            let text = agent_ref::selection(command, &root, &path, lines, &code);
+            self.chat_panel.insert(&self.chat, &text);
+            return;
+        }
         let text = self
             .panes
             .current_command()
@@ -869,6 +1133,8 @@ impl App {
             text_file: self.editor.text_path().is_some(),
             unsaved: self.editor.dirty(),
             terminals: self.terminals.any(),
+            agent_mode: self.agent_mode,
+            update: self.updater.offer.as_ref(),
         };
         if let Some(action) = titlebar::show(ui, &state) {
             self.title_action(ui.ctx(), action);
@@ -876,6 +1142,11 @@ impl App {
 
         self.panes.sync();
         self.sync_session();
+        self.updater.poll();
+        // Tras actualizar, las novedades: después de reabrir los archivos, para quedar delante.
+        if let Some(since) = self.updated_from.take() {
+            self.open_news(Some(since));
+        }
         self.refresh_git(ui.ctx());
         self.refresh_problems(ui.ctx());
 
@@ -896,6 +1167,7 @@ impl App {
             Some(footer::Action::Branches) => self.git.push(Event::ShowBranches),
             Some(footer::Action::Sync) => self.git.sync(ui.ctx()),
             Some(footer::Action::Commits) => self.git.push(Event::ShowCommits),
+            Some(footer::Action::News) => self.open_news(None),
             None => {}
         }
 
@@ -903,13 +1175,23 @@ impl App {
         let mut tree_event = None;
         // Cerrada solo quedan los iconos; usa otro id para conservar el ancho que tenía abierta.
         let base = Sidebar::bar_width() + 8.0;
-        let right = self.settings.right;
+        // En «Modo agentes» la barra va a la derecha y a la izquierda quedan las sesiones.
+        self.agent_sidebar();
+        let chatting = self.chatting();
+        let right = self.settings.right || chatting;
         let side = if right {
             egui::Panel::right
         } else {
             egui::Panel::left
         };
-        let panel = if self.sidebar.open {
+        // En «Modo agentes» no hay columna de iconos: cerrada, no se ve nada.
+        let panel = if chatting {
+            side("sidebar-agents")
+                .resizable(true)
+                .default_size(260.0)
+                .min_size(180.0)
+                .max_size((ui.available_width() * 0.4).max(180.0))
+        } else if self.sidebar.open {
             side("sidebar")
                 .resizable(true)
                 .default_size(base + 260.0)
@@ -918,27 +1200,31 @@ impl App {
         } else {
             side("sidebar-closed").resizable(false).exact_size(base)
         };
-        panel
-            .show_separator_line(false)
-            .frame(if right {
-                gap(2, 4, 0, 4)
-            } else {
-                gap(4, 2, 0, 4)
-            })
-            .show(ui, |ui| {
+        let panel = panel.show_separator_line(false).frame(if right {
+            gap(2, 4, 0, 4)
+        } else {
+            gap(4, 2, 0, 4)
+        });
+        if !chatting || self.sidebar.open {
+            panel.show(ui, |ui| {
                 card(ui, PANEL.get(), |ui| {
                     let rect = ui.max_rect();
-                    let size = vec2(Sidebar::bar_width(), rect.height());
+                    let size = vec2(
+                        if chatting { 0.0 } else { Sidebar::bar_width() },
+                        rect.height(),
+                    );
                     let left = if right {
                         rect.right() - size.x
                     } else {
                         rect.left()
                     };
                     let bar = Rect::from_min_size(pos2(left, rect.top()), size);
-                    ui.scope_builder(UiBuilder::new().max_rect(bar), |ui| {
-                        let settings = &mut self.settings;
-                        self.sidebar.bar(ui, |ui| settings.gear(ui));
-                    });
+                    if !chatting {
+                        ui.scope_builder(UiBuilder::new().max_rect(bar), |ui| {
+                            let settings = &mut self.settings;
+                            self.sidebar.bar(ui, |ui| settings.gear(ui));
+                        });
+                    }
                     if self.sidebar.open {
                         let section = if right {
                             Rect::from_min_max(rect.min, pos2(bar.left(), rect.bottom()))
@@ -948,31 +1234,43 @@ impl App {
                         ui.scope_builder(UiBuilder::new().max_rect(section), |ui| {
                             let tab = self.sidebar.tab;
                             ui.spacing_mut().item_spacing.y = 0.0;
-                            ui.add_space(12.0);
-                            ui.horizontal(|ui| {
-                                ui.add_space(14.0);
-                                ui.label(
-                                    egui::RichText::new(tab.title())
-                                        .size(15.0)
-                                        .strong()
-                                        .color(TEXT.get()),
-                                );
-                                if tab == Tab::Powers {
-                                    let layout = egui::Layout::right_to_left(egui::Align::Center);
-                                    ui.with_layout(layout, |ui| {
-                                        ui.add_space(10.0);
-                                        let source = egui::include_image!("../assets/menu/add.svg");
-                                        let image = egui::Image::new(source)
-                                            .tint(crate::ui::theme::MUTED.get())
-                                            .fit_to_exact_size(vec2(16.0, 16.0));
-                                        let button = egui::Button::image(image).frame(false);
-                                        if ui.add(button).on_hover_text(t("powers.add")).clicked() {
-                                            self.powers.add();
-                                        }
-                                    });
-                                }
-                            });
-                            ui.add_space(10.0);
+                            if chatting {
+                                ui.add_space(8.0);
+                                self.sidebar.hub_tabs(ui);
+                                ui.add_space(8.0);
+                            } else {
+                                ui.add_space(12.0);
+                                ui.horizontal(|ui| {
+                                    ui.add_space(14.0);
+                                    ui.label(
+                                        egui::RichText::new(tab.title())
+                                            .size(15.0)
+                                            .strong()
+                                            .color(TEXT.get()),
+                                    );
+                                    if tab == Tab::Powers {
+                                        let layout =
+                                            egui::Layout::right_to_left(egui::Align::Center);
+                                        ui.with_layout(layout, |ui| {
+                                            ui.add_space(10.0);
+                                            let source =
+                                                egui::include_image!("../assets/menu/add.svg");
+                                            let image = egui::Image::new(source)
+                                                .tint(crate::ui::theme::MUTED.get())
+                                                .fit_to_exact_size(vec2(16.0, 16.0));
+                                            let button = egui::Button::image(image).frame(false);
+                                            if ui
+                                                .add(button)
+                                                .on_hover_text(t("powers.add"))
+                                                .clicked()
+                                            {
+                                                self.powers.add();
+                                            }
+                                        });
+                                    }
+                                });
+                                ui.add_space(10.0);
+                            }
                             if tab == Tab::Files {
                                 self.explorer(ui);
                             } else if tab == Tab::Search {
@@ -1004,6 +1302,7 @@ impl App {
                     }
                 });
             });
+        }
         if let Some(file) = tree_event {
             self.open_file(file);
         }
@@ -1084,6 +1383,29 @@ impl App {
         self.tree.dialogs(ui.ctx());
         self.tree_events(ui.ctx());
 
+        // La columna de chats va a toda la altura, también junto a la terminal.
+        self.sessions_shown = self.chatting() && ui.available_width() >= SESSIONS_FITS;
+        if let Some(project) = self.chat_project()
+            && self.sessions_shown
+        {
+            egui::Panel::left("chat-sessions")
+                .resizable(true)
+                .default_size(SESSIONS.min(ui.available_width() * 0.35))
+                .size_range(140.0..=(ui.available_width() * 0.5).clamp(140.0, 420.0))
+                .show_separator_line(false)
+                .frame(gap(4, 2, 0, 4))
+                .show(ui, |ui| {
+                    card(ui, SURFACE.get(), |ui| {
+                        let settings = &mut self.settings;
+                        self.chat_panel
+                            .sessions(ui, &mut self.chat, &project, |ui| settings.row(ui));
+                    });
+                });
+        }
+
+        // Lo que queda entre las barras laterales: por ahí se mueve la barrita flotante.
+        let middle = ui.available_rect_before_wrap();
+
         if self.terminals.open {
             let cwd = self.cwd();
             let height = ui.available_height();
@@ -1129,35 +1451,14 @@ impl App {
                 }
                 self.form_tab = title.is_some();
                 let opened = self.editor.take_opened();
-                // Con un agente y algo abierto, si cabe, se reparten el centro.
-                if self.panes.any()
-                    && (!self.editor.is_empty() || title.is_some())
-                    && ui.available_width() >= 2.0 * SPLIT_MIN
-                {
-                    self.split_center(ui, title);
-                    return;
-                }
-                if opened {
-                    self.panes.show_files();
-                }
-                card(ui, SURFACE.get(), |ui| {
-                    let files = self.editor.has_tab() || title.is_some();
-                    if self.panes.any() {
-                        self.panes.tabs(ui, files);
-                    }
-                    if self.panes.showing() {
-                        let cwd = self.cwd();
-                        self.panes.grid(ui, &cwd, files);
+                if let Some(project) = self.chat_project() {
+                    let alone = !self.panes.any() && self.editor.is_empty() && title.is_none();
+                    self.chat_column(ui, &project, alone);
+                    if alone {
                         return;
                     }
-                    if !self.panes.any() && self.editor.is_empty() && title.is_none() {
-                        if let Some(event) = self.welcome.show(ui, self.tree.root()) {
-                            self.welcome_event(ui.ctx(), event);
-                        }
-                        return;
-                    }
-                    self.editor_area(ui, title);
-                });
+                }
+                self.center(ui, title, opened);
             });
         if let Some(picker) = &mut self.picker
             && !picker.show(ui.ctx(), &mut self.git)
@@ -1186,6 +1487,9 @@ impl App {
         self.pick_agent(ui.ctx());
         self.discard_dialog(ui.ctx());
         self.settings.dialogs(ui.ctx());
+        self.toolbar(ui.ctx(), middle);
+        self.customize_dialog(ui.ctx());
+        self.chat_step(ui.ctx());
         self.copilot_step(ui.ctx());
         self.git_events(ui.ctx());
         resize::handles(ui);

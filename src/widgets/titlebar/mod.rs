@@ -5,8 +5,8 @@ use eframe::egui::{
     StrokeKind, UiBuilder, ViewportCommand, pos2, vec2,
 };
 
-use crate::functions::storage;
-use crate::i18n::t;
+use crate::functions::{storage, update};
+use crate::i18n::{t, tv};
 use crate::ui::keys;
 use crate::ui::theme::{self, BG, DANGER, MUTED, TEXT, overlay};
 use crate::widgets::menu;
@@ -28,6 +28,9 @@ pub enum Action {
     NewTerminal,
     OpenTerminal,
     CloseTerminals,
+    AgentMode,
+    /// El botón de la versión nueva.
+    Update,
 }
 
 /// Lo que los menús necesitan saber para enseñar cada opción.
@@ -38,6 +41,8 @@ pub struct State<'a> {
     pub text_file: bool,
     pub unsaved: bool,
     pub terminals: bool,
+    pub agent_mode: bool,
+    pub update: Option<&'a update::Offer>,
 }
 
 #[derive(Clone, Copy)]
@@ -86,7 +91,10 @@ pub fn show(ui: &mut egui::Ui, state: &State) -> Option<Action> {
         );
     }
 
-    let action = left(ui, &ctx, bar, state);
+    let mut action = left(ui, &ctx, bar, state);
+    if update_button(ui, bar, state) {
+        action = Some(Action::Update);
+    }
     controls(ui, &ctx, bar, maximized);
     action
 }
@@ -106,6 +114,17 @@ fn left(ui: &mut egui::Ui, ctx: &egui::Context, bar: Rect, state: &State) -> Opt
     row.spacing_mut().item_spacing.x = 1.0;
     row.spacing_mut().button_padding = vec2(6.0, 2.0);
 
+    let color = if state.agent_mode {
+        theme::ACCENT.get()
+    } else {
+        MUTED.get()
+    };
+    let mode = egui::RichText::new(t("ed.fullWidth.t"))
+        .size(12.0)
+        .color(color);
+    if row.selectable_label(state.agent_mode, mode).clicked() {
+        action = Some(Action::AgentMode);
+    }
     menu::dropdown(&mut row, t("title.file.file"), 260.0, |ui| {
         file_menu(ui, ctx, state, &mut action);
     });
@@ -228,6 +247,30 @@ fn file_menu(ui: &mut egui::Ui, ctx: &egui::Context, state: &State, action: &mut
     if menu::item(ui, t("title.file.exit"), Some(&keys::label("quit")), true).clicked() {
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }
+}
+
+/// A la izquierda de los controles de ventana: solo aparece cuando hay una versión nueva. Devuelve
+/// `true` si se pulsa.
+fn update_button(ui: &mut egui::Ui, bar: Rect, state: &State) -> bool {
+    let Some(offer) = state.update else {
+        return false;
+    };
+    let label = tv("title.newVersion", &[("v", &offer.version)]);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label, FontId::proportional(11.0), BG.get());
+    // Tras los tres controles de ventana.
+    let right = bar.right() - 4.0 - 3.0 * (BUTTON_SIZE.x + 2.0) - 6.0;
+    let size = vec2(galley.size().x + 24.0, 24.0);
+    let rect = Rect::from_min_size(pos2(right - size.x, bar.center().y - 12.0), size);
+    let response = ui.interact(rect, Id::unique("titlebar-update"), Sense::click());
+    ui.painter().rect_filled(rect, 12.0, theme::ACCENT.get());
+    if response.hovered() {
+        ui.painter().rect_filled(rect, 12.0, overlay(26));
+    }
+    let at = rect.center() - galley.size() / 2.0;
+    ui.painter().galley(at, galley, BG.get());
+    response.on_hover_text(t("title.updateOpen")).clicked()
 }
 
 /// Minimizar, maximizar/restaurar y cerrar.

@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align2, FontId, Rect, Response, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui,
-    UiBuilder, WidgetInfo, pos2, vec2,
+    self, Align2, FontId, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind,
+    Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 
 use crate::functions::agents::{self, Agent};
@@ -15,6 +15,7 @@ use crate::i18n::{t, tv};
 use crate::ui::theme::{ACCENT, ACCENT_BG, LINE, MUTED, PANEL, SURFACE, TEXT, overlay};
 use crate::ui::{icons, tab};
 use crate::widgets::agents::icon;
+use crate::widgets::news;
 
 const LOGO_SVG: &str = include_str!("../../../assets/logo.svg");
 const WIDTH: f32 = 600.0;
@@ -35,6 +36,7 @@ pub enum Event {
     OpenProject(PathBuf),
     OpenAgent(Agent),
     MoreAgents,
+    News,
 }
 
 #[derive(Default)]
@@ -71,6 +73,7 @@ impl Welcome {
                     ui.set_width(width);
                     ui.spacing_mut().item_spacing = vec2(GAP, GAP);
                     header(ui, project);
+                    news_link(ui, &mut event);
                     actions(ui, project, &mut event);
                     self.agents(ui, &mut event);
                     self.projects(ui, project, &mut event);
@@ -206,6 +209,17 @@ fn header(ui: &mut Ui, project: Option<&Path>) {
         FontId::proportional(12.5),
         MUTED.get(),
     );
+}
+
+/// La versión instalada: un clic abre sus novedades.
+fn news_link(ui: &mut Ui, event: &mut Option<Event>) {
+    ui.vertical_centered(|ui| {
+        let text = RichText::new(news::title()).size(11.5).color(ACCENT.get());
+        let link = ui.add(egui::Button::new(text).frame(false));
+        if link.on_hover_text(t("title.news")).clicked() {
+            *event = Some(Event::News);
+        }
+    });
 }
 
 /// Las acciones principales, en tarjetas del mismo ancho.
