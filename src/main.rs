@@ -1,0 +1,49 @@
+mod app;
+mod functions;
+mod i18n;
+mod ui;
+mod widgets;
+
+use eframe::egui;
+
+fn main() -> eframe::Result {
+    // Antigravity lanza la app así: solo hace de puente con el reparto de tareas, sin ventana.
+    if std::env::args().any(|a| a == functions::orchestra::launch::BRIDGE_ARG) {
+        functions::orchestra::bridge::run();
+        return Ok(());
+    }
+    // Lo usa el comando `tutti` de la terminal.
+    if std::env::args().any(|a| a == "--tutti-version") {
+        println!("{}", functions::changelog::VERSION);
+        return Ok(());
+    }
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Tutti")
+            .with_decorations(false)
+            // Transparente para que se vean las esquinas redondeadas.
+            .with_transparent(true)
+            .with_inner_size([1100.0, 700.0])
+            .with_min_inner_size([480.0, 320.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Tutti",
+        options,
+        Box::new(|cc| {
+            ui::theme::apply(&cc.egui_ctx);
+            egui_extras::install_image_loaders(&cc.egui_ctx);
+            #[cfg(feature = "hot")]
+            {
+                // Al aplicarse un parche se redibuja la ventana al momento.
+                let ctx = cc.egui_ctx.clone();
+                dioxus_devtools::connect_subsecond();
+                dioxus_devtools::subsecond::register_handler(std::sync::Arc::new(move || {
+                    ctx.request_repaint();
+                }));
+            }
+            i18n::init();
+            Ok(Box::new(app::App::new(&cc.egui_ctx)))
+        }),
+    )
+}

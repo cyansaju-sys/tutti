@@ -1,0 +1,182 @@
+//! Cómo se ve cada mensaje: lo dicho, el razonamiento, las herramientas y sus subagentes.
+
+use std::collections::HashSet;
+use std::path::Path;
+
+use eframe::egui::{self, Color32, Frame, Margin, RichText, Sense, Stroke, Ui};
+
+use super::Event;
+use crate::functions::chat::conversation::{Message, Role};
+use crate::i18n::{t, tv};
+use crate::ui::theme::{ACCENT, DANGER, LINE, MUTED, OK, TEXT, overlay};
+use crate::widgets::markdown;
+
+/// Lo que se necesita para dibujar la conversación.
+pub struct View<'a> {
+    pub all: &'a [Message],
+    pub folder: &'a Path,
+    /// Los que están desplegados.
+    pub open: &'a mut HashSet<u64>,
+    pub events: &'a mut Vec<Event>,
+}
+
+fn wrapped(ui: &mut Ui, text: RichText) {
+    ui.add(egui::Label::new(text).wrap().selectable(true));
+}
+
+/// Una fila que se pliega; devuelve si está abierta.
+fn fold(ui: &mut Ui, open: &mut HashSet<u64>, id: u64, title: RichText) -> bool {
+    let shown = open.contains(&id);
+    let arrow = if shown { "⏷" } else { "⏵" };
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(arrow).size(10.0).color(MUTED.get()));
+        let title = egui::Label::new(title).truncate().sense(Sense::click());
+        if ui.add(title).clicked() && !open.remove(&id) {
+            open.insert(id);
+        }
+    });
+    open.contains(&id)
+}
+
+fn code(ui: &mut Ui, text: &str, color: Color32) {
+    Frame::NONE
+        .fill(overlay(8))
+        .corner_radius(6.0)
+        .inner_margin(Margin::same(8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for line in text.lines() {
+                let color = match line.chars().next() {
+                    Some('+') => OK.get(),
+                    Some('-') => DANGER.get(),
+                    _ => color,
+                };
+                wrapped(ui, RichText::new(line).monospace().size(11.0).color(color));
+            }
+        });
+}
+
+pub fn show(ui: &mut Ui, view: &mut View, message: &Message) {
+    ui.push_id(message.id, |ui| match message.role {
+        Role::User => user(ui, message),
+        Role::Assistant => markdown::inline(ui, &message.text, view.folder),
+        Role::Thinking => {
+            let title = if message.live {
+                t("chat.thinking")
+            } else {
+                t("chat.thought")
+            };
+            let title = RichText::new(title).size(11.0).color(MUTED.get());
+            if fold(ui, view.open, message.id, title) {
+                wrapped(
+                    ui,
+                    RichText::new(&message.text).size(11.5).color(MUTED.get()),
+                );
+            }
+        }
+        Role::Tool => tool(ui, view, message),
+        Role::Error => wrapped(
+            ui,
+            RichText::new(&message.text).size(12.0).color(DANGER.get()),
+        ),
+    });
+}
+
+fn user(ui: &mut Ui, message: &Message) {
+    Frame::NONE
+        .fill(overlay(10))
+        .stroke(Stroke::new(1.0, LINE.get()))
+        .corner_radius(10.0)
+        .inner_margin(Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            wrapped(
+                ui,
+                RichText::new(&message.text).size(12.0).color(TEXT.get()),
+            );
+        });
+}
+
+/// La herramienta que lanza un subagente.
+fn is_subagent(message: &Message) -> bool {
+    matches!(message.text.as_str(), "Agent" | "Task")
+}
+
+fn subagent_status(message: &Message) -> String {
+    let status = match &message.task {
+        Some(task) => task.status.as_str(),
+        None if message.result.is_none() => "running",
+        None if message.failed => "failed",
+        None => "completed",
+    };
+    let word = t(match status {
+        "running" => "chat.subRunning",
+        "completed" => "chat.subDone",
+        "failed" => "chat.subFailed",
+        _ => "chat.subStopped",
+    });
+    match message.task.as_ref().filter(|task| task.tools > 0) {
+        Some(task) => format!(
+            "{} · {word}",
+            tv("chat.subTools", &[("n", &task.tools.to_string())])
+        ),
+        None => word.to_owned(),
+    }
+}
+
+fn tool(ui: &mut Ui, view: &mut View, message: &Message) {
+    Frame::NONE
+        .stroke(Stroke::new(1.0, LINE.get()))
+        .corner_radius(8.0)
+        .inner_margin(Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let subagent = is_subagent(message);
+            let name = match &message.sub {
+                Some(sub) if subagent => sub.as_str(),
+                _ => message.text.as_str(),
+            };
+            let mut title = format!("{name}  {}", message.detail.replace('\n', " "));
+            if subagent {
+                title = format!("{title}  — {}", subagent_status(message));
+            }
+            let color = if message.failed {
+                DANGER.get()
+            } else {
+                TEXT.get()
+            };
+            let title = RichText::new(title).size(11.5).color(color);
+            if !fold(ui, view.open, message.id, title) {
+                return;
+            }
+            if let Some(file) = &message.file {
+                let link = RichText::new(file).size(11.0).color(ACCENT.get());
+                if ui
+                    .add(egui::Label::new(link).wrap().sense(Sense::click()))
+                    .clicked()
+                {
+                    view.events.push(Event::OpenFile(file.into()));
+                }
+            }
+            if subagent {
+                let all = view.all;
+                for child in all
+                    .iter()
+                    .filter(|m| m.parent.is_some() && m.parent == message.tool)
+                {
+                    show(ui, view, child);
+                }
+            } else if !message.body.is_empty() {
+                code(ui, &message.body, TEXT.get());
+            }
+            if let Some(result) = message.result.as_deref().filter(|r| !r.is_empty()) {
+                let color = if message.failed {
+                    DANGER.get()
+                } else {
+                    MUTED.get()
+                };
+                let shown: String = result.lines().take(40).collect::<Vec<_>>().join("\n");
+                code(ui, &shown, color);
+            }
+        });
+}

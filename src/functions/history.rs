@@ -1,0 +1,160 @@
+//! El historial de sesiones de Claude Code y Codex en el proyecto, que lee el puente. Los nombres
+//! propios y las fijadas se guardan en `settings.json`, como en la app anterior.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::{Map, Value, json};
+
+use crate::functions::{bridge, files, storage};
+use crate::i18n::t;
+
+const TIMEOUT: Duration = Duration::from_secs(60);
+const NAMES: &str = "session_names";
+const PINNED: &str = "pinned_sessions";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Session {
+    pub command: String,
+    pub id: String,
+    pub title: String,
+    pub cwd: PathBuf,
+    pub tokens: u64,
+    /// Último movimiento, en milisegundos desde 1970.
+    pub end: u64,
+    pub file: PathBuf,
+}
+
+impl Session {
+    /// Con la que se guarda en los ajustes.
+    pub fn key(&self) -> String {
+        format!("{}:{}", self.command, self.id)
+    }
+
+    pub fn agent(&self) -> &'static str {
+        if self.command == "codex" {
+            "Codex"
+        } else {
+            "Claude Code"
+        }
+    }
+
+    /// Los argumentos con los que su CLI la retoma.
+    pub fn resume_args(&self) -> Vec<String> {
+        let flag = if self.command == "codex" {
+            "resume"
+        } else {
+            "--resume"
+        };
+        vec![flag.to_owned(), self.id.clone()]
+    }
+}
+
+fn parse(value: &Value) -> Option<Session> {
+    let text = |key: &str| value[key].as_str().unwrap_or_default().to_owned();
+    let (command, id) = (text("command"), text("id"));
+    // El id acaba en la línea de órdenes: que no pueda pasar por una opción.
+    if id.is_empty() || id.starts_with('-') || command.is_empty() {
+        return None;
+    }
+    let title = text("title");
+    Some(Session {
+        command,
+        id,
+        title: if title.is_empty() {
+            t("m.us.untitled").to_owned()
+        } else {
+            title
+        },
+        cwd: text("cwd").into(),
+        tokens: value["tokens"].as_u64().unwrap_or_default(),
+        end: value["end"].as_u64().unwrap_or_default(),
+        file: text("file").into(),
+    })
+}
+
+/// Las del proyecto, de la más reciente a la más antigua. Tarda: va en otro hilo.
+pub fn load(project: &Path) -> Result<Vec<Session>, String> {
+    let result = bridge::call("history", json!({ "project": project }), TIMEOUT)?;
+    Ok(result
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(parse)
+        .collect())
+}
+
+#[derive(Default)]
+pub struct Marks {
+    names: Map<String, Value>,
+    pinned: Vec<String>,
+}
+
+impl Marks {
+    pub fn load() -> Self {
+        let names = storage::setting(NAMES).and_then(|v| v.as_object().cloned());
+        let pinned = storage::setting(PINNED)
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        Self {
+            names: names.unwrap_or_default(),
+            pinned,
+        }
+    }
+
+    pub fn title<'a>(&'a self, session: &'a Session) -> &'a str {
+        self.names
+            .get(&session.key())
+            .and_then(Value::as_str)
+            .unwrap_or(&session.title)
+    }
+
+    pub fn pinned(&self, session: &Session) -> bool {
+        self.pinned.contains(&session.key())
+    }
+
+    /// Vacío vuelve al nombre original. No toca los archivos del agente.
+    pub fn rename(&mut self, session: &Session, name: &str) {
+        if name.trim().is_empty() {
+            self.names.remove(&session.key());
+        } else {
+            self.names.insert(session.key(), name.trim().into());
+        }
+        storage::set_setting(NAMES, self.names.clone().into());
+    }
+
+    pub fn toggle_pin(&mut self, session: &Session) {
+        let key = session.key();
+        if self.pinned(session) {
+            self.pinned.retain(|k| *k != key);
+        } else {
+            self.pinned.push(key);
+        }
+        storage::set_setting(PINNED, json!(self.pinned));
+    }
+}
+
+/// Manda a la papelera el registro de la sesión y, en Claude, su carpeta auxiliar.
+pub fn delete(session: &Session) -> Result<(), String> {
+    files::trash(&session.file)?;
+    let folder = session.file.with_extension("");
+    if session.command == "claude" && folder.is_dir() {
+        files::trash(&folder)?;
+    }
+    Ok(())
+}
+
+/// «ahora», «45m», «23h», «4d».
+pub fn ago(end: u64, now: u64) -> String {
+    let minutes = now.saturating_sub(end) / 60_000;
+    match minutes {
+        0 => t("time.now").to_owned(),
+        1..60 => format!("{minutes}m"),
+        60..1440 => format!("{}h", minutes / 60),
+        _ => format!("{}d", minutes / 1440),
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/functions/history.rs"]
+mod tests;
