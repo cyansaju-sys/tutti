@@ -23,6 +23,7 @@ Antes de dar un cambio por terminado, pasa `cargo fmt` y `cargo test`, y no aña
 - `src/widgets/`: cada zona o vista de la interfaz.
 - `src/ui/`: piezas visuales compartidas (tema, paleta, diálogos, campos, iconos).
 - `src/i18n/`: los textos de la interfaz.
+- `bridge/`: puente en Node con los SDK de los agentes (`npm install --omit=optional` dentro). Lo llama `src/functions/bridge.rs` con un JSON por línea.
 - `tests/`: las pruebas, con la misma estructura que `src/`.
 - `assets/`: iconos, fuentes y logos de agentes, con sus licencias y avisos.
 - `legacy/`: la app Electron anterior. No está en git y puede faltar en tu copia. Sirve de referencia; no la modifiques.

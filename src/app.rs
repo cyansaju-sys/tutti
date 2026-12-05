@@ -5,6 +5,7 @@ use eframe::egui::{
 
 use crate::functions::agent_ref;
 use crate::functions::cli;
+use crate::functions::history::Session as AgentSession;
 use crate::functions::lsp::{Lsp, Wake};
 use crate::functions::orchestra::{Hub, View};
 use crate::functions::problems::{self, Problem};
@@ -32,6 +33,7 @@ use crate::widgets::sidebar::{Sidebar, Tab};
 use crate::widgets::terminal::Terminals;
 use crate::widgets::titlebar::{self, Action};
 use crate::widgets::tutti::TuttiView;
+use crate::widgets::usage::{self as usage_view, UsagePanel};
 use crate::widgets::welcome::{self, Welcome};
 
 /// Una zona de la ventana como «tarjeta»: fondo propio, borde fino y esquinas redondeadas.
@@ -111,6 +113,7 @@ pub struct App {
     /// Lo que se ve en el centro sin nada abierto.
     welcome: Welcome,
     powers: PowersPanel,
+    usage: UsagePanel,
     /// Reparto de tareas entre agentes (servidor MCP «tutti»); `None` si está desactivado.
     hub: Option<Hub>,
     /// El proyecto cuya sesión está puesta y lo último que se guardó de ella.
@@ -177,6 +180,7 @@ impl Default for App {
             panes: Panes::default(),
             welcome: Welcome::default(),
             powers: PowersPanel::default(),
+            usage: UsagePanel::default(),
             hub: None,
             hooks: None,
             session: None,
@@ -472,6 +476,25 @@ impl App {
         let can_run = self.hub.is_some();
         self.agents
             .roles_section(&mut part(ui, bottom), &project, can_run);
+    }
+
+    /// Abre en un panel de agente una sesión del historial, en la carpeta donde se hizo.
+    fn resume(&mut self, ctx: &egui::Context, session: &AgentSession, title: &str) {
+        let found = crate::functions::agents::detect()
+            .into_iter()
+            .find(|a| a.command == session.command);
+        let Some(mut agent) = found else {
+            self.footer.notify(true, t("us.cannotResume").to_owned());
+            return;
+        };
+        agent.args.extend(session.resume_args());
+        agent.name = format!("{} · {title}", agent.name);
+        let cwd = if session.cwd.is_dir() {
+            session.cwd.clone()
+        } else {
+            self.cwd()
+        };
+        self.panes.open(ctx, &cwd, &agent);
     }
 
     fn tree_events(&mut self, ctx: &egui::Context) {
@@ -894,9 +917,22 @@ impl App {
                                         .strong()
                                         .color(TEXT.get()),
                                 );
+                                if tab == Tab::Powers {
+                                    let layout = egui::Layout::right_to_left(egui::Align::Center);
+                                    ui.with_layout(layout, |ui| {
+                                        ui.add_space(10.0);
+                                        let source = egui::include_image!("../assets/menu/add.svg");
+                                        let image = egui::Image::new(source)
+                                            .tint(crate::ui::theme::MUTED.get())
+                                            .fit_to_exact_size(vec2(16.0, 16.0));
+                                        let button = egui::Button::image(image).frame(false);
+                                        if ui.add(button).on_hover_text(t("powers.add")).clicked() {
+                                            self.powers.add();
+                                        }
+                                    });
+                                }
                             });
                             ui.add_space(10.0);
-                            // El consumo de IA está todavía vacío.
                             if tab == Tab::Files {
                                 self.explorer(ui);
                             } else if tab == Tab::Search {
@@ -911,6 +947,9 @@ impl App {
                                 if let Some(file) = self.powers.show(ui, root.as_deref()) {
                                     tree_event = Some(file);
                                 }
+                            } else if tab == Tab::Ai {
+                                let root = self.tree.root().map(std::path::Path::to_path_buf);
+                                self.usage.show(ui, root.as_deref());
                             } else if tab == Tab::Git {
                                 self.git.panel(ui);
                             } else if tab == Tab::Tutti {
@@ -951,6 +990,14 @@ impl App {
                 .open_with_task(ui.ctx(), &cwd, &ask.agent, &ask.prompt)
             {
                 self.footer.notify(true, e);
+            }
+        }
+        for event in self.usage.take_events() {
+            match event {
+                usage_view::Event::Resume { session, title } => {
+                    self.resume(ui.ctx(), &session, &title);
+                }
+                usage_view::Event::Error(text) => self.footer.notify(true, text),
             }
         }
         for (error, text) in self.powers.take_notices() {

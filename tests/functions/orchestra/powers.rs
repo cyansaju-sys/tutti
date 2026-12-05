@@ -47,3 +47,16 @@ fn a_power_is_installed_once_and_a_plain_folder_never() {
     );
     let _ = std::fs::remove_dir_all(base);
 }
+
+#[test]
+fn the_list_says_what_a_power_brings() {
+    let dir = std::env::temp_dir().join(format!("tutti-contents-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("skills/uno")).unwrap();
+    std::fs::create_dir_all(dir.join("steering")).unwrap();
+    std::fs::write(dir.join("steering/guia.md"), "").unwrap();
+    std::fs::write(dir.join("plugin.json"), r#"{"name":"demo"}"#).unwrap();
+    let power = parse(&dir).unwrap();
+    assert_eq!(contents(&power), "1 steering · 1 skills");
+    let _ = std::fs::remove_dir_all(dir);
+}

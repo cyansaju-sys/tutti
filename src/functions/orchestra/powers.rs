@@ -192,6 +192,33 @@ fn install_into(root: &Path, source: &Path) -> Result<PathBuf, String> {
     Ok(target)
 }
 
+/// Lo que trae, para enseñarlo en la lista: «1 MCP · 2 steering · …».
+pub fn contents(power: &Power) -> String {
+    let count = |folder: &str, wanted: fn(&str, bool) -> bool| {
+        tutti::list(&power.dir.join(folder))
+            .into_iter()
+            .filter(|(name, _, is_dir)| !name.starts_with('.') && wanted(name, *is_dir))
+            .count()
+    };
+    [
+        (power.mcp.len(), "MCP"),
+        (
+            count("steering", |n, dir| !dir && n.ends_with(".md")),
+            "steering",
+        ),
+        (count("skills", |_, dir| dir), "skills"),
+        (
+            count("hooks", |n, dir| !dir && n.ends_with(".json")),
+            "hooks",
+        ),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, kind)| format!("{n} {kind}"))
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
 /// El archivo que se abre al pulsar un Power: su guía o, si no tiene, su `plugin.json`.
 pub fn main_file(power: &Power) -> Option<PathBuf> {
     find_file(&power.dir, "power.md").or_else(|| find_file(&power.dir, "plugin.json"))

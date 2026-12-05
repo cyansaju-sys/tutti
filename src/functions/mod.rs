@@ -1,11 +1,13 @@
 pub mod agent_ref;
 pub mod agents;
 pub mod appearance;
+pub mod bridge;
 pub mod cli;
 pub mod complete;
 pub mod files;
 pub mod git;
 pub mod highlight;
+pub mod history;
 pub mod keybindings;
 pub mod lsp;
 pub mod markdown;
@@ -17,3 +19,4 @@ pub mod search;
 pub mod session;
 pub mod storage;
 pub mod tutti;
+pub mod usage;
