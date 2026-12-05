@@ -235,6 +235,46 @@ struct Inner {
     wake: Wake,
 }
 
+/// Escribe la tarea en la terminal de un agente que no la admite como argumento, cuando ya está
+/// listo, y reintenta si no se ve que llegara. `alive` dice si sigue abierto.
+pub fn type_task(
+    session: Session,
+    command: &str,
+    task: &str,
+    alive: impl Fn() -> bool + Send + 'static,
+) {
+    if launch::prompt_args(command, task).is_some() {
+        return;
+    }
+    let task = task.to_owned();
+    std::thread::spawn(move || {
+        const MIN_ANSWER_ROWS: usize = 4;
+        let deadline = Instant::now() + Duration::from_secs(90);
+        let (mut sent, mut rows_at_send) = (0, 0);
+        while Instant::now() < deadline && alive() {
+            std::thread::sleep(Duration::from_secs(1));
+            let screen = session.screen_text(100_000);
+            let wait = if sent == 0 { 2.0 } else { 4.0 };
+            if screen.is_empty() || session.idle_seconds() < wait {
+                continue;
+            }
+            let rows = screen.lines().count();
+            // Llegó, o la atendió aunque la pantalla no la muestre («[Pasted text]»).
+            if sent > 0
+                && (launch::task_shown(&screen, &task) || rows > rows_at_send + MIN_ANSWER_ROWS)
+            {
+                return;
+            }
+            if sent > 2 {
+                return;
+            }
+            session.send_prompt(&task);
+            rows_at_send = rows;
+            sent += 1;
+        }
+    });
+}
+
 #[derive(Clone)]
 pub struct Hub(Arc<Inner>);
 
@@ -335,38 +375,12 @@ impl Hub {
     /// La tarea de un agente que no la acepta como argumento: se le escribe cuando su interfaz
     /// está lista y, si no aparece en pantalla, se repite (dos veces como mucho).
     pub fn deliver(&self, id: &str, command: &str, task: &str) {
-        if launch::prompt_args(command, task).is_some() {
-            return;
-        }
         let Some(session) = self.state().pane(id).map(|p| p.session.clone()) else {
             return;
         };
-        let (hub, id, task) = (self.clone(), id.to_owned(), task.to_owned());
-        std::thread::spawn(move || {
-            const MIN_ANSWER_ROWS: usize = 4;
-            let deadline = Instant::now() + Duration::from_secs(90);
-            let (mut sent, mut rows_at_send) = (0, 0);
-            while Instant::now() < deadline && hub.state().pane(&id).is_some() {
-                std::thread::sleep(Duration::from_secs(1));
-                let screen = session.screen_text(100_000);
-                let wait = if sent == 0 { 2.0 } else { 4.0 };
-                if screen.is_empty() || session.idle_seconds() < wait {
-                    continue;
-                }
-                let rows = screen.lines().count();
-                // Llegó, o la atendió aunque la pantalla no la muestre («[Pasted text]»).
-                if sent > 0
-                    && (launch::task_shown(&screen, &task) || rows > rows_at_send + MIN_ANSWER_ROWS)
-                {
-                    return;
-                }
-                if sent > 2 {
-                    return;
-                }
-                session.send_prompt(&task);
-                rows_at_send = rows;
-                sent += 1;
-            }
+        let (hub, id) = (self.clone(), id.to_owned());
+        type_task(session, command, task, move || {
+            hub.state().pane(&id).is_some()
         });
     }
 

@@ -8,7 +8,7 @@ use eframe::egui::{
 };
 
 use crate::i18n::t;
-use crate::ui::theme::{ACCENT, BG, DANGER, LINE, MUTED, TEXT, WARNING, overlay};
+use crate::ui::theme::{ACCENT, BG, DANGER, MUTED, TEXT, WARNING, overlay};
 use crate::widgets::git::{Git, icon_branch};
 use notifications::{Notice, Pick};
 
@@ -45,11 +45,6 @@ impl Footer {
     pub fn ui(&mut self, ui: &mut Ui, git: &Git) -> Option<Action> {
         let mut action = None;
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), Sense::hover());
-        ui.painter().hline(
-            rect.x_range(),
-            rect.top() + 0.5,
-            Stroke::new(1.0, LINE.get()),
-        );
 
         let font = FontId::proportional(11.0);
         let cy = rect.center().y + 0.5;

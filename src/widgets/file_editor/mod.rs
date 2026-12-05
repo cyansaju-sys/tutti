@@ -17,8 +17,10 @@ use crate::functions::prefs;
 use crate::functions::problems::Problem;
 use crate::i18n::{t, tv};
 use crate::ui::dialog::{Answer, Confirm};
+use crate::ui::tab;
 use crate::ui::theme::{
-    ACCENT, ACCENT_BG, DANGER, GIT_ADDED, GIT_STAGED, LINE, MUTED, OK, TEXT, WARNING, overlay,
+    ACCENT, ACCENT_BG, DANGER, GIT_ADDED, GIT_STAGED, LINE, MUTED, OK, SURFACE, TEXT, WARNING,
+    overlay,
 };
 use crate::ui::{code, icons, theme};
 use crate::widgets::file_editor::find::{Find, Step};
@@ -27,12 +29,14 @@ use crate::widgets::markdown;
 
 /// Por encima de este tamaño no se carga el archivo.
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
-const TABS_HEIGHT: f32 = 32.0;
-const TAB_HEIGHT: f32 = 22.0;
 /// Icono del tipo de archivo en cada pestaña.
 const TAB_ICON: f32 = 14.0;
 const CRUMBS_HEIGHT: f32 = 22.0;
 const GUTTER: f32 = 44.0;
+/// Aire entre los números de línea y el código.
+const GUTTER_GAP: f32 = 22.0;
+/// Aire entre el código y el borde derecho (o el minimapa).
+const RIGHT_GAP: f32 = 16.0;
 const FONT_SIZE: f32 = 12.5;
 /// Minimapa: ancho de la columna y tamaño de cada línea y carácter en miniatura.
 const MAP_WIDTH: f32 = 120.0;
@@ -344,6 +348,11 @@ impl FileEditor {
         while let Some(index) = self.docs.iter().position(gone) {
             self.remove(index);
         }
+    }
+
+    /// Ni archivos ni vistas abiertas.
+    pub fn is_empty(&self) -> bool {
+        self.docs.is_empty()
     }
 
     /// ¿Delante hay alguna pestaña?
@@ -709,17 +718,10 @@ impl FileEditor {
         shown
     }
 
-    /// Fila de pestañas: un carril con fondo suave y la activa levantada dentro, como la app anterior.
+    /// Fila de pestañas, con el aspecto de `ui::tab`.
     /// Devuelve `true` si se cerró la pestaña extra.
     fn tabs(&mut self, ui: &mut Ui, extra: Option<&str>) -> bool {
-        let (row, _) =
-            ui.allocate_exact_size(vec2(ui.available_width(), TABS_HEIGHT), Sense::hover());
-        ui.painter().hline(
-            row.x_range(),
-            row.bottom() - 0.5,
-            Stroke::new(1.0, LINE.get()),
-        );
-
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), tab::BAR), Sense::hover());
         let font = FontId::proportional(12.0);
         // Anchos de cada pestaña: icono de cierre + nombre + punto de «sin guardar».
         // Las pestañas: los archivos y, al final, la extra (nombre y si tiene cambios sin guardar).
@@ -754,12 +756,11 @@ impl FileEditor {
         let icon_names: Vec<String> = self.docs.iter().map(Doc::file_name).collect();
         let mut close = None;
         let mut select = None;
-        // El carril (pestañas + 2 px de relleno) centrado en vertical, sin contar la línea de abajo.
-        let track_h = TAB_HEIGHT + 4.0;
-        let cy = (row.top() + row.bottom() - 1.0) / 2.0;
-        let inner = Rect::from_min_size(
-            pos2(row.left() + 6.0, cy - track_h / 2.0),
-            vec2(row.width() - 12.0, track_h),
+        tab::bar(ui.painter(), row, tab::CARD_TOP);
+        // Pegadas a la línea de abajo.
+        let inner = Rect::from_min_max(
+            pos2(row.left(), row.bottom() - tab::HEIGHT),
+            pos2(row.right() - 10.0, row.bottom()),
         );
         let mut tabs_ui = ui.new_child(
             egui::UiBuilder::new()
@@ -770,41 +771,26 @@ impl FileEditor {
             .id_salt("editor-tabs")
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .show(&mut tabs_ui, |ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                let total: f32 = widths.iter().sum::<f32>() + 2.0 * widths.len() as f32 + 2.0;
-                let (track, _) =
-                    ui.allocate_exact_size(vec2(total, TAB_HEIGHT + 4.0), Sense::hover());
-                ui.painter().rect_filled(track, 8.0, overlay(13));
-                let mut x = track.left() + 2.0;
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let total: f32 = widths.iter().sum();
+                let (track, _) = ui.allocate_exact_size(vec2(total, tab::HEIGHT), Sense::hover());
+                let mut x = track.left();
+                let mut strip = tab::Strip::default();
                 for (i, (name, dirty)) in entries.iter().enumerate() {
-                    let tab = Rect::from_min_size(
-                        pos2(x, track.top() + 2.0),
-                        vec2(widths[i], TAB_HEIGHT),
-                    );
-                    x += widths[i] + 2.0;
+                    let pill =
+                        Rect::from_min_size(pos2(x, track.top()), vec2(widths[i], tab::HEIGHT));
+                    x += widths[i];
                     let active = i == active_index;
-                    let response = ui.interact(tab, Id::unique(("editor-tab", i)), Sense::click());
+                    let response = ui.interact(pill, Id::unique(("editor-tab", i)), Sense::click());
                     let painter = ui.painter();
-                    if active {
-                        painter.rect_filled(tab, 6.0, ACCENT_BG.get());
-                        painter.rect_stroke(
-                            tab,
-                            6.0,
-                            Stroke::new(1.0, ACCENT.get().gamma_multiply(0.3)),
-                            StrokeKind::Inside,
-                        );
-                    } else if response.hovered() {
-                        painter.rect_filled(tab, 6.0, overlay(13));
-                    }
-                    let color = if active {
-                        ACCENT.get()
-                    } else if response.hovered() {
+                    strip.paint(painter, pill, SURFACE.get(), active, response.hovered());
+                    let color = if active || response.hovered() {
                         TEXT.get()
                     } else {
                         MUTED.get()
                     };
                     painter.text(
-                        pos2(tab.left() + 10.0 + icon_space(i), tab.center().y),
+                        pos2(pill.left() + 10.0 + icon_space(i), pill.center().y),
                         Align2::LEFT_CENTER,
                         name,
                         font.clone(),
@@ -814,7 +800,7 @@ impl FileEditor {
                         && let Some(src) = icons::source(&icon_names[i], false, false, false)
                     {
                         let icon = Rect::from_min_size(
-                            pos2(tab.left() + 8.0, tab.center().y - TAB_ICON / 2.0),
+                            pos2(pill.left() + 8.0, pill.center().y - TAB_ICON / 2.0),
                             vec2(TAB_ICON, TAB_ICON),
                         );
                         Image::new(src)
@@ -823,7 +809,7 @@ impl FileEditor {
                     }
                     // Cierre (×) o, si hay cambios sin guardar y no se pasa el ratón, un punto.
                     let x_rect = Rect::from_center_size(
-                        pos2(tab.right() - 13.0, tab.center().y),
+                        pos2(pill.right() - 13.0, pill.center().y),
                         vec2(16.0, 16.0),
                     );
                     let x_response =
@@ -962,7 +948,8 @@ impl FileEditor {
         if let Some(y) = doc.scroll_to.take() {
             scroll = scroll.vertical_scroll_offset(y);
         }
-        let mut text_ui = ui.new_child(egui::UiBuilder::new().max_rect(text_area));
+        let code_area = text_area.with_max_x(text_area.right() - RIGHT_GAP);
+        let mut text_ui = ui.new_child(egui::UiBuilder::new().max_rect(code_area));
         let mut row_height = FONT_SIZE * 1.2;
         let output = scroll.show(&mut text_ui, |ui| {
             ui.add_space(4.0);
@@ -972,7 +959,7 @@ impl FileEditor {
                     ui.set_width(GUTTER);
                     ui.label(line_numbers(&doc.numbers, &doc.marks, font.clone()));
                 });
-                ui.add_space(12.0);
+                ui.add_space(GUTTER_GAP);
                 let width = ui.available_width().max(longest * 7.8 + 48.0);
                 let highlighter = &mut doc.highlighter;
                 let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, wrap_width: f32| {

@@ -378,6 +378,13 @@ impl FileTree {
             if let Some(i) = chain.iter().position(|e| self.creating_in(&e.path)) {
                 chain.truncate(i + 1);
             }
+            // Cerrada, solo se ve la primera; la cadena entera sale al abrirla.
+            if chain
+                .last()
+                .is_some_and(|e| !self.expanded.contains(&e.path))
+            {
+                chain.truncate(1);
+            }
             let row = Row { chain, depth };
             let entry = row.entry().clone();
             rows.push(row);
@@ -809,17 +816,24 @@ impl FileTree {
     /// Abre un archivo o despliega una carpeta (toda su cadena a la vez).
     fn activate(&mut self, row: &Row) {
         let entry = row.entry();
-        self.cursor = Some(entry.path.clone());
         if !entry.is_dir {
+            self.cursor = Some(entry.path.clone());
             self.events.push(TreeEvent::OpenFile(entry.path.clone()));
             return;
         }
-        let open = self.expanded.contains(&entry.path);
-        for part in &row.chain {
-            if open {
+        // La marca va a la carpeta que identificará la fila tras el cambio: al cerrar, la primera
+        // de la cadena; al abrir, la última.
+        self.segment = None;
+        if self.expanded.contains(&entry.path) {
+            for part in &row.chain {
                 self.expanded.remove(&part.path);
-            } else {
-                self.expanded.insert(part.path.clone());
+            }
+            self.cursor = Some(row.chain[0].path.clone());
+        } else {
+            // Se abre de una vez hasta el final de la cadena.
+            for part in self.chain(row.chain[0].clone()) {
+                self.cursor = Some(part.path.clone());
+                self.expanded.insert(part.path);
             }
         }
     }

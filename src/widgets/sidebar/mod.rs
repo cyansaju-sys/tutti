@@ -1,16 +1,15 @@
 use eframe::egui::{
-    self, Color32, CursorIcon, Image, ImageSource, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder,
-    pos2, vec2,
+    self, CursorIcon, Image, ImageSource, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2,
+    vec2,
 };
 
 use crate::functions::storage;
 use crate::i18n::t;
-use crate::ui::theme;
-use crate::ui::theme::{ACCENT, ACCENT_BG, LINE};
+use crate::ui::theme::{ACCENT, ACCENT_BG, BG, MUTED, TEXT};
 
-const BAR_WIDTH: f32 = 40.0;
-const BUTTON: f32 = 32.0;
-const ICON: f32 = 24.0;
+const BAR_WIDTH: f32 = 52.0;
+const BUTTON: f32 = 36.0;
+const ICON: f32 = 20.0;
 /// Ajuste donde se guarda el orden de los iconos (el mismo que usaba la app anterior).
 const ORDER_KEY: &str = "sidebar_order";
 
@@ -142,20 +141,10 @@ impl Default for Sidebar {
 impl Sidebar {
     /// Columna de iconos. Pulsar el del apartado abierto cierra la sección; arrastrar uno lo
     /// cambia de sitio. `bottom` dibuja lo que va pegado abajo (el engranaje).
-    pub fn bar(&mut self, ui: &mut Ui, right: bool, bottom: impl FnOnce(&mut Ui)) {
+    pub fn bar(&mut self, ui: &mut Ui, bottom: impl FnOnce(&mut Ui)) {
         let rect = ui.max_rect();
-        if self.open {
-            // La línea va del lado de la sección.
-            let x = if right {
-                rect.left() + 0.5
-            } else {
-                rect.right() - 0.5
-            };
-            ui.painter()
-                .vline(x, rect.y_range(), egui::Stroke::new(1.0, LINE.get()));
-        }
-        ui.add_space(2.0);
-        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.add_space(8.0);
+        ui.spacing_mut().item_spacing.y = 6.0;
         let mut buttons = Vec::with_capacity(self.order.len());
         let mut dropped = false;
         for tab in self.order.clone() {
@@ -169,18 +158,24 @@ impl Sidebar {
             }
             dropped |= response.drag_stopped();
             let dim = if self.dragged == Some(tab) { 0.4 } else { 1.0 };
-            if selected || response.hovered() {
+            // El elegido va relleno de acento; los demás, apagados.
+            if selected {
                 ui.painter()
-                    .rect_filled(button, 6.0, ACCENT_BG.get().gamma_multiply(dim));
+                    .rect_filled(button, 12.0, ACCENT.get().gamma_multiply(dim));
+            } else if response.hovered() {
+                ui.painter()
+                    .rect_filled(button, 12.0, ACCENT_BG.get().gamma_multiply(dim));
             }
+            let tint = if selected {
+                BG.get()
+            } else if response.hovered() {
+                TEXT.get()
+            } else {
+                MUTED.get()
+            };
             let icon = Rect::from_center_size(button.center(), vec2(ICON, ICON));
             Image::new(tab.icon())
-                .tint(if theme::is_light() {
-                    // Los iconos son claros: en el tema claro se oscurecen.
-                    Color32::from_gray(128).gamma_multiply(dim)
-                } else {
-                    Color32::WHITE.gamma_multiply(dim)
-                })
+                .tint(tint.gamma_multiply(dim))
                 .paint_at(ui, icon);
             // Mientras se arrastra, sin globos de ayuda que tapen el destino.
             let response = if self.dragged.is_none() {
@@ -215,7 +210,7 @@ impl Sidebar {
         if let Some(&(target, rect)) = over {
             ui.painter().rect_stroke(
                 rect,
-                6.0,
+                12.0,
                 Stroke::new(1.0, ACCENT.get()),
                 StrokeKind::Inside,
             );

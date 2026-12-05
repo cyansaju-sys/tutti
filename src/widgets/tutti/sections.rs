@@ -4,14 +4,16 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Key, Sense, Ui, pos2, vec2};
 
+use super::choice::Choice;
 use super::parts::{
-    self, NO_AGENT, ROW, dashed_button, elided, icon, icon_button, label, note, paint_icon, pill,
-    switch,
+    self, ROW, dashed_button, elided, icon, icon_button, label, note, paint_icon, pill, switch,
 };
 use super::{Creating, Dialog, TuttiView, file_icon};
+use crate::functions::tutti::ask;
 use crate::functions::tutti::forms::Form;
 use crate::functions::tutti::hooks::{self, Hook};
 use crate::functions::tutti::{DOC_CATEGORIES, Entry, Section, category, create_doc};
+use crate::i18n::t;
 use crate::ui::glyphs::chevron;
 use crate::ui::input;
 use crate::ui::theme::{ACCENT, ACCENT_BG, DANGER, MUTED, TEXT, WARNING, overlay};
@@ -121,8 +123,16 @@ impl TuttiView {
         self.data.docs = docs;
         if self.creating.is_none() {
             ui.add_space(4.0);
-            if !overview {
-                dashed_button(ui, "Visión general con el agente", false, false, NO_AGENT);
+            let (can, tip) = (self.can_ask(), self.ask_tip(t("tutti.overviewTip")));
+            if !overview
+                && dashed_button(ui, t("tutti.overviewAgent"), false, can, tip)
+                && let Some(project) = self.project.clone()
+            {
+                match ask::overview(&project) {
+                    Ok(prompt) => self.send(prompt),
+                    Err(e) => self.error(e),
+                }
+                self.refresh();
             }
             if dashed_button(ui, "Nuevo documento", true, true, "") {
                 self.start_doc();
@@ -235,15 +245,19 @@ impl TuttiView {
                 )
             });
             let (rect, response, hovered) = group_row(ui, &spec.name, open, count);
-            if hovered {
-                icon_button(
+            if hovered
+                && icon_button(
                     ui,
                     pos2(rect.right() - 14.0, rect.center().y),
                     ("spec-apply", &spec.name),
                     icon!("play"),
-                    NO_AGENT,
-                    false,
-                );
+                    self.ask_tip(t("sp.apply")),
+                    self.can_ask(),
+                )
+                .clicked()
+                && let Some(project) = self.project.clone()
+            {
+                self.send(ask::apply(&project, &spec.name));
             }
             let response = if spec.total > 0 {
                 response.on_hover_text(format!("{}/{} tareas", spec.done, spec.total))
@@ -277,7 +291,7 @@ impl TuttiView {
             self.refresh();
         }
         if empty && dashed_button(ui, "Nuevo hook", true, true, "") {
-            self.choice = Some(Section::Hooks);
+            self.choice = Some(Choice::default());
         }
     }
 
@@ -426,7 +440,7 @@ impl TuttiView {
             }
         }
         if self.data.steering.is_empty() && dashed_button(ui, "Nuevo steering", true, true, "") {
-            self.choice = Some(Section::Steering);
+            self.form = Some(Form::new(Section::Steering));
         }
     }
 
@@ -441,7 +455,7 @@ impl TuttiView {
             }
         }
         if self.data.skills.is_empty() && dashed_button(ui, "Nueva skill", true, true, "") {
-            self.choice = Some(Section::Skills);
+            self.form = Some(Form::new(Section::Skills));
         }
     }
 }

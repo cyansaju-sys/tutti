@@ -9,6 +9,8 @@ use super::{Section, slug, steering};
 pub enum Input {
     Text(&'static str),
     Long(&'static str),
+    /// Casilla para pedirle a un agente que lo redacte.
+    AskAgent,
     /// Pocas opciones a la vista, para elegir una (botones).
     Choice(&'static [(&'static str, &'static str)]),
     /// Lista desplegable: valor, nombre y una explicación al lado.
@@ -141,6 +143,7 @@ const SKILL: &[Field] = &[
         Input::Long(""),
         "",
     ),
+    field("useAgent", "", Input::AskAgent, ""),
 ];
 
 /// ¿Esta sección se crea con un formulario? (el resto pide solo un nombre)

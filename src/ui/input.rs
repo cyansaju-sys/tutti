@@ -8,7 +8,7 @@ use crate::ui::theme::{ACCENT, ACCENT_BG, MUTED, TEXT, overlay};
 pub fn frame() -> Frame {
     Frame::NONE
         .fill(overlay(10))
-        .corner_radius(6.0)
+        .corner_radius(10.0)
         .inner_margin(Margin::symmetric(10, 9))
 }
 

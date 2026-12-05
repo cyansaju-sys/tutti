@@ -7,6 +7,7 @@ mod choice;
 mod form;
 mod mcp;
 mod parts;
+mod picker;
 mod roadmap;
 mod sections;
 
@@ -15,21 +16,28 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, FontId, Image, Pos2, Rect, ScrollArea, Sense, Stroke, TextEdit, Ui, UiBuilder, pos2, vec2,
+    self, FontId, Image, Pos2, Rect, ScrollArea, Sense, Stroke, Ui, UiBuilder, pos2, vec2,
 };
 
+use self::choice::SpecPick;
+use self::picker::Picker;
+use crate::functions::agents::{self as installed, Agent};
 use crate::functions::tutti::agents_md::{self, Pointer, Source};
+use crate::functions::tutti::ask;
 use crate::functions::tutti::forms::{self, Form};
 use crate::functions::tutti::roadmap::Roadmap;
 use crate::functions::tutti::{Data, Section, create_spec, ensure_dir, read_data, tutti_dir};
+use crate::i18n::{t, tv};
 use crate::ui::dialog::{self, Kind};
 use crate::ui::glyphs::chevron;
+use crate::ui::icons;
 use crate::ui::theme::{ACCENT, ACCENT_BG, MUTED, TEXT};
-use crate::ui::{icons, input};
 
 const HEAD: f32 = 28.0;
 const ICON: f32 = 14.0;
 const REFRESH: Duration = Duration::from_secs(2);
+/// Cada cuánto se vuelve a mirar qué agentes hay instalados.
+const DETECT: Duration = Duration::from_secs(15);
 
 impl Section {
     fn title(self) -> &'static str {
@@ -68,6 +76,12 @@ struct Creating {
     error: Option<String>,
 }
 
+/// Algo que hay que pedirle a un agente: `app.rs` lo abre con ello como tarea.
+pub struct Ask {
+    pub agent: Agent,
+    pub prompt: String,
+}
+
 enum Dialog {
     /// Nueva spec: lo que se quiere.
     Spec {
@@ -77,6 +91,8 @@ enum Dialog {
     },
     /// Permitir los hooks del proyecto.
     Trust,
+    /// Generar el contexto pisaría lo escrito.
+    ReplaceContext,
 }
 
 impl Dialog {
@@ -107,8 +123,12 @@ pub struct TuttiView {
     creating: Option<Creating>,
     /// Formulario abierto para un hook, un steering o una skill.
     form: Option<Form>,
-    /// Sección cuyo diálogo «¿Cómo quieres crearlo?» está abierto.
-    choice: Option<Section>,
+    /// El diálogo «¿Cómo quieres crear el hook?», si está abierto.
+    choice: Option<choice::Choice>,
+    /// A quién se le piden las cosas y cuándo se buscaron los instalados.
+    picker: Picker,
+    detected: Option<Instant>,
+    ask: Option<Ask>,
     dialog: Option<Dialog>,
     mcp: mcp::McpPanel,
     notices: Vec<(bool, String)>,
@@ -151,7 +171,9 @@ impl TuttiView {
         if self.project.as_deref() != project {
             let mut mcp = std::mem::take(&mut self.mcp);
             mcp.set_project(project);
+            let picker = std::mem::take(&mut self.picker);
             *self = Self {
+                picker,
                 project: project.map(Path::to_path_buf),
                 open: self.open,
                 mcp,
@@ -170,6 +192,36 @@ impl TuttiView {
     /// Si se ha reescrito algún archivo desde la última vez.
     pub fn take_changed(&mut self) -> bool {
         std::mem::take(&mut self.changed)
+    }
+
+    /// Lo que se ha pedido a un agente desde la última vez.
+    pub fn take_ask(&mut self) -> Option<Ask> {
+        self.ask.take()
+    }
+
+    fn detect(&mut self) {
+        if self.detected.is_none_or(|at| at.elapsed() > DETECT) {
+            self.picker.set_list(installed::detect());
+            self.detected = Some(Instant::now());
+        }
+    }
+
+    fn can_ask(&self) -> bool {
+        self.picker.current().is_some()
+    }
+
+    /// El texto que explica un botón que pide algo al agente: sin ninguno, por qué está apagado.
+    fn ask_tip(&self, tip: &'static str) -> &'static str {
+        if self.can_ask() { tip } else { t("sa.noAgent") }
+    }
+
+    /// Deja la petición para que `app.rs` abra el agente con ella.
+    fn send(&mut self, prompt: String) {
+        if let Some(agent) = self.picker.current().cloned() {
+            self.notices
+                .push((false, tv("sa.sent", &[("agent", &agent.name)])));
+            self.ask = Some(Ask { agent, prompt });
+        }
     }
 
     fn error(&mut self, text: String) {
@@ -218,6 +270,7 @@ impl TuttiView {
             self.refresh();
         }
         ctx.request_repaint_after(REFRESH);
+        self.detect();
 
         // Sin `.tutti` ni `.agents` no hay nada que enseñar: se ofrece crearlo, en medio.
         if !tutti_dir(&project).exists() {
@@ -251,14 +304,12 @@ impl TuttiView {
                 self.section(ui, s, rect, &mut opened);
             });
         }
-        if let Some(s) = self.choice {
-            match choice::show(&ctx, s) {
-                Some(choice::Pick::Form) => {
-                    self.choice = None;
-                    self.form = Some(Form::new(s));
-                }
-                Some(choice::Pick::Close) => self.choice = None,
-                None => {}
+        if let Some(mut open) = self.choice.take() {
+            match choice::show(&ctx, &mut open, &mut self.picker) {
+                Some(choice::Pick::Form) => self.form = Some(Form::new(Section::Hooks)),
+                Some(choice::Pick::Send(idea)) => self.send(ask::hook(&project, &idea)),
+                Some(choice::Pick::Close) => {}
+                None => self.choice = Some(open),
             }
         }
         self.dialogs(&ctx, &mut opened);
@@ -271,6 +322,20 @@ impl TuttiView {
             return;
         };
         self.dialog = match open {
+            Dialog::ReplaceContext => {
+                let (mut accept, mut cancel) = (false, false);
+                let closed = dialog::show(ctx, "tutti-context", 400.0, None, |ui| {
+                    dialog::text(ui, t("ctx.replace"));
+                    dialog::actions(ui, |ui| {
+                        accept = dialog::button(ui, t("dlg.accept"), Kind::Primary, true).clicked();
+                        cancel = dialog::button(ui, t("dlg.cancel"), Kind::Ghost, true).clicked();
+                    });
+                });
+                if accept {
+                    self.generate_context();
+                }
+                (!accept && !cancel && !closed).then_some(Dialog::ReplaceContext)
+            }
             Dialog::Trust => {
                 let (mut accept, mut cancel) = (false, false);
                 let closed = dialog::show(
@@ -305,60 +370,30 @@ impl TuttiView {
                 mut text,
                 mut error,
                 fresh,
-            } => {
-                let (mut create, mut cancel) = (false, false);
-                let closed = dialog::show(ctx, "tutti-spec", 520.0, Some("Nueva spec"), |ui| {
-                    dialog::text(
-                        ui,
-                        "Escribe qué quieres y se lo enviamos al agente: él crea en .tutti/specs la carpeta con los requisitos, el diseño y las tareas.",
-                    );
-                    let response = ui.add(
-                        input::styled(TextEdit::multiline(&mut text).desired_rows(1), "")
-                            .desired_width(f32::INFINITY),
-                    );
-                    if fresh {
-                        response.request_focus();
-                    }
-                    if let Some(error) = &error {
-                        ui.label(
-                            egui::RichText::new(error)
-                                .size(11.0)
-                                .color(crate::ui::theme::DANGER.get()),
-                        );
-                    }
-                    ui.label(
-                        egui::RichText::new(parts::NO_AGENT)
-                            .size(10.0)
-                            .color(MUTED.get()),
-                    );
-                    dialog::actions(ui, |ui| {
-                        dialog::button(ui, "Enviar al agente", Kind::Primary, false);
-                        create = dialog::button(
-                            ui,
-                            "Crear sin agente",
-                            Kind::Ghost,
-                            !text.trim().is_empty(),
-                        )
-                        .clicked();
-                        cancel = dialog::button(ui, "Cancelar", Kind::Ghost, true).clicked();
-                    });
-                });
-                if create {
-                    match create_spec(&project, &text) {
-                        Ok(file) => {
-                            *opened = Some(file);
-                            self.refresh();
-                            return;
-                        }
-                        Err(e) => error = Some(e),
-                    }
+            } => match choice::spec(ctx, &mut text, error.as_deref(), fresh, &mut self.picker) {
+                Some(SpecPick::Send) => {
+                    self.send(ask::plan(&project, &text));
+                    None
                 }
-                (!cancel && !closed).then_some(Dialog::Spec {
-                    text,
-                    error,
-                    fresh: false,
-                })
-            }
+                Some(SpecPick::Close) => None,
+                pick => {
+                    if pick == Some(SpecPick::Empty) {
+                        match create_spec(&project, &text) {
+                            Ok(file) => {
+                                *opened = Some(file);
+                                self.refresh();
+                                return;
+                            }
+                            Err(e) => error = Some(e),
+                        }
+                    }
+                    Some(Dialog::Spec {
+                        text,
+                        error,
+                        fresh: false,
+                    })
+                }
+            },
         };
     }
 
@@ -377,7 +412,8 @@ impl TuttiView {
                 Section::Roadmap => self.create_roadmap(opened),
                 Section::Specs => self.dialog = Some(Dialog::spec(String::new())),
                 Section::Mcp => self.mcp.add(),
-                _ if forms::has_form(s) => self.choice = Some(s),
+                Section::Hooks => self.choice = Some(choice::Choice::default()),
+                _ if forms::has_form(s) => self.form = Some(Form::new(s)),
                 _ => {}
             }
         } else if toggle {
@@ -424,8 +460,12 @@ impl TuttiView {
     pub fn form_ui(&mut self, ui: &mut Ui) -> Option<PathBuf> {
         let project = self.project.clone()?;
         let dir = crate::functions::tutti::dir_name(&project);
+        self.detect();
+        let has_agent = self.picker.current().is_some();
         let f = self.form.as_mut()?;
-        let result = match form::show(ui, f, dir) {
+        // Lo que se le pedirá al agente si se crea bien.
+        let mut request = None;
+        let result = match form::show(ui, f, dir, &mut self.picker) {
             form::Outcome::Editing => return None,
             form::Outcome::Cancel => {
                 self.form = None;
@@ -443,16 +483,41 @@ impl TuttiView {
                 } else {
                     ensure_dir(&project, "")
                 };
-                ready.and_then(|root| f.create(&root))
+                let made = ready.and_then(|root| f.create(&root));
+                if let Ok(file) = &made
+                    && has_agent
+                    && f.section == Section::Skills
+                    && f.get("useAgent") == "true"
+                    && let Some(folder) = file.parent().and_then(Path::file_name)
+                {
+                    let folder = folder.to_string_lossy();
+                    request = Some(ask::skill(&project, &folder, f.get("description")));
+                }
+                made
             }
-            form::Outcome::Foundation => forms::create_foundation(&project),
+            form::Outcome::Foundation => {
+                let made = forms::create_foundation(&project);
+                if made.is_ok() && has_agent && f.get("askFoundation") != "false" {
+                    request = Some(ask::foundation(&project));
+                }
+                made
+            }
         };
         match result {
             Ok(file) => {
                 self.form = None;
                 self.changed = true;
                 self.refresh();
-                Some(file)
+                // Con una petición, delante queda el agente y no el archivo.
+                match request {
+                    Some(prompt) => {
+                        self.send(prompt);
+                        // La ventana lo recoge en el siguiente fotograma.
+                        ui.ctx().request_repaint();
+                        None
+                    }
+                    None => Some(file),
+                }
             }
             Err(e) => {
                 if let Some(f) = &mut self.form {

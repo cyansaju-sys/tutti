@@ -13,19 +13,21 @@ use eframe::egui::{
 };
 
 use crate::functions::agents::{self, Agent};
-use crate::functions::orchestra::launch::Launch;
+use crate::functions::orchestra::{self, launch};
 use crate::functions::orchestra::{Hub, Mark, View};
 use crate::i18n::{t, tv};
 use crate::ui::icons;
-use crate::ui::theme::{ACCENT, ACCENT_BG, DANGER, LINE, MUTED, OK, TERMINAL, TEXT, overlay};
+use crate::ui::tab;
+use crate::ui::theme::{
+    ACCENT, ACCENT_BG, DANGER, LINE, MUTED, OK, SURFACE, TERMINAL, TEXT, overlay,
+};
 use crate::widgets::agents::icon;
 use crate::widgets::menu;
 use crate::widgets::terminal::Terminal;
 use layout::{Groups, MAX_VISIBLE, grid};
 
-const ROW: f32 = 32.0;
 const HEADER: f32 = 24.0;
-/// El de la tarjeta que los contiene, menos su borde.
+/// El de la tarjeta que los contiene (8), menos su borde.
 const RADIUS: u8 = 7;
 /// Entre paneles solo queda la línea que los separa.
 const GAP: f32 = 1.0;
@@ -76,6 +78,11 @@ impl Panes {
         self.files = true;
     }
 
+    /// Los agentes se ven al lado de los archivos: ninguno queda detrás del otro.
+    pub fn beside_files(&mut self) {
+        self.files = false;
+    }
+
     pub fn take_errors(&mut self) -> Vec<String> {
         std::mem::take(&mut self.errors)
     }
@@ -112,6 +119,19 @@ impl Panes {
         }
     }
 
+    /// Abre un agente con algo que se le pide desde la app y le deja el teclado.
+    pub fn open_with_task(
+        &mut self,
+        ctx: &egui::Context,
+        cwd: &Path,
+        agent: &Agent,
+        task: &str,
+    ) -> Result<(), String> {
+        self.start(ctx, cwd, agent, Some(task))?;
+        self.give_focus();
+        Ok(())
+    }
+
     /// Abre el agente que pide otro, con su tarea y sin quitarle el teclado a nadie; devuelve el
     /// id con el que lo conoce el reparto.
     pub fn open_delegated(
@@ -139,10 +159,7 @@ impl Panes {
         let id = self.counter;
         let launch = match &self.hub {
             Some(hub) => hub.launch(&agent_id(id), agent, task),
-            None => Launch {
-                args: agent.args.clone(),
-                env: Vec::new(),
-            },
+            None => launch::build(&agent.command, None, task, &agent.args, 0),
         };
         let terminal = Terminal::agent(ctx, cwd, format!("Agente {id}"), agent, &launch)?;
         if let Some(hub) = &self.hub {
@@ -150,6 +167,8 @@ impl Panes {
             if let Some(task) = task {
                 hub.deliver(&agent_id(id), &agent.command, task);
             }
+        } else if let Some(task) = task {
+            orchestra::type_task(terminal.session(), &agent.command, task, || true);
         }
         self.panes.insert(
             id,
@@ -267,25 +286,25 @@ impl Panes {
         if !grouped && !self.files && visible.len() + self.groups.layout().slots() > 1 {
             return;
         }
-        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
-        ui.painter().hline(
-            row.x_range(),
-            row.bottom() - 0.5,
-            Stroke::new(1.0, LINE.get()),
-        );
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), tab::BAR), Sense::hover());
+        tab::bar(ui.painter(), row, tab::CARD_TOP);
         let mut pick = None;
-        let mut child = ui.new_child(UiBuilder::new().max_rect(row.shrink2(vec2(6.0, 4.0))));
+        let mut child = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(
+            pos2(row.left(), row.bottom() - tab::HEIGHT),
+            pos2(row.right() - 10.0, row.bottom()),
+        )));
         child.set_clip_rect(row.intersect(ui.clip_rect()));
         ScrollArea::horizontal()
             .id_salt("agent-tabs")
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .show(&mut child, |ui| {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 3.0;
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    let mut strip = tab::Strip::default();
                     if grouped {
                         for i in 0..self.groups.len() {
                             let selected = !self.files && i == self.groups.index();
-                            if self.group_tab(ui, i, selected) {
+                            if self.group_tab(ui, &mut strip, i, selected) {
                                 pick = Some(Pick::Group(i));
                             }
                         }
@@ -297,19 +316,17 @@ impl Panes {
                         };
                         let marks = self.marks(id);
                         let width = if marks.any() { 250.0 } else { 170.0 };
-                        let (rect, _) = ui.allocate_exact_size(vec2(width, 24.0), Sense::hover());
+                        let size = vec2(width, tab::HEIGHT);
+                        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
                         let active = visible.contains(&id);
-                        if let Some(p) = title(ui, rect, id, pane, &marks, active, 6.0) {
+                        let hovered = ui.rect_contains_pointer(rect);
+                        strip.paint(ui.painter(), rect, SURFACE.get(), active, hovered);
+                        if let Some(p) = title(ui, rect, id, pane, &marks, active, None) {
                             pick = Some(p);
                         }
                     }
-                    if files {
-                        let text = egui::RichText::new(t("chat.files")).size(12.0);
-                        let color = if self.files { TEXT.get() } else { MUTED.get() };
-                        let button = egui::Button::new(text.color(color)).selected(self.files);
-                        if ui.add(button).clicked() {
-                            pick = Some(Pick::Files);
-                        }
+                    if files && text_tab(ui, &mut strip, t("chat.files"), self.files) {
+                        pick = Some(Pick::Files);
                     }
                 });
             });
@@ -396,7 +413,7 @@ impl Panes {
                         pane,
                         &self.marks(id),
                         current == Some(id),
-                        round,
+                        Some(round),
                     )
                 {
                     pick = Some(p);
@@ -432,22 +449,9 @@ impl Panes {
     }
 
     /// La pestaña de un grupo.
-    fn group_tab(&self, ui: &mut Ui, index: usize, selected: bool) -> bool {
+    fn group_tab(&self, ui: &mut Ui, strip: &mut tab::Strip, index: usize, selected: bool) -> bool {
         let label = tv("pane.group", &[("n", &(index + 1).to_string())]);
-        let color = if selected { TEXT.get() } else { MUTED.get() };
-        let text = ui
-            .painter()
-            .layout_no_wrap(label, FontId::proportional(12.0), color);
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(text.size().x + 20.0, 24.0), Sense::click());
-        if selected {
-            ui.painter().rect_filled(rect, 6.0, ACCENT_BG.get());
-        } else if response.hovered() {
-            ui.painter().rect_filled(rect, 6.0, overlay(12));
-        }
-        ui.painter()
-            .galley(rect.center() - text.size() / 2.0, text, color);
-        response.clicked()
+        text_tab(ui, strip, &label, selected)
     }
 
     /// Los agentes que no se ven (un icono cada uno) y «Archivos», al final de una cabecera.
@@ -583,6 +587,26 @@ fn flag(ui: &Ui, center: egui::Pos2, color: Color32) {
     ui.painter().rect_filled(cloth, 0.0, color);
 }
 
+/// Una pestaña de solo texto; devuelve si se pulsó.
+fn text_tab(ui: &mut Ui, strip: &mut tab::Strip, label: &str, selected: bool) -> bool {
+    let color = if selected { TEXT.get() } else { MUTED.get() };
+    let text = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), FontId::proportional(12.0), color);
+    let size = vec2(text.size().x + 28.0, tab::HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    strip.paint(
+        ui.painter(),
+        rect,
+        SURFACE.get(),
+        selected,
+        response.hovered(),
+    );
+    ui.painter()
+        .galley(rect.center() - text.size() / 2.0, text, color);
+    response.clicked()
+}
+
 /// La pestaña de un agente: icono, nombre, si está trabajando, cuánto lleva, lo del reparto y
 /// cerrar.
 fn title(
@@ -592,25 +616,26 @@ fn title(
     pane: &Pane,
     marks: &Marks,
     active: bool,
-    radius: impl Into<CornerRadius>,
+    header: Option<CornerRadius>,
 ) -> Option<Pick> {
-    let radius = radius.into();
     let key = Id::unique(("agent-tab", id, rect.top() as i32));
     let response = ui.interact(rect, key, Sense::click());
     let working_role = marks.mark.role.as_ref().is_some_and(|(_, w)| *w);
-    if active {
+    // En la fila de pestañas el fondo ya está pintado; en la cabecera de un panel, no.
+    let radius = header.unwrap_or_default();
+    if active && header.is_some() {
         ui.painter().rect_filled(rect, radius, ACCENT_BG.get());
-    } else if working_role {
+    } else if !active && working_role {
         ui.painter()
             .rect_filled(rect, radius, OK.get().gamma_multiply(0.1));
-    } else if response.hovered() {
+    } else if response.hovered() && header.is_some() {
         ui.painter().rect_filled(rect, radius, overlay(12));
     }
     let y = rect.center().y;
-    let square = Rect::from_center_size(pos2(rect.left() + 14.0, y), vec2(14.0, 14.0));
+    let square = Rect::from_center_size(pos2(rect.left() + 17.0, y), vec2(14.0, 14.0));
     icon::paint(ui, square, &pane.agent.name, &pane.agent.command);
 
-    let close = Rect::from_center_size(pos2(rect.right() - 11.0, y), vec2(16.0, 16.0));
+    let close = Rect::from_center_size(pos2(rect.right() - 14.0, y), vec2(16.0, 16.0));
     let x = ui.interact(close, key.with("close"), Sense::click());
     let color = if x.hovered() {
         DANGER.get()

@@ -11,7 +11,7 @@ use eframe::egui::{
 use crate::ui::glyphs::chevron;
 use crate::ui::theme::{ACCENT, ACCENT_BG_DARK, DANGER, MUTED, TEXT, overlay};
 
-const ROW_HEIGHT: f32 = 24.0;
+const ROW_HEIGHT: f32 = 28.0;
 /// Hueco entre un botón de la barra y su menú, para que empiece por debajo de ella.
 const MENU_GAP: f32 = 3.0;
 
@@ -59,6 +59,11 @@ pub fn item(ui: &mut Ui, label: &str, shortcut: Option<&str>, enabled: bool) -> 
     row(ui, None, label, shortcut, enabled, TEXT.get(), false)
 }
 
+/// Fila de una lista de la que hay una elegida: explicación apagada y marca de verificación.
+pub fn checked_item(ui: &mut Ui, label: &str, detail: &str, checked: bool) -> Response {
+    row(ui, None, label, Some(detail), true, TEXT.get(), checked)
+}
+
 /// Si la fila está resaltada. Hay un solo resalte para el ratón y el teclado: al mover el ratón
 /// sobre una fila se le da el foco, y desde ahí siguen las flechas (que mueve egui).
 fn highlighted(ui: &Ui, response: &Response) -> bool {
@@ -96,7 +101,7 @@ pub fn submenu(ui: &mut Ui, label: &str, width: f32, add_items: impl FnOnce(&mut
     });
     // Con el teclado o el ratón dentro del submenú, su fila sigue marcada.
     if hot || open.is_some() {
-        let fill = egui::epaint::RectShape::filled(rect, 3.0, ACCENT.get().gamma_multiply(0.3));
+        let fill = egui::epaint::RectShape::filled(rect, 8.0, ACCENT.get().gamma_multiply(0.3));
         ui.painter().set(background, fill);
     }
 }
@@ -132,7 +137,7 @@ fn row(
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         if hot {
-            painter.rect_filled(rect, 3.0, ACCENT.get().gamma_multiply(0.3));
+            painter.rect_filled(rect, 8.0, ACCENT.get().gamma_multiply(0.3));
         }
         let text = if enabled {
             color
@@ -271,8 +276,8 @@ pub fn select(
         .gap(4.0)
         .info(egui::UiStackInfo::new(UiKind::Menu))
         .show(|ui| {
-            // El ancho del menú incluye su relleno (3) y su borde (1) a cada lado.
-            ui.set_width(width.max(min_width) - 8.0);
+            // El ancho del menú incluye su relleno (6) y su borde (1) a cada lado.
+            ui.set_width(width.max(min_width) - 14.0);
             ui.spacing_mut().item_spacing.y = 0.0;
             let max_height = ui.ctx().content_rect().height() * 0.6;
             ScrollArea::vertical()

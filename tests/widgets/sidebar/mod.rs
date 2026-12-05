@@ -26,7 +26,7 @@ fn dragging_an_icon_moves_it_without_selecting_it() {
             events,
             ..Default::default()
         };
-        let mut output = ctx.run_ui(input, |ui| sidebar.bar(ui, false, |_| {}));
+        let mut output = ctx.run_ui(input, |ui| sidebar.bar(ui, |_| {}));
         output.textures_delta.clear();
     };
     let press = |pos, pressed| Event::PointerButton {
@@ -35,8 +35,8 @@ fn dragging_an_icon_moves_it_without_selecting_it() {
         pressed,
         modifiers: Modifiers::NONE,
     };
-    // Del primer icono al tercero (cada uno ocupa 32 px, sin hueco).
-    let (from, to) = (pos2(20.0, 18.0), pos2(20.0, 82.0));
+    // Del primer icono al tercero (8 px arriba; cada uno ocupa 36, con 6 de hueco).
+    let (from, to) = (pos2(26.0, 26.0), pos2(26.0, 110.0));
     frame(Vec::new());
     frame(vec![Event::PointerMoved(from)]);
     frame(vec![press(from, true)]);

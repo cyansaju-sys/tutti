@@ -101,3 +101,34 @@ fn mouse_and_keyboard_drive_the_tree() {
     assert!(renamed);
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn a_closed_compact_folder_shows_only_the_parent() {
+    let root = std::env::temp_dir().join(format!("tutti-compact-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("skills/design")).unwrap();
+    std::fs::write(root.join("skills/design/SKILL.md"), "").unwrap();
+
+    let mut tree = FileTree::default();
+    tree.set_root(root.clone());
+    let names = |row: &Row| row.chain.iter().map(|e| e.name.clone()).collect::<Vec<_>>();
+
+    let rows = tree.rows(&root);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(names(&rows[0]), ["skills"]);
+
+    // Al abrirla se llega hasta el final de la cadena de una vez.
+    tree.activate(&rows[0]);
+    let rows = tree.rows(&root);
+    assert_eq!(names(&rows[0]), ["skills", "design"]);
+    assert_eq!(rows.len(), 2);
+    // La marca sigue en esa fila, para continuar con las flechas.
+    assert_eq!(tree.cursor.as_ref(), Some(&rows[0].entry().path));
+
+    tree.activate(&rows[0]);
+    let rows = tree.rows(&root);
+    assert_eq!(names(&rows[0]), ["skills"]);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(tree.cursor.as_ref(), Some(&rows[0].entry().path));
+    let _ = std::fs::remove_dir_all(&root);
+}

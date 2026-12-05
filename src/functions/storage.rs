@@ -103,3 +103,23 @@ pub fn remember_project(project: &std::path::Path) {
     map.insert("recent_projects".to_owned(), recent.into());
     write_file("settings.json", &map);
 }
+
+/// Quita un proyecto del historial; no toca nada del disco más que ese ajuste.
+pub fn remove_recent(project: &std::path::Path) {
+    let mut map = read_file("settings.json");
+    drop_recent(&mut map, project);
+    write_file("settings.json", &map);
+}
+
+fn drop_recent(map: &mut Map, project: &std::path::Path) {
+    if let Some(list) = map
+        .get_mut("recent_projects")
+        .and_then(|v| v.as_array_mut())
+    {
+        list.retain(|p| p.as_str().map(std::path::Path::new) != Some(project));
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/functions/storage.rs"]
+mod tests;

@@ -28,3 +28,19 @@ fn only_the_block_is_touched() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Mío\n");
     let _ = std::fs::remove_dir_all(project);
 }
+
+#[test]
+fn a_new_tutti_folder_is_explained_in_agents_md_instead_of_a_readme() {
+    let project = std::env::temp_dir().join(format!("tutti-new-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&project);
+    std::fs::create_dir_all(&project).unwrap();
+    let dir = crate::functions::tutti::ensure_dir(&project, "").unwrap();
+    assert!(!dir.join("README.md").exists());
+    assert!(state(&project).up_to_date);
+    assert!(block(&project).contains("`.tutti/specs/`"));
+    // Quitado el bloque, usar la carpeta no lo vuelve a poner.
+    remove(&project).unwrap();
+    crate::functions::tutti::ensure_dir(&project, "specs").unwrap();
+    assert!(!project.join("AGENTS.md").exists());
+    let _ = std::fs::remove_dir_all(project);
+}

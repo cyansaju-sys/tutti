@@ -10,8 +10,6 @@ use eframe::egui::{
 use crate::ui::theme::{ACCENT, ACCENT_BG, BG, LINE, MUTED, TEXT, overlay};
 
 pub const ROW: f32 = 28.0;
-/// Lo que se explica en lo que necesita un agente, que esta versión aún no integra.
-pub const NO_AGENT: &str = "Los agentes aún no están integrados en esta versión";
 
 macro_rules! icon {
     ($name:literal) => {

@@ -14,3 +14,4 @@ pub mod sidebar;
 pub mod terminal;
 pub mod titlebar;
 pub mod tutti;
+pub mod welcome;

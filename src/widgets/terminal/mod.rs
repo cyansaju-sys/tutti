@@ -17,15 +17,16 @@ use crate::functions::orchestra::session::Session;
 use crate::functions::problems::Problem;
 use crate::functions::{mcp, prefs};
 use crate::ui::palette;
+use crate::ui::tab;
 use crate::ui::theme;
-use crate::ui::theme::{ACCENT, ACCENT_BG, DANGER, MUTED, TERMINAL, TERMINAL_BAR, TEXT, overlay};
+use crate::ui::theme::{ACCENT, DANGER, MUTED, TERMINAL, TERMINAL_BAR, TEXT, overlay};
 
 const FONT_SIZE: f32 = 12.0;
 const SCROLLBACK: usize = 5000;
-const HEADER_HEIGHT: f32 = 38.0;
+const HEADER_HEIGHT: f32 = tab::BAR;
 const LIST_WIDTH: f32 = 150.0;
 const LIST_MIN_WIDTH: f32 = 100.0;
-const ROW_HEIGHT: f32 = 26.0;
+const ROW_HEIGHT: f32 = tab::HEIGHT + 4.0;
 /// Sin salida durante este tiempo, ya no trabaja.
 const BUSY_QUIET: Duration = Duration::from_millis(1500);
 
@@ -848,16 +849,8 @@ impl Terminals {
         let header = Rect::from_min_size(full.min, vec2(full.width(), HEADER_HEIGHT));
         let body = Rect::from_min_max(pos2(full.left(), header.bottom()), full.max);
 
-        ui.painter().rect_filled(
-            header,
-            egui::CornerRadius {
-                nw: 7,
-                ne: 7,
-                sw: 0,
-                se: 0,
-            },
-            TERMINAL_BAR.get(),
-        );
+        ui.painter()
+            .rect_filled(header, tab::CARD_TOP, TERMINAL_BAR.get());
         self.header(ui, header, cwd);
         if self.show_problems {
             return problem_list(ui, body, cwd, problems);
@@ -911,14 +904,8 @@ impl Terminals {
 
     /// Cabecera: «Problemas | Terminal» a la izquierda; shell activo, «+» y cerrar a la derecha.
     fn header(&mut self, ui: &mut Ui, rect: Rect, cwd: &Path) {
-        // Borde inferior de la cabecera (dentro de ella: el fondo de la terminal, que va debajo, no lo tapa).
-        ui.painter().hline(
-            rect.x_range(),
-            rect.bottom() - 0.5,
-            Stroke::new(1.0, overlay(36)),
-        );
-
         // Selector de pestañas del panel.
+        tab::bar(ui.painter(), rect, tab::CARD_TOP);
         let font = FontId::proportional(12.0);
         let measure = |ui: &Ui, text: &str| {
             ui.painter()
@@ -926,34 +913,22 @@ impl Terminals {
                 .size()
                 .x
         };
-        let (w_problems, w_terminal) = (
-            measure(ui, "Problemas") + 24.0,
-            measure(ui, "Terminal") + 24.0,
-        );
-        let group = Rect::from_min_size(
-            pos2(rect.left() + 10.0, rect.center().y - 13.0),
-            vec2(w_problems + w_terminal + 4.0, 26.0),
-        );
-        ui.painter().rect_stroke(
-            group,
-            6.0,
-            Stroke::new(1.0, overlay(30)),
-            egui::StrokeKind::Inside,
-        );
-        let problems = Rect::from_min_size(group.min + vec2(2.0, 2.0), vec2(w_problems, 22.0));
-        let terminal = Rect::from_min_size(
-            problems.right_top() + vec2(0.0, 0.0),
-            vec2(w_terminal, 22.0),
-        );
+        let mut x = rect.left();
         let mut pick = None;
-        for (area, label, is_problems) in
-            [(problems, "Problemas", true), (terminal, "Terminal", false)]
-        {
+        let mut strip = tab::Strip::default();
+        for (label, is_problems) in [("Problemas", true), ("Terminal", false)] {
+            let size = vec2(measure(ui, label) + 28.0, tab::HEIGHT);
+            let area = Rect::from_min_size(pos2(x, rect.bottom() - size.y), size);
+            x = area.right();
             let response = ui.interact(area, Id::unique(("panel-tab", label)), Sense::click());
             let active = self.show_problems == is_problems;
-            if active {
-                ui.painter().rect_filled(area, 4.0, ACCENT_BG.get());
-            }
+            strip.paint(
+                ui.painter(),
+                area,
+                TERMINAL.get(),
+                active,
+                response.hovered(),
+            );
             ui.painter().text(
                 area.center(),
                 Align2::CENTER_CENTER,
@@ -1083,8 +1058,6 @@ impl Terminals {
 
     /// Lista vertical de terminales (icono + nombre del shell), con «×» al pasar el ratón.
     fn list(&mut self, ui: &mut Ui, rect: Rect) {
-        ui.painter()
-            .vline(rect.left(), rect.y_range(), Stroke::new(1.0, overlay(20)));
         let mut select = None;
         let mut close = None;
         for (i, t) in self.items.iter().enumerate() {
@@ -1093,18 +1066,15 @@ impl Terminals {
                 vec2(rect.width() - 1.0, ROW_HEIGHT),
             );
             let response = ui.interact(row, Id::unique(("term-row", i)), Sense::click());
-            if i == self.active {
-                ui.painter().rect_filled(row, 0.0, ACCENT_BG.get());
-            } else if response.hovered() {
-                ui.painter().rect_filled(row, 0.0, overlay(15));
-            }
+            let pill = row.shrink2(vec2(6.0, 2.0));
+            tab::list_row(ui.painter(), pill, i == self.active, response.hovered());
             terminal_icon(
                 ui.painter(),
-                pos2(row.left() + 16.0, row.center().y),
+                pos2(row.left() + 20.0, row.center().y),
                 MUTED.get(),
             );
             ui.painter().text(
-                pos2(row.left() + 30.0, row.center().y),
+                pos2(row.left() + 34.0, row.center().y),
                 Align2::LEFT_CENTER,
                 &t.shell,
                 FontId::proportional(12.0),
@@ -1115,7 +1085,7 @@ impl Terminals {
                 },
             );
             let x_rect =
-                Rect::from_center_size(pos2(row.right() - 14.0, row.center().y), vec2(16.0, 16.0));
+                Rect::from_center_size(pos2(row.right() - 20.0, row.center().y), vec2(16.0, 16.0));
             let x_response = ui.interact(x_rect, Id::unique(("term-row-close", i)), Sense::click());
             if response.hovered() {
                 let s = Stroke::new(

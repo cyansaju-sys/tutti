@@ -9,7 +9,7 @@ use crate::functions::problems::{self, Problem};
 use crate::i18n::{t, tv};
 use crate::ui::dialog::{Answer, Confirm};
 use crate::ui::theme;
-use crate::ui::theme::{BG, LINE, MUTED, PANEL, SURFACE, TERMINAL};
+use crate::ui::theme::{BG, PANEL, SURFACE, TERMINAL, TEXT};
 use crate::widgets::agents::{self, AgentsPanel};
 use crate::widgets::file_editor::FileEditor;
 use crate::widgets::file_tree::{Action as TreeAction, FileTree, TreeEvent};
@@ -26,12 +26,13 @@ use crate::widgets::sidebar::{Sidebar, Tab};
 use crate::widgets::terminal::Terminals;
 use crate::widgets::titlebar::{self, Action};
 use crate::widgets::tutti::TuttiView;
+use crate::widgets::welcome::{self, Welcome};
 
-/// Una zona de la ventana como «tarjeta»: fondo propio, borde fino y esquinas redondeadas (`rounded-lg border border-line`).
+/// Una zona de la ventana como «tarjeta»: fondo propio, borde fino y esquinas redondeadas.
 fn card(ui: &mut Ui, fill: Color32, add: impl FnOnce(&mut Ui)) {
     Frame::NONE
         .fill(fill)
-        .stroke(Stroke::new(1.0, LINE.get()))
+        .stroke(Stroke::new(1.0, theme::overlay(8)))
         .corner_radius(8.0)
         .inner_margin(Margin::same(1))
         .show(ui, |ui| {
@@ -39,6 +40,11 @@ fn card(ui: &mut Ui, fill: Color32, add: impl FnOnce(&mut Ui)) {
             add(ui);
         });
 }
+
+/// Lo mínimo que mide cada lado cuando agentes y editor comparten el centro.
+const SPLIT_MIN: f32 = 280.0;
+/// El hueco entre los dos: el mismo que separa la barra lateral del centro.
+const SPLIT_GAP: i8 = 4;
 
 /// Argumento con el que se abre una ventana sin proyecto.
 const NEW_WINDOW: &str = "--new-window";
@@ -92,6 +98,8 @@ pub struct App {
     search: SearchPanel,
     agents: AgentsPanel,
     panes: Panes,
+    /// Lo que se ve en el centro sin nada abierto.
+    welcome: Welcome,
     /// Reparto de tareas entre agentes (servidor MCP «tutti»); `None` si está desactivado.
     hub: Option<Hub>,
     /// Cuándo se pulsó Ctrl+K, a la espera del Ctrl+O.
@@ -138,6 +146,7 @@ impl Default for App {
             search: SearchPanel::default(),
             agents: AgentsPanel::default(),
             panes: Panes::default(),
+            welcome: Welcome::default(),
             hub: None,
             chord: None,
             discarding: None,
@@ -406,6 +415,68 @@ impl App {
         }
     }
 
+    fn welcome_event(&mut self, ctx: &egui::Context, event: welcome::Event) {
+        match event {
+            welcome::Event::OpenFolder => self.title_action(ctx, Action::OpenFolder),
+            welcome::Event::OpenFile => self.title_action(ctx, Action::OpenFile),
+            welcome::Event::NewTerminal => self.title_action(ctx, Action::NewTerminal),
+            welcome::Event::OpenProject(dir) => self.title_action(ctx, Action::OpenRecent(dir)),
+            welcome::Event::OpenAgent(agent) if self.tree.root().is_some() => {
+                let cwd = self.cwd();
+                self.panes.open(ctx, &cwd, &agent);
+            }
+            welcome::Event::OpenAgent(_) => {
+                self.footer
+                    .notify(true, t("store.openProjectFirst").to_owned());
+            }
+            welcome::Event::MoreAgents => {
+                self.sidebar.tab = Tab::Agents;
+                self.sidebar.open = true;
+            }
+        }
+    }
+
+    /// Los agentes a la izquierda y el editor a la derecha, cada uno en su tarjeta y con el reparto
+    /// que se quiera.
+    fn split_center(&mut self, ui: &mut Ui, title: Option<&str>) {
+        self.panes.beside_files();
+        let width = ui.available_width();
+        egui::Panel::right("editor-split")
+            .resizable(true)
+            .default_size(width / 2.0)
+            .min_size(SPLIT_MIN)
+            .max_size(width - SPLIT_MIN)
+            .show_separator_line(false)
+            .frame(gap(SPLIT_GAP, 0, 0, 0))
+            .show(ui, |ui| {
+                card(ui, SURFACE.get(), |ui| self.editor_area(ui, title));
+            });
+        egui::CentralPanel::default()
+            .frame(Frame::NONE)
+            .show(ui, |ui| {
+                card(ui, SURFACE.get(), |ui| {
+                    let cwd = self.cwd();
+                    self.panes.tabs(ui, false);
+                    self.panes.grid(ui, &cwd, false);
+                });
+            });
+    }
+
+    fn editor_area(&mut self, ui: &mut Ui, title: Option<&str>) {
+        // Con el teclado en una terminal o en un agente, los atajos son suyos.
+        let shortcuts = !self.terminals.has_focus(ui.ctx()) && !self.panes.has_focus(ui.ctx());
+        let shown = self.editor.ui(ui, self.tree.root(), title, shortcuts);
+        if shown.extra_closed {
+            self.tutti.cancel_form();
+        } else if shown.extra_active
+            && let Some(file) = self.tutti.form_ui(ui)
+        {
+            self.editor.open(file);
+        } else if shown.graph_active {
+            self.graph.show(ui, &mut self.git);
+        }
+    }
+
     /// Los atajos del menú «Archivo». Con el teclado en la terminal son suyos (Ctrl+E, Ctrl+K…).
     fn shortcuts(&mut self, ctx: &egui::Context) {
         self.panes.shortcuts(ctx);
@@ -502,7 +573,7 @@ impl App {
             .exact_size(footer::HEIGHT)
             .resizable(false)
             .show_separator_line(false)
-            .frame(Frame::NONE.fill(PANEL.get()).corner_radius(CornerRadius {
+            .frame(Frame::NONE.fill(BG.get()).corner_radius(CornerRadius {
                 sw: radius,
                 se: radius,
                 ..CornerRadius::ZERO
@@ -520,7 +591,7 @@ impl App {
         // Barra lateral: iconos + sección, juntos en una tarjeta.
         let mut tree_event = None;
         // Cerrada solo quedan los iconos; usa otro id para conservar el ancho que tenía abierta.
-        let base = Sidebar::bar_width() + 7.0;
+        let base = Sidebar::bar_width() + 8.0;
         let right = self.settings.right;
         let side = if right {
             egui::Panel::right
@@ -555,7 +626,7 @@ impl App {
                     let bar = Rect::from_min_size(pos2(left, rect.top()), size);
                     ui.scope_builder(UiBuilder::new().max_rect(bar), |ui| {
                         let settings = &mut self.settings;
-                        self.sidebar.bar(ui, right, |ui| settings.gear(ui));
+                        self.sidebar.bar(ui, |ui| settings.gear(ui));
                     });
                     if self.sidebar.open {
                         let section = if right {
@@ -566,15 +637,17 @@ impl App {
                         ui.scope_builder(UiBuilder::new().max_rect(section), |ui| {
                             let tab = self.sidebar.tab;
                             ui.spacing_mut().item_spacing.y = 0.0;
-                            ui.add_space(8.0);
+                            ui.add_space(12.0);
                             ui.horizontal(|ui| {
                                 ui.add_space(14.0);
                                 ui.label(
                                     egui::RichText::new(tab.title())
-                                        .size(12.0)
-                                        .color(MUTED.get().gamma_multiply(0.75)),
+                                        .size(15.0)
+                                        .strong()
+                                        .color(TEXT.get()),
                                 );
                             });
+                            ui.add_space(10.0);
                             // El resto de apartados están todavía vacíos.
                             if tab == Tab::Files {
                                 self.tree.ui(ui, TreeAction::ALL);
@@ -617,6 +690,15 @@ impl App {
         }
         if self.tutti.take_changed() {
             self.editor.reload_clean();
+        }
+        if let Some(ask) = self.tutti.take_ask() {
+            let cwd = self.cwd();
+            if let Err(e) = self
+                .panes
+                .open_with_task(ui.ctx(), &cwd, &ask.agent, &ask.prompt)
+            {
+                self.footer.notify(true, e);
+            }
         }
         for (error, text) in self.tutti.take_notices() {
             self.footer.notify(error, text);
@@ -673,9 +755,9 @@ impl App {
             panel
                 .show_separator_line(false)
                 .frame(if right {
-                    gap(4, 1, 1, 4)
+                    gap(4, 2, 2, 4)
                 } else {
-                    gap(1, 4, 1, 4)
+                    gap(2, 4, 2, 4)
                 })
                 .show(ui, |ui| {
                     card(ui, TERMINAL.get(), |ui| {
@@ -688,21 +770,30 @@ impl App {
         let bottom = if self.terminals.open { 2 } else { 4 };
         egui::CentralPanel::default()
             .frame(if right {
-                gap(4, 1, 0, bottom)
+                gap(4, 2, 0, bottom)
             } else {
-                gap(1, 4, 0, bottom)
+                gap(2, 4, 0, bottom)
             })
             .show(ui, |ui| {
+                // El formulario de creación de Tutti es una pestaña más del editor.
+                let title = self.tutti.form_title();
+                if title.is_some() && !self.form_tab {
+                    self.editor.show_extra(); // acaba de abrirse: se pone delante
+                }
+                self.form_tab = title.is_some();
+                let opened = self.editor.take_opened();
+                // Con un agente y algo abierto, si cabe, se reparten el centro.
+                if self.panes.any()
+                    && (!self.editor.is_empty() || title.is_some())
+                    && ui.available_width() >= 2.0 * SPLIT_MIN
+                {
+                    self.split_center(ui, title);
+                    return;
+                }
+                if opened {
+                    self.panes.show_files();
+                }
                 card(ui, SURFACE.get(), |ui| {
-                    // El formulario de creación de Tutti es una pestaña más del editor.
-                    let title = self.tutti.form_title();
-                    if title.is_some() && !self.form_tab {
-                        self.editor.show_extra(); // acaba de abrirse: se pone delante
-                    }
-                    self.form_tab = title.is_some();
-                    if self.editor.take_opened() {
-                        self.panes.show_files();
-                    }
                     let files = self.editor.has_tab() || title.is_some();
                     if self.panes.any() {
                         self.panes.tabs(ui, files);
@@ -712,17 +803,13 @@ impl App {
                         self.panes.grid(ui, &cwd, files);
                         return;
                     }
-                    let shortcuts = !self.terminals.has_focus(ui.ctx());
-                    let shown = self.editor.ui(ui, self.tree.root(), title, shortcuts);
-                    if shown.extra_closed {
-                        self.tutti.cancel_form();
-                    } else if shown.extra_active
-                        && let Some(file) = self.tutti.form_ui(ui)
-                    {
-                        self.editor.open(file);
-                    } else if shown.graph_active {
-                        self.graph.show(ui, &mut self.git);
+                    if !self.panes.any() && self.editor.is_empty() && title.is_none() {
+                        if let Some(event) = self.welcome.show(ui, self.tree.root()) {
+                            self.welcome_event(ui.ctx(), event);
+                        }
+                        return;
                     }
+                    self.editor_area(ui, title);
                 });
             });
         if let Some(picker) = &mut self.picker

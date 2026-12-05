@@ -4,9 +4,11 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
-use super::TuttiView;
-use super::parts::{Chip, NO_AGENT, chip, elided, icon, label, note, pill};
+use super::parts::{Chip, chip, elided, icon, label, note, pill};
+use super::{Dialog, TuttiView};
 use crate::functions::tutti::agents_md::{self, Source};
+use crate::functions::tutti::ask;
+use crate::i18n::t;
 use crate::ui::glyphs::chevron;
 use crate::ui::theme::{ACCENT, DANGER, LINE, MUTED, TEXT, overlay};
 
@@ -53,6 +55,10 @@ impl TuttiView {
         ui.add_space(4.0);
 
         let (mut write, mut remove, mut create) = (false, false, false);
+        let (mut fill, mut generate) = (false, false);
+        let can = self.can_ask();
+        let fill_tip = self.ask_tip(t("tutti.agentsFillTip"));
+        let generate_tip = self.ask_tip(t("ctx.generateTip"));
         ui.horizontal_wrapped(|ui| {
             ui.add_space(8.0);
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
@@ -60,14 +66,7 @@ impl TuttiView {
                 create = chip(ui, "Crear AGENTS.md", None, Chip::Accent, true, "");
             }
             if pointer.exists && !pointer.own_content {
-                chip(
-                    ui,
-                    "Rellenar con el agente",
-                    None,
-                    Chip::Accent,
-                    false,
-                    NO_AGENT,
-                );
+                fill = chip(ui, t("tutti.agentsFill"), None, Chip::Accent, can, fill_tip);
             }
             if pointer.exists && !ok {
                 let text = if pointer.has_block {
@@ -84,19 +83,29 @@ impl TuttiView {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.add_space(8.0);
-            chip(
+            generate = chip(
                 ui,
-                "Generar con IA",
+                t("ctx.generate"),
                 Some(icon!("auto_awesome")),
                 Chip::Accent,
-                false,
-                NO_AGENT,
+                can,
+                generate_tip,
             );
         });
         ui.add_space(6.0);
         self.received(ui, opened);
         self.pointer = Some(pointer);
 
+        if fill {
+            self.send(ask::fill_agents_md(&project, &self.data));
+        }
+        if generate {
+            if ask::context_written(&project) {
+                self.dialog = Some(Dialog::ReplaceContext);
+            } else {
+                self.generate_context();
+            }
+        }
         let result = if write || create {
             agents_md::write(&project).map(Some)
         } else if remove {
@@ -114,6 +123,16 @@ impl TuttiView {
         }
         self.changed = true;
         self.refresh();
+    }
+
+    pub(super) fn generate_context(&mut self) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        match ask::context(&project) {
+            Ok(prompt) => self.send(prompt),
+            Err(e) => self.error(e),
+        }
     }
 
     /// «Lo que reciben los agentes»: el total de tokens y, desplegado, de qué archivos.

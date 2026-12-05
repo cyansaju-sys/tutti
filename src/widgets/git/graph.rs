@@ -29,7 +29,7 @@ pub(super) const STEP: f32 = 16.0;
 const HEIGHT: f32 = 28.0;
 const UNCOMMITTED: Color32 = Color32::from_rgb(0x8b, 0x92, 0xa8);
 
-fn color(index: usize) -> Color32 {
+pub(super) fn color(index: usize) -> Color32 {
     let (r, g, b) = COLORS[index % COLORS.len()];
     Color32::from_rgb(r, g, b)
 }
@@ -680,7 +680,7 @@ impl Graph {
 }
 
 /// Las líneas de la fila y el punto del commit.
-pub(super) fn lines(ui: &Ui, rect: Rect, row: &Row, commit: &Commit) {
+fn lines(ui: &Ui, rect: Rect, row: &Row, commit: &Commit) {
     let p = ui.painter();
     let x = |lane: usize| rect.left() + lane as f32 * STEP + STEP / 2.0;
     let (top, mid, bottom) = (rect.top(), rect.center().y, rect.bottom());

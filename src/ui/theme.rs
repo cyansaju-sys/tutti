@@ -192,8 +192,8 @@ fn visuals(ctx: &egui::Context) {
     let pop = POP.get();
     v.window_fill = Color32::from_rgba_unmultiplied(pop.r(), pop.g(), pop.b(), 245);
     v.window_stroke = Stroke::new(1.0, overlay(20));
-    v.window_corner_radius = CornerRadius::same(6);
-    v.menu_corner_radius = CornerRadius::same(6);
+    v.window_corner_radius = CornerRadius::same(12);
+    v.menu_corner_radius = CornerRadius::same(12);
     v.popup_shadow = egui::epaint::Shadow {
         offset: [0, 6],
         blur: 18,
@@ -203,7 +203,7 @@ fn visuals(ctx: &egui::Context) {
     v.override_text_color = None;
     v.text_cursor.stroke = Stroke::new(1.5, ACCENT.get());
 
-    let radius = CornerRadius::same(4);
+    let radius = CornerRadius::same(8);
     for w in [
         &mut v.widgets.noninteractive,
         &mut v.widgets.inactive,
@@ -230,7 +230,7 @@ fn visuals(ctx: &egui::Context) {
     ctx.set_theme(theme);
     ctx.set_visuals_of(theme, v);
     ctx.all_styles_mut(|style| {
-        style.spacing.menu_margin = egui::Margin::symmetric(3, 4);
+        style.spacing.menu_margin = egui::Margin::same(6);
         // Como en la app anterior (`user-select: none`): los rótulos no se seleccionan; solo los
         // campos y el contenido que lo pida.
         style.interaction.selectable_labels = false;

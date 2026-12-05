@@ -26,11 +26,11 @@ pub fn strip_block(text: &str) -> String {
     }
 }
 
-/// El bloque: solo apunta a la carpeta (la que use el proyecto) y a su README.
+/// El bloque: dice qué hay en la carpeta de Tutti (la que use el proyecto).
 pub fn block(project: &Path) -> String {
     let dir = dir_name(project);
     format!(
-        "{START}\n## Contexto del proyecto (Tutti)\n\nEste proyecto guarda su configuración y lo que necesitas saber en `{dir}/`, y lo mantiene Tutti (no edites este bloque a mano). Léelo antes de empezar y consúltalo cuando aplique a lo que haces.\n\nConsulta `{dir}/README.md` para saber qué hay en cada carpeta.\n{END}\n"
+        "{START}\n## Contexto del proyecto (Tutti)\n\nEste proyecto guarda lo que necesitas saber en `{dir}/`, y lo mantiene Tutti (no edites este bloque a mano). Léelo antes de empezar y consúltalo cuando aplique a lo que haces. Se versiona con git: así todo el equipo comparte lo mismo. Las subcarpetas solo aparecen cuando se añade algo desde la pestaña Tutti.\n\n- `{dir}/specs/`: las especificaciones, una carpeta por spec con `requirements.md` (qué debe hacer), `design.md` (cómo) y `tasks.md` (las tareas, como casillas).\n- `{dir}/docs/`: documentación por categorías (Diátaxis): `tutorials`, `how-to`, `reference` y `explanation`.\n- `{dir}/steering/`: guías para los agentes. `contexto.md` es el contexto del proyecto. Una cabecera `inclusion: always | fileMatch | manual | auto` dice cuándo se entrega cada una.\n- `{dir}/hooks/`: un `.json` por hook, en el formato de Kiro. No se ejecutan hasta que se permiten en el proyecto.\n- `{dir}/skills/`: habilidades reutilizables (una carpeta por skill, con su `SKILL.md`).\n- `{dir}/settings.json`: los permisos del proyecto.\n{END}\n"
     )
 }
 

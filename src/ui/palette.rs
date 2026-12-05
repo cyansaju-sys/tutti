@@ -1,4 +1,4 @@
-//! Los colores de la app (`styles/index.css` de la anterior): oscuro, claro y, si se pide, teñidos
+//! Los colores de la app: gris grafito con acento cobre, en oscuro y claro y, si se pide, teñidos
 //! con el color de acento del sistema.
 
 use std::sync::RwLock;
@@ -39,21 +39,21 @@ const fn hex(rgb: u32) -> Color32 {
 
 pub const DARK: Palette = Palette {
     light: false,
-    bg: hex(0x07080c),
-    bar: hex(0x0a0c12),
-    terminal: hex(0x090c14),
-    terminal_bar: hex(0x0e121c),
-    surface: hex(0x0d0f16),
-    panel: hex(0x11141d),
-    pop: hex(0x0f121a),
-    line: hex(0x363c4f),
-    accent: hex(0xa9c2e0),
-    accent_dim: hex(0x5f7189),
-    muted: hex(0x7a8099),
-    text: hex(0xe6e8ef),
-    accent_bg: hex(0x222c3c),
-    accent_bg_dark: hex(0x1b2330),
-    selection: hex(0x2b3a52),
+    bg: hex(0x17191c),
+    bar: hex(0x1d2023),
+    terminal: hex(0x222429),
+    terminal_bar: hex(0x222429),
+    surface: hex(0x222429),
+    panel: hex(0x222429),
+    pop: hex(0x282b31),
+    line: hex(0x3a3e47),
+    accent: hex(0xe6a57e),
+    accent_dim: hex(0x8a6a57),
+    muted: hex(0x8a8f9a),
+    text: hex(0xe6e8ec),
+    accent_bg: hex(0x3a2b22),
+    accent_bg_dark: hex(0x2f231c),
+    selection: hex(0x4a362a),
     danger: hex(0xff6b81),
     ok: hex(0x7ee0a1),
     git_modified: hex(0xe2c08d),
@@ -67,21 +67,21 @@ pub const DARK: Palette = Palette {
 /// Tonos suaves, sin blanco puro: un fondo grande y brillante cansa la vista.
 pub const LIGHT: Palette = Palette {
     light: true,
-    bg: hex(0xdfe3ea),
-    bar: hex(0xd7dce5),
-    terminal: hex(0xf1f2f6),
-    terminal_bar: hex(0xe9ebf1),
-    surface: hex(0xf1f2f6),
-    panel: hex(0xe9ebf1),
-    pop: hex(0xf6f7fa),
-    line: hex(0xc8cdd9),
-    accent: hex(0x3a5878),
-    accent_dim: hex(0x9bb3ce),
-    muted: hex(0x5b6277),
-    text: hex(0x272c3b),
-    accent_bg: hex(0xd3deeb),
-    accent_bg_dark: hex(0xc9d6e6),
-    selection: hex(0xc4d3ea),
+    bg: hex(0xe8e4de),
+    bar: hex(0xe0dbd4),
+    terminal: hex(0xf7f5f1),
+    terminal_bar: hex(0xefece6),
+    surface: hex(0xf7f5f1),
+    panel: hex(0xefece6),
+    pop: hex(0xfaf9f6),
+    line: hex(0xd3ccc2),
+    accent: hex(0x9a5530),
+    accent_dim: hex(0xd0ab94),
+    muted: hex(0x6d645b),
+    text: hex(0x2e2925),
+    accent_bg: hex(0xf0dfd3),
+    accent_bg_dark: hex(0xe9d4c5),
+    selection: hex(0xecd3c2),
     danger: hex(0xc92c47),
     ok: hex(0x17803f),
     git_modified: hex(0x8f5f00),
@@ -121,17 +121,18 @@ pub fn build(light: bool, accent: Option<[u8; 3]>) -> Palette {
         };
         from_oklch(l, chroma.min(max), hue)
     };
-    let surface = tone(0.214, 0.015, 0.96, 0.012);
-    let panel = tone(0.235, 0.016, 0.935, 0.016);
+    // Editor, terminal y paneles; en oscuro, el marco de la ventana va más oscuro.
+    let surface = tone(0.26, 0.015, 0.96, 0.012);
+    let panel = tone(0.26, 0.015, 0.935, 0.016);
     let accent_bg = tone(0.33, 0.07, 0.87, 0.05);
     Palette {
-        bg: tone(0.17, 0.012, 0.905, 0.022),
-        bar: tone(0.19, 0.014, 0.885, 0.026),
+        bg: tone(0.213, 0.012, 0.905, 0.022),
+        bar: tone(0.24, 0.014, 0.885, 0.026),
         surface,
         panel,
         terminal: surface,
         terminal_bar: panel,
-        pop: tone(0.245, 0.017, 0.975, 0.008),
+        pop: tone(0.285, 0.017, 0.975, 0.008),
         line: tone(0.36, 0.025, 0.84, 0.03),
         muted: tone(0.67, 0.045, 0.5, 0.04),
         text: tone(0.94, 0.014, 0.3, 0.03),

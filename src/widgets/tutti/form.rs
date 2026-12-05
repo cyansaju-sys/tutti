@@ -6,11 +6,13 @@ use eframe::egui::{
     Ui, pos2, vec2,
 };
 
-use super::parts::{Chip, NO_AGENT, chip};
+use super::parts::{Chip, chip};
+use super::picker::Picker;
 use crate::functions::tutti::Section;
 use crate::functions::tutti::forms::{Form, Input, choice_hint, note};
+use crate::i18n::t;
 use crate::ui::input;
-use crate::ui::theme::{ACCENT, ACCENT_BG, BG, DANGER, LINE, MUTED, TEXT};
+use crate::ui::theme::{ACCENT, ACCENT_BG, BG, DANGER, LINE, MUTED, TEXT, overlay};
 use crate::widgets::menu::{self, SelectStyle};
 
 pub enum Outcome {
@@ -24,7 +26,8 @@ pub enum Outcome {
 /// `max-w-2xl`.
 const MAX_WIDTH: f32 = 672.0;
 
-pub fn show(ui: &mut Ui, form: &mut Form, dir: &str) -> Outcome {
+/// `picker`: a quién se le pediría rellenar lo creado.
+pub fn show(ui: &mut Ui, form: &mut Form, dir: &str, picker: &mut Picker) -> Outcome {
     let mut outcome = Outcome::Editing;
     let mut first = form.focus_first;
     form.focus_first = false;
@@ -55,8 +58,14 @@ pub fn show(ui: &mut Ui, form: &mut Form, dir: &str) -> Outcome {
                             continue;
                         }
                         let bad = problem.filter(|p| p.0 == f.key);
-                        ui.label(RichText::new(f.label).size(11.0).color(MUTED.get()));
-                        ui.add_space(4.0);
+                        if !f.label.is_empty() {
+                            ui.label(RichText::new(f.label).size(11.0).color(MUTED.get()));
+                            ui.add_space(4.0);
+                        }
+                        // Si las instrucciones las redacta el agente, no se escriben aquí.
+                        let delegated = f.key == "instructions"
+                            && picker.current().is_some()
+                            && form.get("useAgent") == "true";
                         match &f.input {
                             Input::Text(hint) | Input::Long(hint) => {
                                 let long = matches!(f.input, Input::Long(_));
@@ -66,14 +75,27 @@ pub fn show(ui: &mut Ui, form: &mut Form, dir: &str) -> Outcome {
                                 } else {
                                     TextEdit::singleline(value)
                                 };
-                                let response =
-                                    ui.add(input::styled(edit, hint).desired_width(width));
+                                let response = ui.add_enabled(
+                                    !delegated,
+                                    input::styled(edit, hint).desired_width(width),
+                                );
                                 if bad.is_some() {
                                     ring(ui, response.rect);
                                 }
                                 if first {
                                     response.request_focus();
                                     first = false;
+                                }
+                            }
+                            Input::AskAgent => {
+                                let mut on = form.get(f.key) == "true";
+                                let text = if picker.current().is_some() {
+                                    t("skf.agent")
+                                } else {
+                                    t("skf.noAgent")
+                                };
+                                if checkbox(ui, &mut on, text, picker) {
+                                    *form.value_mut(f.key) = on.to_string();
                                 }
                             }
                             Input::Select(options) => {
@@ -125,8 +147,15 @@ pub fn show(ui: &mut Ui, form: &mut Form, dir: &str) -> Outcome {
                             outcome = Outcome::Cancel;
                         }
                     });
-                    if form.section == Section::Steering && foundation_box(ui) {
-                        outcome = Outcome::Foundation;
+                    if form.section == Section::Steering {
+                        let mut on = form.get("askFoundation") != "false";
+                        let before = on;
+                        if foundation_box(ui, &mut on, picker) {
+                            outcome = Outcome::Foundation;
+                        }
+                        if on != before {
+                            *form.value_mut("askFoundation") = on.to_string();
+                        }
                     }
                 });
             });
@@ -148,7 +177,7 @@ pub fn show(ui: &mut Ui, form: &mut Form, dir: &str) -> Outcome {
 }
 
 /// Los tres archivos base, aparte del formulario. Devuelve si se pidió crearlos.
-fn foundation_box(ui: &mut Ui) -> bool {
+fn foundation_box(ui: &mut Ui, ask: &mut bool, picker: &mut Picker) -> bool {
     ui.add_space(32.0);
     egui::Frame::NONE
         .stroke(Stroke::new(1.0, LINE.get()))
@@ -164,12 +193,48 @@ fn foundation_box(ui: &mut Ui) -> bool {
                     .color(MUTED.get()),
             );
             ui.add_space(10.0);
-            // Sin agentes integrados no se les puede pedir que los rellenen.
-            ui.label(RichText::new(NO_AGENT).size(11.0).color(MUTED.get()));
+            let text = if picker.current().is_some() {
+                t("stf.baseAgent")
+            } else {
+                t("stf.baseNoAgent")
+            };
+            checkbox(ui, ask, text, picker);
             ui.add_space(10.0);
             chip(ui, "Crear los tres archivos", None, Chip::Outline, true, "")
         })
         .inner
+}
+
+/// Casilla de pedírselo a un agente y, marcada, a cuál; sin ninguno instalado, apagada.
+fn checkbox(ui: &mut Ui, on: &mut bool, text: &str, picker: &mut Picker) -> bool {
+    let installed = picker.current().is_some();
+    let mut value = *on && installed;
+    // El tema deja los controles sin fondo: la casilla necesita que se le vea.
+    let changed = ui
+        .scope(|ui| {
+            let widgets = &mut ui.visuals_mut().widgets;
+            for state in [
+                &mut widgets.noninteractive,
+                &mut widgets.inactive,
+                &mut widgets.hovered,
+                &mut widgets.active,
+            ] {
+                state.bg_fill = overlay(20);
+                state.bg_stroke = Stroke::new(1.0, LINE.get());
+            }
+            let label = RichText::new(text).size(12.0).color(TEXT.get());
+            ui.add_enabled(installed, egui::Checkbox::new(&mut value, label))
+                .changed()
+        })
+        .inner;
+    if changed {
+        *on = value;
+    }
+    if value {
+        ui.add_space(6.0);
+        picker.show(ui);
+    }
+    changed
 }
 
 /// `ring-1 ring-danger/70`.

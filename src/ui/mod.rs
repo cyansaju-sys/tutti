@@ -5,4 +5,5 @@ pub mod icons;
 pub mod input;
 pub mod palette;
 pub mod search_dialog;
+pub mod tab;
 pub mod theme;

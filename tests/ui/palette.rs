@@ -10,13 +10,15 @@ fn oklch_round_trips() {
 }
 
 #[test]
-fn a_blue_system_color_gives_a_soft_dark_surface() {
-    let surface = build(false, Some([0x35, 0x84, 0xe4])).surface;
-    let close = |a: u8, b: u8| a.abs_diff(b) <= 3;
-    assert!(
-        close(surface.r(), 0x14) && close(surface.g(), 0x1a) && close(surface.b(), 0x20),
-        "{surface:?}"
-    );
+fn a_blue_system_color_tints_editor_terminal_and_panels_alike() {
+    let tinted = build(false, Some([0x35, 0x84, 0xe4]));
+    let surface = tinted.surface;
+    assert!(surface.b() > surface.r(), "{surface:?}");
+    assert_eq!(tinted.terminal, surface);
+    assert_eq!(tinted.terminal_bar, surface);
+    assert_eq!(tinted.panel, surface);
+    // El marco de la ventana, más oscuro.
+    assert!(tinted.bg.b() < surface.b());
 }
 
 #[test]

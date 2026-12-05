@@ -10,7 +10,7 @@ use crate::i18n::t;
 use crate::ui::input;
 use crate::ui::theme::{ACCENT, BG, DANGER, MUTED, POP, TEXT, overlay, shadow};
 
-const RADIUS: u8 = 12;
+const RADIUS: u8 = 18;
 
 /// Solo la tarjeta y el velo. Devuelve lo que dé `add` y si hay que cerrar (Esc o clic fuera).
 pub fn frame<R>(

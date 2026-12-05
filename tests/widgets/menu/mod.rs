@@ -252,10 +252,10 @@ fn a_select_opens_its_menu_and_returns_the_chosen_value() {
     run(Vec::new());
     press(field.get().center());
     assert!(egui::Popup::is_any_open(&ctx));
-    // La segunda fila: bajo el campo, el hueco (4), el borde y relleno (5) y una fila y media.
+    // La segunda fila: bajo el campo, el hueco (4), el borde y relleno (7) y una fila y media.
     press(egui::pos2(
         field.get().center().x,
-        field.get().bottom() + 4.0 + 5.0 + ROW_HEIGHT * 1.5,
+        field.get().bottom() + 4.0 + 7.0 + ROW_HEIGHT * 1.5,
     ));
     assert_eq!(picked.borrow().as_deref(), Some("b"));
     assert!(!egui::Popup::is_any_open(&ctx));

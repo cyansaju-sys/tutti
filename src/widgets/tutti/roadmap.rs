@@ -5,11 +5,13 @@ use std::path::PathBuf;
 use eframe::egui::{Sense, Ui, pos2, vec2};
 
 use super::parts::{
-    self, Chip, NO_AGENT, ROW, chip, chip_width, dashed_button, elided, icon, icon_button, label,
-    note, paint_icon, pill,
+    self, Chip, ROW, chip, chip_width, dashed_button, elided, icon, icon_button, label, note,
+    paint_icon, pill,
 };
 use super::{Dialog, TuttiView, file_icon};
+use crate::functions::tutti::ask;
 use crate::functions::tutti::roadmap::{self, Item, Status};
+use crate::i18n::t;
 use crate::ui::glyphs::chevron;
 use crate::ui::theme::{ACCENT, ACCENT_BG, MUTED, OK, TEXT, WARNING, overlay};
 
@@ -45,20 +47,32 @@ impl TuttiView {
                 MUTED.get(),
             );
             let create = dashed_button(ui, "Crear con plantilla", true, true, "");
-            dashed_button(ui, "Generar con el agente", false, false, NO_AGENT);
+            let (can, tip) = (self.can_ask(), self.ask_tip(t("rm.draftTip")));
+            let draft = dashed_button(ui, t("rm.draft"), false, can, tip);
+            let rel = map.rel.clone();
             self.roadmap = Some(map);
             if create {
                 self.create_roadmap(opened);
+            }
+            if draft && let Some(project) = self.project.clone() {
+                // La plantilla primero: el agente la rellena.
+                match roadmap::create(&project) {
+                    Ok(_) => self.send(ask::draft_roadmap(&project, &rel)),
+                    Err(e) => self.error(e),
+                }
+                self.refresh();
             }
             return;
         }
 
         // El archivo y «¿Dónde nos quedamos?».
         // El botón conserva su tamaño; el nombre del archivo se recorta en lo que quede.
-        const RESUME: &str = "¿Dónde nos quedamos?";
+        let text = t("rm.resume");
+        let (can, tip) = (self.can_ask(), self.ask_tip(t("rm.resumeTip")));
+        let mut resume = false;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            let button = chip_width(ui, RESUME, true);
+            let button = chip_width(ui, text, true);
             let width = (ui.available_width() - button - 4.0).max(40.0);
             let (rect, response) = ui.allocate_exact_size(vec2(width, ROW), Sense::click());
             if response.hovered() {
@@ -72,15 +86,11 @@ impl TuttiView {
             if response.on_hover_text(&map.rel).clicked() {
                 *opened = Some(map.file.clone());
             }
-            chip(
-                ui,
-                RESUME,
-                Some(icon!("route")),
-                Chip::Accent,
-                false,
-                NO_AGENT,
-            );
+            resume = chip(ui, text, Some(icon!("route")), Chip::Accent, can, tip);
         });
+        if resume && let Some(project) = self.project.clone() {
+            self.send(ask::resume(&project, &map));
+        }
         if map.phases.is_empty() {
             note(ui, "No tiene fases: cada «## …» es una fase", MUTED.get());
         } else if map.current.is_none() {
@@ -172,15 +182,19 @@ impl TuttiView {
         let mut right = rect.right() - 6.0;
         // Los botones de la fila solo se ven con el ratón encima.
         if it.status == Status::Active && it.change.is_some() {
-            if hovered {
-                icon_button(
+            if hovered
+                && icon_button(
                     ui,
                     pos2(right - 10.0, cy),
                     ("rm-apply", it.line),
                     icon!("play"),
-                    NO_AGENT,
-                    false,
-                );
+                    self.ask_tip(t("sp.apply")),
+                    self.can_ask(),
+                )
+                .clicked()
+                && let (Some(project), Some(change)) = (self.project.clone(), &it.change)
+            {
+                self.send(ask::apply(&project, change));
             }
             right -= 22.0;
         }

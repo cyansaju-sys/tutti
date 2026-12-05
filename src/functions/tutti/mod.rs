@@ -1,6 +1,7 @@
 //! Lo que Tutti lee y escribe en la carpeta `.tutti` del proyecto: sin dibujar nada.
 
 pub mod agents_md;
+pub mod ask;
 pub mod forms;
 pub mod hooks;
 pub mod roadmap;
@@ -22,9 +23,8 @@ pub fn dir_name(project: &Path) -> &'static str {
     }
 }
 
-const README: &str = "# Tutti\n\nEsta carpeta la crea Tutti en cada proyecto y reúne lo que los agentes necesitan saber. Se versiona con git: así todo el equipo comparte lo mismo. Las subcarpetas solo aparecen cuando añades algo desde la pestaña Tutti.\n\n- `specs/`: las especificaciones, una carpeta por spec con `requirements.md` (qué debe hacer), `design.md` (cómo) y `tasks.md` (las tareas, como casillas).\n- `docs/`: documentación por categorías (Diátaxis): `tutorials`, `how-to`, `reference` y `explanation`.\n- `steering/`: guías para los agentes. `contexto.md` es el contexto del proyecto. Una cabecera `inclusion: always | fileMatch | manual | auto` dice cuándo se entrega cada una.\n- `hooks/`: un `.json` por hook, en el formato de Kiro. No se ejecutan hasta que los permites en el proyecto.\n- `skills/`: habilidades reutilizables (una carpeta por skill, con su `SKILL.md`).\n- `settings.json`: los permisos del proyecto.\n";
-
-/// Crea la carpeta de Tutti (con su README) y, si se pide, una subcarpeta suya. No toca lo que ya exista.
+/// Crea la carpeta de Tutti y, si se pide, una subcarpeta suya. No toca lo que ya exista. Al crear
+/// la carpeta, explica en AGENTS.md (en el bloque de Tutti) qué hay en ella.
 pub fn ensure_dir(project: &Path, sub: &str) -> Result<PathBuf, String> {
     let dir = tutti_dir(project);
     let target = if sub.is_empty() {
@@ -32,10 +32,11 @@ pub fn ensure_dir(project: &Path, sub: &str) -> Result<PathBuf, String> {
     } else {
         dir.join(sub)
     };
+    // Solo la primera vez: si luego se quita el bloque, no vuelve solo.
+    let new = !dir.exists();
     std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
-    let readme = dir.join("README.md");
-    if dir_name(project) == ".tutti" && !readme.exists() {
-        std::fs::write(readme, README).map_err(|e| e.to_string())?;
+    if new {
+        agents_md::write(project)?;
     }
     Ok(target)
 }
@@ -310,11 +311,20 @@ fn new_file(file: &Path, content: &str) -> Result<(), String> {
     std::fs::write(file, content).map_err(|e| e.to_string())
 }
 
-/// Una spec vacía (carpeta con sus tres archivos), sin agente; devuelve requirements.md.
-pub fn create_spec(project: &Path, description: &str) -> Result<PathBuf, String> {
+/// El nombre de la carpeta de una spec: las primeras palabras de lo que se pide.
+pub fn spec_name(description: &str) -> String {
     let words: Vec<&str> = description.split_whitespace().take(6).collect();
     let name = slug(&words.join(" "));
-    let name = name[..name.len().min(48)].trim_end_matches('-');
+    name.chars()
+        .take(48)
+        .collect::<String>()
+        .trim_end_matches('-')
+        .to_owned()
+}
+
+/// Una spec vacía (carpeta con sus tres archivos), sin agente; devuelve requirements.md.
+pub fn create_spec(project: &Path, description: &str) -> Result<PathBuf, String> {
+    let name = spec_name(description);
     if name.is_empty() {
         return Err("Escribe qué quieres".to_owned());
     }

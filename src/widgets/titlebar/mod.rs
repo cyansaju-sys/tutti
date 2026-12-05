@@ -10,7 +10,6 @@ use crate::i18n::t;
 use crate::ui::theme::{self, BG, DANGER, MUTED, TEXT, overlay};
 use crate::widgets::menu;
 
-const LOGO_SVG: &str = include_str!("../../../assets/logo.svg");
 const HEIGHT: f32 = 31.0;
 const BUTTON_SIZE: egui::Vec2 = vec2(30.0, 22.0);
 
@@ -48,7 +47,7 @@ enum Icon {
     Close,
 }
 
-/// Barra de título al estilo de la app anterior: logo y menús a la izquierda,
+/// Barra de título al estilo de la app anterior: menús a la izquierda,
 /// nombre del proyecto centrado y los controles de ventana a la derecha.
 pub fn show(ui: &mut egui::Ui, state: &State) -> Option<Action> {
     let ctx = ui.ctx().clone();
@@ -105,15 +104,6 @@ fn left(ui: &mut egui::Ui, ctx: &egui::Context, bar: Rect, state: &State) -> Opt
     );
     row.spacing_mut().item_spacing.x = 1.0;
     row.spacing_mut().button_padding = vec2(6.0, 2.0);
-
-    // Logo: el SVG de la app anterior, teñido como el resto de iconos de la barra.
-    let logo = egui::Image::from_bytes(
-        "bytes://logo.svg",
-        LOGO_SVG.replace("#546376", "#ffffff").into_bytes(),
-    )
-    .fit_to_exact_size(vec2(16.0, 16.0))
-    .tint(MUTED.get());
-    row.add_sized([24.0, 24.0], logo);
 
     menu::dropdown(&mut row, t("title.file.file"), 260.0, |ui| {
         file_menu(ui, ctx, state, &mut action);
