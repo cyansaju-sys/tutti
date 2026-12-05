@@ -171,6 +171,7 @@ impl Editor {
                 self.nav(&mut nav_ui, nav.width() - 12.0);
                 let mut list_ui = ui.new_child(UiBuilder::new().max_rect(list));
                 ScrollArea::vertical()
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .auto_shrink([false, false])
                     .max_height(height)
                     .min_scrolled_height(height)

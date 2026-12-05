@@ -602,6 +602,7 @@ impl McpPanel {
         let (mut submit, mut cancel) = (false, false);
         let closed = dialog::show(ctx, "mcp-form", 520.0, Some(title), |ui| {
             ScrollArea::vertical()
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .max_height(height)
                 .min_scrolled_height(height)
                 .show(ui, |ui| {
@@ -759,6 +760,7 @@ impl McpPanel {
 
         let closed = dialog::show(ctx, "mcp-details", 500.0, Some(&server.name), |ui| {
             ScrollArea::vertical()
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .max_height(height)
                 .min_scrolled_height(height)
                 .show(ui, |ui| {

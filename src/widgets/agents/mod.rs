@@ -308,6 +308,7 @@ impl AgentsPanel {
             }
             let mut picked = None;
             ScrollArea::vertical()
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .id_salt("agent-candidates")
                 .max_height(150.0)
                 .auto_shrink([false, true])

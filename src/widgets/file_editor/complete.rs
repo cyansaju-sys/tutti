@@ -32,6 +32,11 @@ fn chars(text: &str, at: usize) -> usize {
 }
 
 impl Popup {
+    /// ¿Se pidió con Ctrl+Espacio?
+    pub fn explicit(&self) -> bool {
+        self.explicit
+    }
+
     pub fn close(&mut self) {
         *self = Self::default();
     }

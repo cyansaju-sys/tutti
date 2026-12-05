@@ -15,7 +15,7 @@ use crate::i18n::{t, tv};
 const SCRIPT: &str = "bridge.mjs";
 
 /// La carpeta del puente: `TUTTI_BRIDGE_DIR`, junto al ejecutable o, desarrollando, la del código.
-fn folder() -> Option<PathBuf> {
+pub(super) fn folder() -> Option<PathBuf> {
     let beside = std::env::current_exe()
         .ok()
         .and_then(|exe| Some(exe.parent()?.join("bridge")));

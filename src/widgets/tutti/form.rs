@@ -36,6 +36,7 @@ pub fn show(ui: &mut Ui, form: &mut Form, dir: &str, picker: &mut Picker) -> Out
     let problem = if form.tried { form.problem() } else { None };
 
     ScrollArea::vertical()
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .auto_shrink([false, false])
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .show(ui, |ui| {

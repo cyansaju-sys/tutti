@@ -40,6 +40,8 @@ pub struct Settings {
     focused: Option<bool>,
     /// Un aviso para el pie.
     notice: Option<&'static str>,
+    /// Se pidió el diálogo de Copilot.
+    copilot: bool,
 }
 
 impl Default for Settings {
@@ -52,6 +54,7 @@ impl Default for Settings {
             color: None,
             focused: None,
             notice: None,
+            copilot: false,
         }
     }
 }
@@ -74,6 +77,10 @@ impl Settings {
 
     pub fn take_notice(&mut self) -> Option<&'static str> {
         self.notice.take()
+    }
+
+    pub fn take_copilot(&mut self) -> bool {
+        std::mem::take(&mut self.copilot)
     }
 
     /// El botón del engranaje y su menú, que se abre al lado de la barra.
@@ -146,6 +153,9 @@ impl Settings {
         });
         if menu::item(ui, t("editor.title"), None, true).clicked() {
             self.dialog = Some(Dialog::Editor(editor::Editor::new()));
+        }
+        if menu::item(ui, t("cp.menu"), None, true).clicked() {
+            self.copilot = true;
         }
         if menu::item(ui, t("shell.title"), None, true).clicked() {
             self.dialog = Some(Dialog::Shell {

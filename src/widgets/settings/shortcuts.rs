@@ -135,6 +135,7 @@ pub fn show(ctx: &egui::Context) -> bool {
             ui.label(problem.color(DANGER.get()));
         }
         ScrollArea::vertical()
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .max_height(height)
             .min_scrolled_height(height)
             .show(ui, |ui| list(ui, &mut listening));

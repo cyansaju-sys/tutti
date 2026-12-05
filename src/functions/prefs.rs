@@ -42,6 +42,13 @@ pub fn md_preview() -> bool {
         .unwrap_or(true)
 }
 
+/// Las sugerencias de GitHub Copilot: apagadas mientras no se pidan, porque envían código fuera.
+pub fn copilot_enabled() -> bool {
+    storage::setting("copilot_enabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
 pub fn editor_font() -> Option<String> {
     text("editor_font")
 }

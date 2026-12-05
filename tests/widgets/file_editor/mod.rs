@@ -56,3 +56,60 @@ fn each_indent_level_gets_its_own_range() {
     assert_eq!(indent_levels("      x".chars(), 4), [(0, 4), (4, 6)]);
     assert!(indent_levels("x".chars(), 4).is_empty());
 }
+
+#[test]
+fn tab_accepts_a_suggestion_and_escape_dismisses_it() {
+    let file = std::env::temp_dir().join(format!("tutti-ghost-{}.txt", std::process::id()));
+    std::fs::write(&file, "foo()").unwrap();
+    let ctx = egui::Context::default();
+    crate::ui::theme::apply(&ctx);
+    let mut editor = FileEditor::default();
+    let frame = |editor: &mut FileEditor, key: Option<Key>| {
+        let events = key.map(|key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        });
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 600.0))),
+            events: events.into_iter().collect(),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            editor.ui(ui, None, None, true);
+        });
+        output.textures_delta.clear();
+    };
+    let offer = |editor: &mut FileEditor| {
+        let (path, text, cursor) = editor.caret().unwrap();
+        let item = serde_json::json!({ "insertText": "a, b" });
+        let found = crate::functions::copilot::suggestion(path.into(), text.into(), cursor, &item);
+        editor.set_suggestion(found.as_ref());
+    };
+    editor.open_at(file.clone(), 1, 4, 0);
+    for _ in 0..3 {
+        frame(&mut editor, None);
+    }
+
+    offer(&mut editor);
+    frame(&mut editor, None);
+    assert!(editor.suggestion_visible());
+    frame(&mut editor, Some(Key::Escape));
+    assert_eq!(
+        editor.take_suggestion_answer(),
+        Some(GhostAnswer::Dismissed)
+    );
+    assert_eq!(editor.docs[0].text, "foo()");
+    assert!(editor.caret().is_some(), "Escape no suelta el texto");
+
+    offer(&mut editor);
+    frame(&mut editor, None);
+    frame(&mut editor, Some(Key::Tab));
+    assert_eq!(editor.take_suggestion_answer(), Some(GhostAnswer::Accepted));
+    assert_eq!(editor.docs[0].text, "foo(a, b)");
+    frame(&mut editor, None);
+    assert_eq!(editor.docs[0].selection, (8, 8));
+    let _ = std::fs::remove_file(file);
+}

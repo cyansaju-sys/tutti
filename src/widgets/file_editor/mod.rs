@@ -1,5 +1,6 @@
 mod complete;
 mod find;
+mod ghost;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10,6 +11,7 @@ use eframe::egui::{
     ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2,
 };
 
+use crate::functions::copilot::Suggestion;
 use crate::functions::git::conflicts::{self, Choice};
 use crate::functions::git::diff::{self as git_diff, Row};
 use crate::functions::git::{Mark, ago};
@@ -26,6 +28,8 @@ use crate::ui::theme::{
 };
 use crate::ui::{code, icons, keys, theme};
 use crate::widgets::file_editor::find::{Find, Step};
+pub use crate::widgets::file_editor::ghost::Answer as GhostAnswer;
+use crate::widgets::file_editor::ghost::Ghost;
 use crate::widgets::git::{self as git_widgets, FileInfo};
 use crate::widgets::markdown;
 use crate::widgets::menu;
@@ -133,6 +137,8 @@ struct Doc {
     selection: (usize, usize),
     /// Las sugerencias junto al cursor.
     complete: complete::Popup,
+    /// Dónde está el cursor (en bytes) si se está escribiendo aquí.
+    caret: Option<usize>,
 }
 
 impl Doc {
@@ -187,6 +193,7 @@ impl Doc {
             scroll_to: None,
             error: None,
             complete: complete::Popup::default(),
+            caret: None,
         }
     }
 
@@ -212,6 +219,7 @@ impl Doc {
             view: View::Source,
             error: None,
             complete: complete::Popup::default(),
+            caret: None,
         }
     }
 
@@ -264,6 +272,8 @@ pub struct FileEditor {
     pub read_only: bool,
     /// Se pidió desde el menú del texto enviar la selección al agente.
     send_selection: bool,
+    /// La sugerencia de Copilot.
+    ghost: Ghost,
 }
 
 /// Lo que pasó en la fila de pestañas con la pestaña extra.
@@ -547,6 +557,31 @@ impl FileEditor {
         Some((doc.path.clone(), (first, last), code))
     }
 
+    /// El archivo en el que se está escribiendo, su texto y el cursor en bytes.
+    pub fn caret(&self) -> Option<(&Path, &str, usize)> {
+        let doc = self.docs.get(self.active)?;
+        // Buscar y reemplazar pudo cambiar el texto después de anotar el cursor.
+        let caret = doc.caret.filter(|&at| doc.text.is_char_boundary(at))?;
+        Some((&doc.path, &doc.text, caret))
+    }
+
+    /// La sugerencia que se puede pintar en el cursor. Devuelve si es otra.
+    pub fn set_suggestion(&mut self, suggestion: Option<&Suggestion>) -> bool {
+        let changed = self.ghost.suggestion.as_ref() != suggestion;
+        if changed {
+            self.ghost.suggestion = suggestion.cloned();
+        }
+        changed
+    }
+
+    pub fn suggestion_visible(&self) -> bool {
+        self.ghost.visible
+    }
+
+    pub fn take_suggestion_answer(&mut self) -> Option<GhostAnswer> {
+        self.ghost.answer.take()
+    }
+
     pub fn take_send_selection(&mut self) -> bool {
         std::mem::take(&mut self.send_selection)
     }
@@ -710,6 +745,10 @@ impl FileEditor {
         shortcuts: bool,
     ) -> Shown {
         let mut shown = Shown::default();
+        self.ghost.visible = false;
+        for doc in &mut self.docs {
+            doc.caret = None;
+        }
         self.closing_dialog(ui.ctx());
         self.reverting_dialog(ui.ctx());
         if extra.is_none() {
@@ -794,6 +833,7 @@ impl FileEditor {
                 &mut self.find,
                 self.read_only,
                 &mut self.send_selection,
+                &mut self.ghost,
             ),
             View::Preview => {
                 ui.push_id(&doc.path, |ui| markdown::show(ui, &doc.text, folder));
@@ -812,6 +852,7 @@ impl FileEditor {
                     &mut self.find,
                     self.read_only,
                     &mut self.send_selection,
+                    &mut self.ghost,
                 );
                 let mut preview = child(ui, right);
                 preview.push_id(&doc.path, |ui| markdown::show(ui, &doc.text, folder));
@@ -1024,7 +1065,14 @@ impl FileEditor {
         }
     }
 
-    fn body(ui: &mut Ui, doc: &mut Doc, find: &mut Option<Find>, read_only: bool, send: &mut bool) {
+    fn body(
+        ui: &mut Ui,
+        doc: &mut Doc,
+        find: &mut Option<Find>,
+        read_only: bool,
+        send: &mut bool,
+        ghost: &mut Ghost,
+    ) {
         let lines = doc.text.bytes().filter(|&b| b == b'\n').count() + 1;
         if lines != doc.numbered_lines {
             doc.numbers = (1..=lines)
@@ -1073,13 +1121,24 @@ impl FileEditor {
                     ui.fonts_mut(|f| f.layout_job(job))
                 };
                 let id = ui.make_persistent_id(("file-text", &salt));
+                let at = (doc.selection.0 == doc.selection.1)
+                    .then(|| byte_at(&doc.text, doc.selection.0));
                 if read_only {
                     doc.complete.close();
+                } else if at.is_some_and(|at| {
+                    // La sugerencia va antes: con ella a la vista, Tab es suyo.
+                    ghost.before(ui, id, &doc.path, &mut doc.text, at)
+                }) {
+                    doc.complete.close();
+                    doc.dirty = true;
+                    doc.error = None;
                 } else if doc.complete.before(ui, id, &mut doc.text) {
                     doc.dirty = true;
                     doc.error = None;
                 }
-                let filter = doc.complete.filter();
+                let mut filter = doc.complete.filter();
+                // Con una sugerencia a la vista, Escape la descarta sin soltar el texto.
+                filter.escape |= at.is_some_and(|at| ghost.fits(&doc.path, &doc.text, at));
                 // Una cadena prestada se puede seleccionar, pero no escribir.
                 let mut locked = if read_only { doc.text.as_str() } else { "" };
                 let buffer: &mut dyn egui::TextBuffer = if read_only {
@@ -1121,10 +1180,18 @@ impl FileEditor {
                     doc.dirty = true;
                     doc.error = None;
                 }
-                if !read_only {
-                    let cursor = cursor.map(|c| byte_at(&doc.text, c.index.0));
+                let at = cursor.map(|c| byte_at(&doc.text, c.index.0));
+                doc.caret = at.filter(|_| focused && !read_only);
+                // La lista de palabras pedida con Ctrl+Espacio manda sobre la sugerencia.
+                let suggested = !doc.complete.explicit()
+                    && doc
+                        .caret
+                        .is_some_and(|at| ghost.fits(&doc.path, &doc.text, at));
+                if suggested {
+                    doc.complete.close();
+                } else if !read_only {
                     let popup = &mut doc.complete;
-                    if popup.after(ui, id, &mut doc.text, cursor, json, below, focused) {
+                    if popup.after(ui, id, &mut doc.text, at, json, below, focused) {
                         doc.dirty = true;
                         doc.error = None;
                         ui.ctx().request_repaint();
@@ -1163,6 +1230,13 @@ impl FileEditor {
                     output.galley_pos,
                     output.cursor_range.map(|c| c.primary),
                 );
+                if suggested && let Some(cursor) = cursor {
+                    let caret = output
+                        .galley
+                        .pos_from_cursor(cursor)
+                        .translate(output.galley_pos.to_vec2());
+                    ghost.paint(ui, caret, output.galley_pos.x, &font);
+                }
             });
         });
 

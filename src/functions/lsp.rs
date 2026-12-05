@@ -222,13 +222,13 @@ fn problems_of(path: &Path, diagnostics: &Value) -> Vec<Problem> {
         .collect()
 }
 
-fn write_message(out: &mut impl Write, message: &Value) -> std::io::Result<()> {
+pub(super) fn write_message(out: &mut impl Write, message: &Value) -> std::io::Result<()> {
     let body = message.to_string();
     write!(out, "Content-Length: {}\r\n\r\n{body}", body.len())?;
     out.flush()
 }
 
-fn read_message(input: &mut impl BufRead) -> Option<Value> {
+pub(super) fn read_message(input: &mut impl BufRead) -> Option<Value> {
     let mut length = None;
     loop {
         let mut line = String::new();
@@ -251,7 +251,7 @@ fn read_message(input: &mut impl BufRead) -> Option<Value> {
     serde_json::from_slice(&body).ok()
 }
 
-fn uri(path: &Path) -> String {
+pub(super) fn uri(path: &Path) -> String {
     let mut out = String::from("file://");
     for &b in path.as_os_str().as_encoded_bytes() {
         if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {

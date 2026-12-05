@@ -192,6 +192,7 @@ impl Dialog {
                 field(ui, &mut draft.keywords, t("powers.keywords"));
                 heading(ui, t("powers.include"), 12.0, TEXT.get());
                 ScrollArea::vertical()
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .max_height(224.0)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {

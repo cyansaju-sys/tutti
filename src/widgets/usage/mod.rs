@@ -22,6 +22,9 @@ const REFRESH: Duration = Duration::from_secs(60);
 
 /// Las secciones plegadas, con la clave de la app anterior.
 const COLLAPSED: &str = "collapsed";
+const HEADER: f32 = 24.0;
+/// Aire entre las dos secciones.
+const BETWEEN: f32 = 4.0;
 
 pub enum Event {
     /// Retomar la sesión en una terminal.
@@ -32,13 +35,22 @@ pub enum Event {
     Error(String),
 }
 
+fn folded() -> serde_json::Map<String, serde_json::Value> {
+    storage::setting(COLLAPSED)
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+fn is_open(folded: &serde_json::Map<String, serde_json::Value>, id: &str) -> bool {
+    folded.get(id).and_then(|v| v.as_bool()) != Some(true)
+}
+
 /// La cabecera de una sección; devuelve si está abierta.
 fn section(ui: &mut Ui, id: &str, title: &str, count: usize) -> bool {
-    let mut folded = storage::setting(COLLAPSED)
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
-    let open = folded.get(id).and_then(|v| v.as_bool()) != Some(true);
-    let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+    let mut folded = folded();
+    let open = is_open(&folded, id);
+    let (row, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), HEADER), Sense::click());
     let y = row.center().y;
     chevron(
         ui.painter(),
@@ -104,8 +116,11 @@ fn limit(ui: &mut Ui, limit: &usage::Limit, now: u64) {
     let mut filled = track;
     filled.set_width(track.width() * (limit.percent / 100.0).clamp(0.0, 1.0));
     ui.painter().rect_filled(filled, 3.0, color);
-    let left = usage::delta(limit.resets_at.saturating_sub(now));
-    muted(ui, tv("us.resets", &[("delta", &left)]), 10.0);
+    // Sin fecha de reinicio conocida no se dice nada.
+    if limit.resets_at > 0 {
+        let left = usage::delta(limit.resets_at.saturating_sub(now));
+        muted(ui, tv("us.resets", &[("delta", &left)]), 10.0);
+    }
 }
 
 fn card(ui: &mut Ui, agent: &Usage, now: u64) {
@@ -157,7 +172,8 @@ impl UsagePanel {
         std::mem::take(&mut self.events)
     }
 
-    pub fn show(&mut self, ui: &mut Ui, project: Option<&Path>) {
+    /// `copilot` es su tarjeta, si está encendido: su cupo no lo da el puente.
+    pub fn show(&mut self, ui: &mut Ui, project: Option<&Path>, copilot: Option<&Usage>) {
         self.refresh(ui.ctx());
         self.history.refresh(ui.ctx(), project);
         egui::Frame::NONE
@@ -165,11 +181,17 @@ impl UsagePanel {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 if section(ui, "usage", t("us.usage"), 0) {
-                    // Deja sitio al historial.
-                    let height = ui.available_height() * 0.5;
-                    self.limits(ui, height);
+                    // Con el historial abierto se le deja la mitad; plegado, baja hasta el fondo.
+                    let fill = !is_open(&folded(), "history");
+                    let height = if fill {
+                        let below = HEADER + BETWEEN + 2.0 * ui.spacing().item_spacing.y;
+                        (ui.available_height() - below).max(0.0)
+                    } else {
+                        ui.available_height() * 0.5
+                    };
+                    self.limits(ui, height, fill, copilot);
                 }
-                ui.add_space(4.0);
+                ui.add_space(BETWEEN);
                 if section(ui, "history", t("us.history"), self.history.count()) {
                     self.history.show(ui, &mut self.events);
                 }
@@ -178,35 +200,44 @@ impl UsagePanel {
         ui.ctx().request_repaint_after(history_tick());
     }
 
-    fn limits(&self, ui: &mut Ui, height: f32) {
+    fn limits(&self, ui: &mut Ui, height: f32, fill: bool, copilot: Option<&Usage>) {
+        let top = ui.cursor().top();
+        let agents = match &self.data {
+            Some(Ok(agents)) => agents.as_slice(),
+            _ => &[],
+        };
         match &self.data {
             None => muted(ui, t("us.reading"), 11.0),
             Some(Err(error)) => muted(ui, error.as_str(), 11.0),
-            Some(Ok(agents)) if agents.is_empty() => muted(ui, t("us.noAgents"), 11.0),
-            Some(Ok(agents)) => {
-                let now = usage::now_ms();
-                ScrollArea::vertical()
-                    .id_salt("usage")
-                    .max_height(height)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 6.0;
-                        for (i, agent) in agents.iter().enumerate() {
-                            if i > 0 {
-                                let (line, _) = ui.allocate_exact_size(
-                                    vec2(ui.available_width(), 9.0),
-                                    Sense::hover(),
-                                );
-                                ui.painter().hline(
-                                    line.x_range(),
-                                    line.center().y,
-                                    egui::Stroke::new(1.0, LINE.get()),
-                                );
-                            }
-                            card(ui, agent, now);
-                        }
-                    });
+            Some(Ok(_)) if agents.is_empty() && copilot.is_none() => {
+                muted(ui, t("us.noAgents"), 11.0);
             }
+            Some(Ok(_)) => {}
+        }
+        let now = usage::now_ms();
+        ScrollArea::vertical()
+            .id_salt("usage")
+            .max_height(height - (ui.cursor().top() - top))
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                for (i, agent) in agents.iter().chain(copilot).enumerate() {
+                    if i > 0 {
+                        let (line, _) =
+                            ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
+                        ui.painter().hline(
+                            line.x_range(),
+                            line.center().y,
+                            egui::Stroke::new(1.0, LINE.get()),
+                        );
+                    }
+                    card(ui, agent, now);
+                }
+            });
+        // Lo que sobre se queda en blanco, para que lo de abajo no suba.
+        if fill {
+            let left = height - (ui.cursor().top() - top);
+            ui.add_space(left.max(0.0));
         }
     }
 }

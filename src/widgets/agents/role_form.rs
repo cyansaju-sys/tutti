@@ -111,6 +111,7 @@ impl Form {
         let mut outcome = Outcome::Open;
         let closed = dialog::show(ctx, "role-form", 480.0, Some(t(title)), |ui| {
             ScrollArea::vertical()
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .max_height(height)
                 .auto_shrink([false, true])
                 .show(ui, |ui| self.fields(ui));

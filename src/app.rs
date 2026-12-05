@@ -5,6 +5,7 @@ use eframe::egui::{
 
 use crate::functions::agent_ref;
 use crate::functions::cli;
+use crate::functions::copilot::Copilot;
 use crate::functions::history::Session as AgentSession;
 use crate::functions::lsp::{Lsp, Wake};
 use crate::functions::orchestra::{Hub, View};
@@ -17,7 +18,8 @@ use crate::ui::keys;
 use crate::ui::theme;
 use crate::ui::theme::{BG, PANEL, SURFACE, TERMINAL, TEXT};
 use crate::widgets::agents::{self, AgentsPanel, picker as agent_picker};
-use crate::widgets::file_editor::FileEditor;
+use crate::widgets::copilot as copilot_view;
+use crate::widgets::file_editor::{FileEditor, GhostAnswer};
 use crate::widgets::file_tree::{Action as TreeAction, FileTree, TreeEvent};
 use crate::widgets::footer::{self, Footer};
 use crate::widgets::git::graph::Graph;
@@ -99,6 +101,9 @@ pub struct App {
     problems: Vec<Problem>,
     /// Servidores de lenguaje del proyecto.
     lsp: Lsp,
+    /// Sugerencias de GitHub Copilot y si su diálogo está abierto.
+    copilot: Copilot,
+    copilot_dialog: bool,
     /// El formulario de Tutti estaba abierto en el fotograma anterior.
     form_tab: bool,
     /// Buscador de «Abrir archivo…».
@@ -171,6 +176,8 @@ impl Default for App {
             git_changes: 0,
             problems: Vec::new(),
             lsp: Lsp::default(),
+            copilot: Copilot::default(),
+            copilot_dialog: false,
             form_tab: false,
             quick_open: None,
             go_line: None,
@@ -393,6 +400,39 @@ impl App {
         let warnings = self.problems.iter().filter(|p| p.warning).count();
         self.footer.problems = (self.problems.len() - warnings, warnings);
         self.editor.set_problems(&self.problems);
+    }
+
+    /// Lleva a Copilot lo que se escribe y al editor lo que propone; y su diálogo.
+    fn copilot_step(&mut self, ctx: &egui::Context) {
+        let wake: Wake = {
+            let ctx = ctx.clone();
+            std::sync::Arc::new(move || ctx.request_repaint())
+        };
+        match self.editor.take_suggestion_answer() {
+            Some(GhostAnswer::Accepted) => self.copilot.accepted(),
+            Some(GhostAnswer::Dismissed) => self.copilot.dismiss(),
+            None => {}
+        }
+        self.copilot.sync(self.tree.root(), &wake);
+        if self.copilot.enabled() {
+            let now = std::time::Instant::now();
+            if let Some(wait) = self.copilot.observe(self.editor.caret(), now) {
+                ctx.request_repaint_after(wait);
+            }
+        }
+        if self.editor.suggestion_visible() {
+            self.copilot.shown();
+        }
+        if self.editor.set_suggestion(self.copilot.suggestion()) {
+            ctx.request_repaint(); // acaba de llegar o de irse
+        }
+        if let Some(text) = self.copilot.take_notice() {
+            self.footer.notify(false, text);
+        }
+        self.copilot_dialog |= self.settings.take_copilot();
+        if self.copilot_dialog && copilot_view::show(ctx, &mut self.copilot) {
+            self.copilot_dialog = false;
+        }
     }
 
     /// Pone al día lo que depende de git: colores del explorador y marcas del editor.
@@ -949,7 +989,9 @@ impl App {
                                 }
                             } else if tab == Tab::Ai {
                                 let root = self.tree.root().map(std::path::Path::to_path_buf);
-                                self.usage.show(ui, root.as_deref());
+                                self.copilot.refresh_quota(std::time::Instant::now());
+                                let copilot = self.copilot.usage();
+                                self.usage.show(ui, root.as_deref(), copilot.as_ref());
                             } else if tab == Tab::Git {
                                 self.git.panel(ui);
                             } else if tab == Tab::Tutti {
@@ -1144,6 +1186,7 @@ impl App {
         self.pick_agent(ui.ctx());
         self.discard_dialog(ui.ctx());
         self.settings.dialogs(ui.ctx());
+        self.copilot_step(ui.ctx());
         self.git_events(ui.ctx());
         resize::handles(ui);
     }
