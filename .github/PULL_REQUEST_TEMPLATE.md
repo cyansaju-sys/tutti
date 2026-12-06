@@ -8,9 +8,8 @@
 
 ## Lista de comprobación / Checklist
 
-- [ ] `yarn typecheck` y `yarn test` pasan
-- [ ] Los textos de la interfaz están en `es.json` **y** `en.json`
+- [ ] `cargo fmt`, `cargo test` y `cargo clippy --all-targets` pasan sin avisos nuevos
+- [ ] Los textos de la interfaz están en `src/i18n/locales/es.json` **y** `en.json`
 - [ ] Añadí una línea en `CHANGELOG.md` y `CHANGELOG.en.md` si el usuario lo nota
-- [ ] Si toca la documentación, actualicé `docs/documentacion.md` y `docs/documentacion.en.md`
 - [ ] Sin capturas ni datos personales (rutas, nombres de proyectos)
 - [ ] Entiendo y revisé todo el código enviado (si lo escribió una IA, lo indico aquí)

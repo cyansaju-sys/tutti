@@ -18,29 +18,30 @@
 ### Cómo trabajar
 
 1. Haz un *fork* y crea una rama desde `master` con un nombre que diga lo que hace: `fix/terminal-pegar`, `feat/abrir-archivo-rapido`, `docs/atajos`.
-2. Instala y arranca: `yarn install` y `yarn dev` (más en [Desarrollo](https://github.com/cyansaju-sys/tutti/blob/master/docs/documentacion.md#desarrollo)).
+2. Instala y arranca: `(cd bridge && npm install --omit=optional)` y `cargo run` (más en [Desarrollo](README.md#desarrollo)).
 3. Haz el cambio **pequeño y enfocado**: un pull request, un propósito. Sin reformatear archivos que no tocas.
-4. Antes de abrir el PR, que pasen las dos comprobaciones:
+4. Antes de abrir el PR, que pasen las comprobaciones, sin avisos nuevos de clippy:
 
    ```bash
-   yarn typecheck
-   yarn test
+   cargo fmt
+   cargo test
+   cargo clippy --all-targets
    ```
 
 ### Reglas del código
 
-- **Imita lo que ya hay:** mismo estilo, nombres, nivel de comentarios y forma de organizar. Los comentarios van en español y explican el *porqué*, no el *qué*.
-- **Textos de la interfaz:** nunca escritos a mano en el código. Van en `src/shared/locales/es.json` **y** en `en.json`, con la misma clave y las mismas variables `{nombre}`. Si falta una en inglés, no compila. Se usan con `t('clave')` (`useT()` en componentes).
-- **Pruebas:** si arreglas un error o añades lógica, añade una prueba en `test/` (vitest). Las pruebas no deben depender del idioma ni de la máquina donde corren.
+- **Imita lo que ya hay:** mismo estilo, nombres, nivel de comentarios y forma de organizar. Los comentarios y la documentación van en español; los identificadores y los nombres de las pruebas, en inglés. La lógica va en `src/functions/` y el dibujo en `src/widgets/` (más en [AGENTS.md](AGENTS.md)).
+- **Textos de la interfaz:** nunca escritos a mano en el código. Van en `src/i18n/locales/es.json` **y** en `en.json`, con la misma clave y las mismas variables `{nombre}`. Si falta en alguno, las pruebas fallan. Se usan con `t("clave")` o `tv("clave", &[("nombre", valor)])`.
+- **Pruebas:** si arreglas un error o añades lógica, añade una prueba en `tests/`, con la misma ruta que su módulo en `src/`. Las pruebas no deben depender del idioma ni de la máquina donde corren.
 - **Sin dependencias nuevas** salvo que haya una razón clara; cuéntala en el PR.
-- **Privacidad:** la app no envía datos a ningún sitio y no debe empezar a hacerlo. Los accesos a internet que existen están descritos en la [documentación](https://github.com/cyansaju-sys/tutti/blob/master/docs/documentacion.md#privacidad).
-- **Capturas y documentación:** no subas imágenes con rutas, nombres de proyectos o datos personales. Usa `TUTTI_CAPTURE` con el proyecto de ejemplo.
+- **Privacidad:** la app no debe empezar a enviar datos a ningún sitio. Los accesos a internet que existen están en [Privacidad](README.md#privacidad).
+- **Capturas:** no subas imágenes con rutas, nombres de proyectos o datos personales.
 
 ### Commits y pull requests
 
 - **Mensajes de commit** en [Conventional Commits](https://www.conventionalcommits.org): `feat(git): ...`, `fix(terminal): ...`, `docs: ...`, `test: ...`, `chore: ...`. Una línea, en imperativo.
 - **Cambios que ve el usuario:** añade una línea en la sección de la versión siguiente de `CHANGELOG.md` **y** de `CHANGELOG.en.md` (frases pensadas para quien usa la app, no para quien programa).
-- **Documentación:** el texto está en `docs/documentacion.md` (español) y `docs/documentacion.en.md` (inglés); edítalos a mano. Las imágenes van en `docs/img`.
+- **Documentación:** si el cambio altera lo que cuenta el [README](README.md), actualízalo.
 - En el PR explica **qué cambia y por qué**, y cómo lo probaste. Si cambia algo visible, adjunta una captura.
 
 ### Uso de IA
@@ -71,29 +72,30 @@ Thanks for wanting to help! Tutti is open source (MIT) and every contribution co
 ### How to work
 
 1. Fork and create a branch from `master` with a name that says what it does: `fix/terminal-paste`, `feat/quick-open`, `docs/shortcuts`.
-2. Install and run: `yarn install` and `yarn dev` (more in [Development](https://github.com/cyansaju-sys/tutti/blob/master/docs/documentacion.en.md#desarrollo)).
+2. Install and run: `(cd bridge && npm install --omit=optional)` and `cargo run` (more in [Development](README.md#desarrollo)).
 3. Keep the change **small and focused**: one pull request, one purpose. Do not reformat files you do not touch.
-4. Before opening the PR, both checks must pass:
+4. Before opening the PR, the checks must pass, with no new clippy warnings:
 
    ```bash
-   yarn typecheck
-   yarn test
+   cargo fmt
+   cargo test
+   cargo clippy --all-targets
    ```
 
 ### Code rules
 
-- **Match what is there:** same style, names, comment level and structure. Comments are written in Spanish and explain the *why*, not the *what*.
-- **Interface texts:** never hard-coded. They go in `src/shared/locales/es.json` **and** `en.json`, with the same key and the same `{name}` variables. A key missing in English does not compile. Use them with `t('key')` (`useT()` in components).
-- **Tests:** if you fix a bug or add logic, add a test in `test/` (vitest). Tests must not depend on the language or the machine they run on.
+- **Match what is there:** same style, names, comment level and structure. Comments and documentation are written in Spanish; identifiers and test names in English. Logic goes in `src/functions/` and drawing in `src/widgets/` (more in [AGENTS.md](AGENTS.md)).
+- **Interface texts:** never hard-coded. They go in `src/i18n/locales/es.json` **and** `en.json`, with the same key and the same `{name}` variables. If one is missing, the tests fail. Use them with `t("key")` or `tv("key", &[("name", value)])`.
+- **Tests:** if you fix a bug or add logic, add a test in `tests/`, with the same path as its module in `src/`. Tests must not depend on the language or the machine they run on.
 - **No new dependencies** unless there is a clear reason; explain it in the PR.
-- **Privacy:** the app sends no data anywhere and must not start to. The existing network accesses are described in the [documentation](https://github.com/cyansaju-sys/tutti/blob/master/docs/documentacion.en.md#privacidad).
-- **Screenshots and docs:** do not upload images with paths, project names or personal data. Use `TUTTI_CAPTURE` with the sample project.
+- **Privacy:** the app must not start sending data anywhere. The existing network accesses are listed under [Privacy](README.md#privacidad).
+- **Screenshots:** do not upload images with paths, project names or personal data.
 
 ### Commits and pull requests
 
 - **Commit messages** in [Conventional Commits](https://www.conventionalcommits.org): `feat(git): ...`, `fix(terminal): ...`, `docs: ...`, `test: ...`, `chore: ...`. One line, imperative.
 - **User-visible changes:** add a line to the next version's section of `CHANGELOG.md` **and** `CHANGELOG.en.md` (sentences written for people who use the app, not for developers).
-- **Documentation:** the text lives in `docs/documentacion.md` (Spanish) and `docs/documentacion.en.md` (English); edit them by hand. Images go in `docs/img`.
+- **Documentation:** if your change alters what the [README](README.md) says, update it.
 - In the PR explain **what changes and why**, and how you tested it. If something visible changes, attach a screenshot.
 
 ### Using AI

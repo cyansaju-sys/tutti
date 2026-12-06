@@ -1,8 +1,9 @@
-# Al subir un tag v* (p. ej. v0.4.0): comprueba tipos y pruebas, empaqueta la app y crea la release de GitHub con
-#   Linux:    Tutti-<versión>-x86_64.AppImage + latest-linux.yml + install.sh (instalador de una línea)
-#   Windows:  Tutti-Setup-<versión>.exe + latest.yml (+ .blockmap)
-# Los archivos latest*.yml son lo que lee el actualizador de la app para saber que hay una versión nueva.
-# Si el build de Windows falla, la release de Linux sale igual (y se ve el fallo en Actions).
+# Al subir un tag v* (p. ej. v1.6.0) de un commit de `master`: pasa las pruebas, empaqueta y deja en BORRADOR la
+# release con
+#   Linux:    Tutti-<versión>-x86_64.AppImage + latest-linux.yml + install.sh
+#   Windows:  Tutti-Setup-<versión>.exe + latest.yml
+# Nadie la ve hasta publicarla. Los latest*.yml son lo que lee la app Electron anterior para actualizarse a esta.
+# Si el build de Windows falla, la de Linux sale igual (y se ve el fallo en Actions).
 name: Release
 
 on:
@@ -17,67 +18,62 @@ jobs:
     runs-on: ubuntu-22.04          # una glibc antigua: el AppImage corre también en distribuciones más viejas
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
         with:
-          node-version: 22
-          cache: yarn
+          fetch-depth: 0           # hace falta el historial para saber si el tag está en master
 
-      - name: La versión del tag debe ser la de package.json
+      - name: El tag debe estar en master
         run: |
-          expected="v$(node -p "require('./package.json').version")"
-          if [ "$GITHUB_REF_NAME" != "$expected" ]; then
-            echo "El tag es $GITHUB_REF_NAME pero package.json dice $expected: el actualizador compararía mal."; exit 1
-          fi
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/master || { echo "El tag $GITHUB_REF_NAME no está en master."; exit 1; }
+
+      - name: La versión del tag debe ser la de Cargo.toml
+        run: |
+          grep -qxF "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml || { echo "El tag es $GITHUB_REF_NAME y Cargo.toml dice otra versión."; exit 1; }
 
       - name: CHANGELOG.md y CHANGELOG.en.md deben tener las novedades de esta versión
         run: |
-          v="$(node -p "require('./package.json').version")"
-          grep -qE "^## v?${v//./\\.}( |$)" CHANGELOG.md || { echo "Falta la sección '## $v' en CHANGELOG.md: es lo que verán los usuarios al actualizar."; exit 1; }
-          grep -qE "^## v?${v//./\\.}( |$)" CHANGELOG.en.md || { echo "Falta la sección '## $v' en CHANGELOG.en.md (la versión en inglés de las novedades)."; exit 1; }
+          v="${GITHUB_REF_NAME#v}"
+          for file in CHANGELOG.md CHANGELOG.en.md; do
+            grep -qE "^## (.*\(${v//./\\.}\)|v?${v//./\\.}( .*)?)$" "$file" || { echo "Falta la sección de la $v en $file: es lo que verán los usuarios al actualizar."; exit 1; }
+          done
 
-      - run: yarn install --frozen-lockfile
-      - run: npm run typecheck
-      - run: npm test
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --locked
+
+      - name: appimagetool
+        run: |
+          curl -fsSL https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage -o "$RUNNER_TEMP/appimagetool"
+          echo "46fdd785094c7f6e545b61afcfb0f3d98d8eab243f644b4b17698c01d06083d1  $RUNNER_TEMP/appimagetool" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/appimagetool"
+
+      - name: desktop-file-validate (lo exige appimagetool)
+        run: sudo apt-get update && sudo apt-get install -y desktop-file-utils
 
       - name: Empaquetar el AppImage
-        run: npm run dist
+        env:
+          APPIMAGETOOL: ${{ runner.temp }}/appimagetool
+          APPIMAGE_EXTRACT_AND_RUN: "1"      # en Actions no hay FUSE
+        run: scripts/appimage.sh
 
       - uses: actions/upload-artifact@v4
         with:
           name: linux
-          path: |
-            release/Tutti-*-x86_64.AppImage
-            release/latest-linux.yml
-            install.sh
+          path: target/appimage/dist/*
 
   windows:
-    runs-on: windows-2022          # con Visual Studio 2022: el node-gyp de Electron aún no reconoce VS 2026 (el de windows-latest)
+    runs-on: windows-2022
     continue-on-error: true        # no debe impedir la release de Linux
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"   # node-gyp necesita Python para compilar node-pty y better-sqlite3
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: yarn
-
-      - run: yarn install --frozen-lockfile  # compila node-pty y better-sqlite3 para Electron
-
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
       - name: Empaquetar el instalador
-        run: npm run dist:win
-
+        shell: bash
+        env:
+          MAKENSIS: "C:/Program Files (x86)/NSIS/makensis.exe"
+        run: scripts/windows.sh
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: |
-            release/Tutti-Setup-*.exe
-            release/Tutti-Setup-*.exe.blockmap
-            release/latest.yml
+          path: target/windows/dist/*
 
   release:
     needs: [linux, windows]
@@ -86,15 +82,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          path: dist-artifacts
-          merge-multiple: true     # Windows puede faltar si falló: no pasa nada
+          path: dist
+          merge-multiple: true     # Windows puede faltar si falló
 
-      - name: Crear la release
+      - name: Crear la release en borrador
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          mapfile -t files < <(find dist-artifacts -type f)      # los artefactos conservan sus subcarpetas
-          printf '%s\n' "${files[@]}"
-          gh release create "$GITHUB_REF_NAME" "${files[@]}" \
-            --title "Tutti $GITHUB_REF_NAME" --generate-notes
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --draft --title "Tutti $GITHUB_REF_NAME" --generate-notes

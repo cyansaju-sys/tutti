@@ -1,9 +1,0 @@
-{
-  "compilerOptions": {
-    "composite": true, "target": "ES2022", "lib": ["ES2022", "DOM", "DOM.Iterable"], "module": "ESNext",
-    "moduleResolution": "Bundler", "resolveJsonModule": true, "jsx": "react-jsx", "strict": true, "skipLibCheck": true, "esModuleInterop": true,
-    "noEmit": false, "emitDeclarationOnly": true, "outDir": "./node_modules/.tmp/test", "types": ["node", "vite/client"],
-    "paths": { "@/*": ["./src/*"] }, "baseUrl": "."
-  },
-  "include": ["test/**/*", "vitest.config.ts", "src/shared/**/*", "src/shared/locales/*.json", "src/backend/**/*", "src/harnes/**/*", "src/app/**/*", "src/components/**/*", "src/features/**/*", "src/functions/**/*", "src/lib/**/*", "src/models/**/*", "src/store/**/*", "src/preload/index.d.ts"]
-}

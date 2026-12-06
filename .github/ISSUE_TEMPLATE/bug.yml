@@ -18,8 +18,8 @@ body:
     id: version
     attributes:
       label: Versión de Tutti / Tutti version
-      description: Está junto al nombre de la app, arriba a la izquierda / Next to the app name, top left
-      placeholder: "1.0.8"
+      description: Sale en la pantalla de bienvenida / Shown on the welcome screen
+      placeholder: "1.6.0"
     validations: { required: true }
   - type: dropdown
     id: so
