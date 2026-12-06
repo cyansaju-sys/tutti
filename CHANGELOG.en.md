@@ -7,7 +7,7 @@ Each version has its own `## Name (x.y.z)` section (the name is optional) with s
 ### Tutti in Rust
 
 - **Rewritten from scratch:** Tutti leaves Electron behind and is now a native app. Your settings are kept.
-- **Updates:** when there is a new version, a button appears in the title bar. As an AppImage it is downloaded, verified and the app restarts by itself; otherwise the release page opens.
+- **Updates:** when there is a new version, a button appears in the title bar. As an AppImage or installed on Windows it is downloaded, verified and the app restarts by itself; otherwise the release page opens.
 - **The usual:** explorer, editor, terminals, git, MCP servers and each project's `.tutti` folder.
 
 ### Agents mode

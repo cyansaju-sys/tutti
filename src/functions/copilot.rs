@@ -563,6 +563,7 @@ fn start(root: Option<&Path>, wake: Wake) -> Result<Client, String> {
         .filter(|script| script.is_file())
         .ok_or_else(|| t("cp.missing").to_owned())?;
     let mut command = Command::new(crate::functions::bundle::node());
+    crate::functions::bundle::quiet(&mut command);
     command
         .arg(script)
         .arg("--stdio")

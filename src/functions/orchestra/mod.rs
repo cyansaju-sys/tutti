@@ -199,7 +199,7 @@ fn project_root(cwd: &Path) -> PathBuf {
     {
         return root;
     }
-    std::process::Command::new("git")
+    crate::functions::bundle::quiet(&mut std::process::Command::new("git"))
         .args(["rev-parse", "--show-toplevel"])
         .current_dir(cwd)
         .output()

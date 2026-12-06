@@ -42,7 +42,7 @@ impl Client {
     pub fn start(wake: Wake) -> Result<Self, String> {
         let dir = bridge::folder().ok_or_else(|| t("br.missing").to_owned())?;
         let failed = |e: std::io::Error| tv("br.failed", &[("error", &e.to_string())]);
-        let mut child = Command::new(bundle::node())
+        let mut child = crate::functions::bundle::quiet(&mut Command::new(bundle::node()))
             .arg(dir.join("bridge.mjs"))
             .current_dir(&dir)
             .env("PATH", mcp::extended_path())

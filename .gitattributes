@@ -1,0 +1,3 @@
+# Los scripts de bash se rompen con saltos de Windows; los .cmd los necesitan.
+*.sh text eol=lf
+*.cmd text eol=crlf

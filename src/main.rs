@@ -1,3 +1,6 @@
+// Sin consola detrás de la ventana en Windows.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod app;
 mod functions;
 mod i18n;

@@ -155,13 +155,16 @@ pub fn user_name() -> &'static str {
     static NAME: OnceLock<String> = OnceLock::new();
     NAME.get_or_init(|| {
         let first = |name: String| name.split_whitespace().next().map(str::to_owned);
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_default();
+        let home = crate::functions::mcp::home();
         crate::functions::git::run(&home, &["config", "--global", "user.name"])
             .ok()
             .and_then(first)
-            .or_else(|| std::env::var("USER").ok().and_then(first))
+            .or_else(|| {
+                std::env::var("USER")
+                    .or_else(|_| std::env::var("USERNAME"))
+                    .ok()
+                    .and_then(first)
+            })
             .unwrap_or_default()
     })
 }

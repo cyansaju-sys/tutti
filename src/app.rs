@@ -406,7 +406,7 @@ impl App {
         self.tree
             .root()
             .map(std::path::Path::to_path_buf)
-            .or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from))
+            .or_else(|| Some(crate::functions::mcp::home()).filter(|h| h.is_dir()))
             .unwrap_or_else(|| std::path::PathBuf::from("/"))
     }
 

@@ -64,7 +64,7 @@ struct Client {
 
 impl Client {
     fn start(server: &Server, root: &Path, wake: Wake) -> Option<Self> {
-        let mut child = Command::new(server.program)
+        let mut child = crate::functions::bundle::quiet(&mut Command::new(server.program))
             .args(server.args)
             .current_dir(root)
             .stdin(Stdio::piped())

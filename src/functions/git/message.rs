@@ -110,7 +110,7 @@ fn ask(
     root: &Path,
     cancel: &AtomicBool,
 ) -> Option<String> {
-    let mut child = Command::new(&agent.path)
+    let mut child = crate::functions::bundle::quiet(&mut Command::new(&agent.path))
         .arg(flag)
         .arg(prompt)
         .current_dir(root)

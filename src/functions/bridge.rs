@@ -55,7 +55,7 @@ fn run(
     timeout: Duration,
 ) -> Result<Value, String> {
     let failed = |error: String| tv("br.failed", &[("error", &error)]);
-    let mut child = Command::new(node)
+    let mut child = crate::functions::bundle::quiet(&mut Command::new(node))
         .arg(dir.join(SCRIPT))
         .current_dir(dir)
         .env("PATH", mcp::extended_path())
