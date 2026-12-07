@@ -1,6 +1,6 @@
 # What is new
 
-Each version has its own `## Name (x.y.z)` section (the name is optional) with sentences written for people who use the app. Tutti shows them once, the first time it opens after updating. This file is the English version of CHANGELOG.md.
+Each version has its own `## Name editions (x.y.z)` section (the name is optional) with sentences written for people who use the app. Tutti shows them once, the first time it opens after updating. This file is the English version of CHANGELOG.md.
 
 ## Tutti Saxofón (1.6.1)
 

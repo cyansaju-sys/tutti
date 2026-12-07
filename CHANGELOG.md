@@ -1,6 +1,6 @@
 # Novedades
 
-Cada versión lleva su sección `## Nombre (x.y.z)` (el nombre es opcional) con frases pensadas para quien usa la app. Tutti las muestra una vez, la primera vez que se abre tras actualizar.
+Cada versión lleva su sección `## Nombre edicion (x.y.z)` (el nombre es opcional) con frases pensadas para quien usa la app. Tutti las muestra una vez, la primera vez que se abre tras actualizar.
 
 ## Tutti Saxofón (1.6.1)
 
