@@ -2,6 +2,29 @@
 
 Cada versión lleva su sección `## Nombre edicion (x.y.z)` (el nombre es opcional) con frases pensadas para quien usa la app. Tutti las muestra una vez, la primera vez que se abre tras actualizar.
 
+## Tutti Saxofón (1.6.2)
+
+### Chat
+
+- **Sugerencias de Claude:** al acabar cada respuesta, el campo propone tu siguiente mensaje; pulsa Tab para usarlo. Gasta una llamada extra al modelo y se apaga en los ajustes del editor.
+
+### Editor
+
+- **Sangría al pulsar Enter:** la línea nueva sigue la de la anterior y gana un nivel al abrir un bloque.
+- **JSON:** vuelven los colores de siempre, con las claves en azul, los textos en verde y los números en naranja.
+- **Sugerencias al escribir:** la lista tiene un aspecto nuevo, con un icono en cada opción.
+- **Clic derecho:** ya no deshace el texto que tienes seleccionado.
+
+### Git
+
+- **Cambiar de rama:** haz doble clic en su etiqueta dentro del grafo.
+- **Más limpio:** la lista de cambios ya no muestra la barra de scroll.
+
+### General
+
+- **Tecla de menú:** la del teclado abre el menú contextual en el editor, la terminal y el explorador.
+- **Buscar actualizaciones:** nueva opción en el menú del engranaje para comprobarlo al momento.
+
 ## Tutti Saxofón (1.6.1)
 
 ### Dictado por voz

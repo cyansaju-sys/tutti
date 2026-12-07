@@ -225,6 +225,9 @@ impl Graph {
         let mut x = rect.left() + self.lanes as f32 * STEP + 8.0;
         let area = Rect::from_min_max(pos2(x, rect.top()), pos2(right.max(x), rect.bottom()));
         let painter = ui.painter_at(area);
+        let pointer = response.hover_pos().filter(|p| area.contains(*p));
+        // Rama bajo el puntero a la que se puede cambiar, y si es remota.
+        let mut target: Option<(String, bool)> = None;
         for badge in badges(&commit.refs) {
             let (text, fill) = match badge.kind {
                 Kind::Head => (ACCENT.get(), ACCENT.get().gamma_multiply(0.25)),
@@ -246,6 +249,10 @@ impl Graph {
                 painter.rect_stroke(r, 4.0, Stroke::new(1.0, ACCENT.get()), StrokeKind::Inside);
             }
             painter.galley(r.center() - g.size() / 2.0, g, text);
+            let switchable = matches!(badge.kind, Kind::Branch | Kind::Remote);
+            if switchable && pointer.is_some_and(|p| r.contains(p)) {
+                target = Some((badge.label, badge.kind == Kind::Remote));
+            }
             x = r.right() + 5.0;
         }
         // Los merges se ven atenuados.
@@ -262,19 +269,33 @@ impl Graph {
             },
         );
 
-        let tip = tv(
-            "gg.rowTip",
-            &[
-                ("hash", &commit.hash),
-                ("author", &commit.author),
-                ("date", &ago(commit.time)),
-            ],
-        );
+        let tip = match &target {
+            Some((name, false)) => tv("gg.switchBranchTip", &[("name", name)]),
+            Some((name, true)) => tv("gg.switchRemoteTip", &[("name", name)]),
+            None => tv(
+                "gg.rowTip",
+                &[
+                    ("hash", &commit.hash),
+                    ("author", &commit.author),
+                    ("date", &ago(commit.time)),
+                ],
+            ),
+        };
         let commit = commit.clone();
         if response.clicked() {
-            self.selected = (!selected).then(|| commit.hash.clone());
+            // Sobre una rama no se cierra el detalle: el doble clic lo abriría y cerraría.
+            self.selected = (!selected || target.is_some()).then(|| commit.hash.clone());
         }
         let ctx = ui.ctx().clone();
+        let double = response.double_clicked();
+        if let Some((name, remote)) = target {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            if double {
+                git.run(&ctx, t("br.switching"), None, move |top| {
+                    branches::checkout(top, &name, remote)
+                });
+            }
+        }
         response.on_hover_text(tip).context_menu(|ui| {
             ui.set_width(290.0);
             ui.spacing_mut().item_spacing.y = 0.0;

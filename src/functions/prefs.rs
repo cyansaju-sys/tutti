@@ -42,6 +42,13 @@ pub fn md_preview() -> bool {
         .unwrap_or(true)
 }
 
+/// Si el chat propone el siguiente mensaje al acabar cada respuesta.
+pub fn chat_suggestions() -> bool {
+    storage::setting("chat_suggestions")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true)
+}
+
 /// Las sugerencias de GitHub Copilot: apagadas mientras no se pidan, porque envían código fuera.
 pub fn copilot_enabled() -> bool {
     storage::setting("copilot_enabled")

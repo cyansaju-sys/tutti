@@ -52,3 +52,23 @@ fn the_current_file_is_only_replaced_when_the_hash_matches() {
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn asking_by_hand_always_gets_an_answer() {
+    let mut updater = Updater::default();
+    let mut ask = |result| {
+        updater.sender.send(Message::Asked(result)).unwrap();
+        updater.poll();
+        updater.take_answer()
+    };
+    let offer = Offer {
+        version: "9.0.0".into(),
+        page: String::new(),
+        asset: None,
+    };
+    assert_eq!(ask(Ok(None)), Some(Answer::UpToDate));
+    assert_eq!(ask(Ok(Some(offer))), Some(Answer::Found("9.0.0".into())));
+    // Sin red se conserva lo que ya se sabía.
+    assert_eq!(ask(Err(())), Some(Answer::Failed));
+    assert!(matches!(updater.state, State::Available(_)));
+}

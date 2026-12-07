@@ -42,6 +42,8 @@ pub struct Settings {
     notice: Option<&'static str>,
     /// Se pidió el diálogo de Copilot.
     copilot: bool,
+    /// Se pidió buscar una versión nueva.
+    check_updates: bool,
 }
 
 impl Default for Settings {
@@ -55,6 +57,7 @@ impl Default for Settings {
             focused: None,
             notice: None,
             copilot: false,
+            check_updates: false,
         }
     }
 }
@@ -81,6 +84,10 @@ impl Settings {
 
     pub fn take_copilot(&mut self) -> bool {
         std::mem::take(&mut self.copilot)
+    }
+
+    pub fn take_check_updates(&mut self) -> bool {
+        std::mem::take(&mut self.check_updates)
     }
 
     /// El botón del engranaje y su menú, que se abre al lado de la barra.
@@ -208,6 +215,10 @@ impl Settings {
         if menu::item(ui, side, None, true).clicked() {
             self.right = !self.right;
             prefs::set("sidebar_side", if self.right { "right" } else { "left" });
+        }
+        menu::separator(ui);
+        if menu::item(ui, t("upd.check"), None, true).clicked() {
+            self.check_updates = true;
         }
     }
 

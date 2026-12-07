@@ -2,6 +2,29 @@
 
 Each version has its own `## Name editions (x.y.z)` section (the name is optional) with sentences written for people who use the app. Tutti shows them once, the first time it opens after updating. This file is the English version of CHANGELOG.md.
 
+## Tutti Saxofón (1.6.2)
+
+### Chat
+
+- **Claude suggestions:** after each reply, the input proposes your next message; press Tab to use it. It costs one extra model call and can be turned off in the editor settings.
+
+### Editor
+
+- **Indentation on Enter:** the new line follows the previous one and gains a level when you open a block.
+- **JSON:** the familiar colors are back, with keys in blue, strings in green and numbers in orange.
+- **Suggestions while typing:** the list has a new look, with an icon on each option.
+- **Right click:** it no longer drops your selected text.
+
+### Git
+
+- **Switch branches:** double click its label in the graph.
+- **Cleaner:** the list of changes no longer shows a scroll bar.
+
+### General
+
+- **Menu key:** the one on your keyboard opens the context menu in the editor, the terminal and the explorer.
+- **Check for updates:** a new option in the gear menu to check right away.
+
 ## Tutti Saxofón (1.6.1)
 
 ### Voice dictation

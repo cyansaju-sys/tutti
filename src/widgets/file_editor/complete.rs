@@ -5,11 +5,12 @@ use std::ops::Range;
 
 use eframe::egui::text::{CCursor, CCursorRange, CharIndex};
 use eframe::egui::{
-    self, Event, EventFilter, Id, Key, Modifiers, Order, Pos2, Rect, RichText, ScrollArea, Ui,
+    self, Align2, Color32, CornerRadius, Event, EventFilter, FontId, Id, Image, Key, Modifiers,
+    Order, Pos2, Rect, ScrollArea, Sense, Stroke, Ui, pos2, vec2,
 };
 
 use crate::functions::complete;
-use crate::ui::theme::TEXT;
+use crate::ui::theme::{ACCENT_BG, LINE, MUTED, PANEL, TEXT};
 
 #[derive(Default)]
 pub struct Popup {
@@ -24,6 +25,42 @@ pub struct Popup {
     /// Lo que se pulsó en este fotograma antes de dibujar el texto.
     typed: bool,
     moved: bool,
+}
+
+/// El color del icono de una clave, como en la app anterior.
+const PROPERTY: Color32 = Color32::from_rgb(0x75, 0xbe, 0xff);
+const ROW_HEIGHT: f32 = 23.0;
+
+/// Una opción: su icono (de clave en JSON, de texto en el resto) y la palabra.
+fn row(ui: &mut Ui, option: &str, json: bool, selected: bool) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+    if selected {
+        ui.painter().rect_filled(rect, 0.0, ACCENT_BG.get());
+    }
+    let (icon, tint) = if json {
+        (
+            egui::include_image!("../../../assets/menu/cube.svg"),
+            PROPERTY,
+        )
+    } else {
+        (
+            egui::include_image!("../../../assets/menu/text_fields.svg"),
+            MUTED.get(),
+        )
+    };
+    let center = pos2(rect.left() + 18.0, rect.center().y);
+    Image::new(icon)
+        .tint(tint)
+        .paint_at(ui, Rect::from_center_size(center, vec2(16.0, 16.0)));
+    ui.painter_at(rect).text(
+        pos2(rect.left() + 36.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        option,
+        FontId::monospace(12.0),
+        TEXT.get(),
+    );
+    response
 }
 
 /// El carácter en el que cae el byte `at`.
@@ -152,24 +189,27 @@ impl Popup {
             .fixed_pos(at)
             .constrain(true)
             .show(ui.ctx(), |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_width(240.0);
-                    ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                        for (i, option) in self.options.iter().enumerate() {
-                            let label = RichText::new(option).monospace().color(TEXT.get());
-                            let row = ui.add_sized(
-                                [ui.available_width(), 18.0],
-                                egui::Button::selectable(i == self.selected, label),
-                            );
-                            if moved && i == self.selected {
-                                row.scroll_to_me(None);
+                egui::Frame::popup(ui.style())
+                    .fill(PANEL.get())
+                    .stroke(Stroke::new(1.0, LINE.get()))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(egui::Margin::symmetric(0, 4))
+                    .show(ui, |ui| {
+                        ui.set_width(260.0);
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            for (i, option) in self.options.iter().enumerate() {
+                                let row = row(ui, option, json, i == self.selected);
+                                if moved && i == self.selected {
+                                    row.scroll_to_me(None);
+                                }
+                                if row.clicked() {
+                                    clicked = Some(i);
+                                }
                             }
-                            if row.clicked() {
-                                clicked = Some(i);
-                            }
-                        }
+                        });
                     });
-                });
             });
         self.rect = Some(area.response.rect);
         clicked.is_some_and(|i| self.accept(ui, id, text, i))

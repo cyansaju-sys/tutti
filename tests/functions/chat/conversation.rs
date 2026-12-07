@@ -58,3 +58,11 @@ fn modes_cycle_from_the_default_one() {
     assert_eq!(Mode::Auto.next(), Mode::Manual);
     assert_eq!(Mode::Manual.next(), Mode::Edit);
 }
+
+#[test]
+fn keeps_the_suggested_next_message_after_the_turn() {
+    let mut conversation = talk();
+    conversation.apply(&json!({ "kind": "suggestion", "text": "pasa las pruebas" }));
+    conversation.apply(&json!({ "kind": "done" }));
+    assert_eq!(conversation.suggestion.as_deref(), Some("pasa las pruebas"));
+}

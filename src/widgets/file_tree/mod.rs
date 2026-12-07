@@ -138,6 +138,8 @@ pub struct FileTree {
     /// En una fila compactada, el tramo marcado con ← → (si no es el último).
     segment: Option<usize>,
     selected: HashSet<PathBuf>,
+    /// Fila marcada con el teclado en el explorador, y la pasada en que se dibujó.
+    menu_point: Option<(u64, egui::Pos2)>,
     /// De dónde parte el rango de Mayús.
     anchor: Option<PathBuf>,
     /// El teclado es del árbol: lo último que se pulsó fue él.
@@ -168,6 +170,7 @@ impl Default for FileTree {
             cursor: None,
             segment: None,
             selected: HashSet::new(),
+            menu_point: None,
             anchor: None,
             keys: false,
             reveal: false,
@@ -702,6 +705,11 @@ impl FileTree {
             if self.reveal {
                 response.scroll_to_me(None);
             }
+            if self.keys && ui.is_rect_visible(area) {
+                // Al final de la fila, para no caer sobre un tramo de una cadena compactada.
+                let point = egui::pos2(area.right() - 8.0, area.center().y);
+                self.menu_point = Some((ui.ctx().cumulative_pass_nr(), point));
+            }
         }
         if self.selected.contains(&entry.path) {
             ui.painter()
@@ -1035,6 +1043,12 @@ impl FileTree {
         let at = Rect::from_min_size(pointer + vec2(12.0, 8.0), galley.size() + vec2(16.0, 8.0));
         painter.rect_filled(at, 5.0, ACCENT_BG.get());
         painter.galley(at.min + vec2(8.0, 4.0), galley, TEXT.get());
+    }
+
+    /// Dónde abrir el menú con la tecla de menú: la fila marcada, si se ve y tiene el teclado.
+    pub fn menu_point(&self, ctx: &egui::Context) -> Option<egui::Pos2> {
+        let (pass, point) = self.menu_point?;
+        (self.keys && pass + 1 >= ctx.cumulative_pass_nr()).then_some(point)
     }
 
     /// ↑↓ mueven, → abre, ← cierra o sube, Enter abre, Supr borra, Ctrl+C/X/V copian y pegan.

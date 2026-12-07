@@ -341,6 +341,10 @@ impl ChatPanel {
 
         let mut send = false;
         let mut chosen = None;
+        let suggestion = (!running && view.input.is_empty() && rows == 0)
+            .then(|| chat.conversation.suggestion.clone())
+            .flatten();
+        let mut accepted = false;
         // Antes del campo: Enter envía (o elige de la lista), Mayús+Tab cambia de modo y Esc cierra
         // la lista o detiene.
         if focused {
@@ -368,10 +372,24 @@ impl ChatPanel {
                 if i.consume_key(Modifiers::SHIFT, Key::Tab) {
                     chat.mode = chat.mode.next();
                 }
+                // Después de Mayús+Tab: sin modificadores también la aceptaría.
+                if suggestion.is_some() {
+                    accepted = i.consume_key(Modifiers::NONE, Key::Tab);
+                }
                 if running && !popup && i.consume_key(Modifiers::NONE, Key::Escape) {
                     chat.stop();
                 }
             });
+        }
+
+        if accepted && let Some(text) = chat.conversation.suggestion.take() {
+            let end = egui::text::CCursor::new(egui::text::CharIndex(text.chars().count()));
+            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::one(end)));
+            state.store(ui.ctx(), id);
+            view.input = text;
         }
 
         let border = ACCENT.get().gamma_multiply(if focused { 0.6 } else { 0.4 });
@@ -383,10 +401,10 @@ impl ChatPanel {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 attached(ui, chat, &mut view.sizes);
-                let hint = if running {
-                    t("chat.queuePlaceholder")
-                } else {
-                    t("chat.placeholder")
+                let hint = match &chat.conversation.suggestion {
+                    _ if running => t("chat.queuePlaceholder").to_owned(),
+                    Some(next) => format!("{next}   · Tab"),
+                    None => t("chat.placeholder").to_owned(),
                 };
                 // Hasta 3 líneas; si el texto pasa, scroll.
                 let three_lines = ui.text_style_height(&egui::TextStyle::Body) * 3.0;

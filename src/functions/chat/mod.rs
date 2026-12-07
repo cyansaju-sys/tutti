@@ -18,7 +18,7 @@ use client::Client;
 pub use conversation::{Agent, Conversation, MODES, Mode, Role};
 
 use crate::functions::lsp::Wake;
-use crate::functions::{agents, storage};
+use crate::functions::{agents, prefs, storage};
 use crate::i18n::{t, tv};
 
 /// Las herramientas permitidas «siempre» en cada proyecto, con la clave de la app anterior.
@@ -473,6 +473,7 @@ impl Chat {
                 (image.clone(), size)
             })
             .collect();
+        self.conversation.suggestion = None;
         self.conversation.add(Role::User, text).images = sent;
         let Some(executable) = executable(agent) else {
             let missing = tv("m.ag.notFound", &[("command", agent.command())]);
@@ -494,6 +495,7 @@ impl Chat {
             "effort": self.effort(),
             "thinking": self.model().is_some_and(|m| m.thinking),
             "allow": allowed(&project),
+            "suggestions": prefs::chat_suggestions(),
         });
         match self.request("chatSend", params) {
             Ok(id) => {

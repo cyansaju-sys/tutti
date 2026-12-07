@@ -6,7 +6,7 @@
 //! La app Electron anterior se actualiza a esta por su cuenta: la release marcada como «latest»
 //! lleva los paquetes y los `latest*.yml` que ella lee (`scripts/appimage.sh` y `windows.sh`).
 //!
-//! Compilada en depuración no pregunta nada. `TUTTI_UPDATE_URL` cambia de dónde se lee la lista de
+//! Compilada en depuración solo pregunta si se pide a mano. `TUTTI_UPDATE_URL` cambia de dónde se lee la lista de
 //! releases (el mismo JSON que da GitHub), para probar.
 
 use std::io::{Read, Write};
@@ -54,8 +54,19 @@ pub enum State {
     Error(String),
 }
 
+/// El resultado de una búsqueda pedida a mano.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Answer {
+    UpToDate,
+    Found(String),
+    /// No se pudo leer la lista de releases.
+    Failed,
+}
+
 enum Message {
     Checked(Option<Offer>),
+    /// Lo que se pidió a mano; `Err` si no hubo respuesta.
+    Asked(Result<Option<Offer>, ()>),
     Progress(u8),
     Installed(Result<(), String>),
 }
@@ -70,6 +81,9 @@ pub struct Updater {
     target: Option<PathBuf>,
     /// Lo que hay que abrir al reiniciar.
     next: Option<PathBuf>,
+    /// Hay una búsqueda a mano en marcha.
+    asking: bool,
+    answer: Option<Answer>,
 }
 
 impl Default for Updater {
@@ -81,6 +95,8 @@ impl Default for Updater {
             inbox,
             target: None,
             next: None,
+            asking: false,
+            answer: None,
         }
     }
 }
@@ -246,7 +262,23 @@ impl Updater {
         let mut changed = false;
         while let Ok(message) = self.inbox.try_recv() {
             let busy = matches!(self.state, State::Downloading(_) | State::Ready);
+            let message = match message {
+                Message::Asked(result) => {
+                    self.asking = false;
+                    self.answer = Some(match &result {
+                        Ok(Some(offer)) => Answer::Found(offer.version.clone()),
+                        Ok(None) => Answer::UpToDate,
+                        Err(()) => Answer::Failed,
+                    });
+                    match result {
+                        Ok(offer) => Message::Checked(offer),
+                        Err(()) => continue,
+                    }
+                }
+                other => other,
+            };
             let next = match message {
+                Message::Asked(_) => continue,
                 Message::Checked(_) if busy => continue,
                 Message::Checked(offer) => offer.map_or(State::Idle, State::Available),
                 Message::Progress(percent) => State::Downloading(percent),
@@ -257,6 +289,28 @@ impl Updater {
             self.state = next;
         }
         changed
+    }
+
+    /// Pregunta ahora, sin esperar a la siguiente vez; la respuesta se recoge con `take_answer`.
+    /// Devuelve `false` si ya está preguntando o instalando.
+    pub fn check_now(&mut self, wake: Wake) -> bool {
+        if self.asking || matches!(self.state, State::Downloading(_) | State::Ready) {
+            return false;
+        }
+        self.asking = true;
+        let sender = self.sender.clone();
+        std::thread::spawn(move || {
+            let result = releases()
+                .map(|r| offered(&r, changelog::VERSION))
+                .ok_or(());
+            let _ = sender.send(Message::Asked(result));
+            wake();
+        });
+        true
+    }
+
+    pub fn take_answer(&mut self) -> Option<Answer> {
+        self.answer.take()
     }
 
     /// Descarga la versión ofrecida; no hace nada si no se puede instalar sola.

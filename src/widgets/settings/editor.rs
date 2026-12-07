@@ -21,6 +21,7 @@ enum Id {
     WordWrap,
     LineNumbers,
     FormatOnSave,
+    ChatSuggestions,
     SteeringMax,
     AgentNotes,
     AutoSave,
@@ -51,7 +52,7 @@ const GROUPS: [&str; 5] = [
     "ed.g.agents",
 ];
 
-const SETTINGS: [Setting; 10] = [
+const SETTINGS: [Setting; 11] = [
     Setting {
         id: Id::FontSize,
         group: 1,
@@ -102,6 +103,13 @@ const SETTINGS: [Setting; 10] = [
         control: Control::Check(false),
     },
     Setting {
+        id: Id::ChatSuggestions,
+        group: 4,
+        title: "ed.chatSuggestions.t",
+        help: "ed.chatSuggestions.h",
+        control: Control::Check(true),
+    },
+    Setting {
         id: Id::SteeringMax,
         group: 4,
         title: "ed.steeringMax.t",
@@ -131,6 +139,7 @@ pub struct Editor {
     font: String,
     steering: String,
     md_preview: bool,
+    chat_suggestions: bool,
 }
 
 impl Editor {
@@ -144,6 +153,7 @@ impl Editor {
             font: prefs::editor_font().unwrap_or_else(|| prefs::DEFAULT_EDITOR_FONT.into()),
             steering: steering.to_string(),
             md_preview: prefs::md_preview(),
+            chat_suggestions: prefs::chat_suggestions(),
         }
     }
 
@@ -221,7 +231,10 @@ impl Editor {
     }
 
     fn setting(&mut self, ui: &mut Ui, setting: &Setting) {
-        let applies = matches!(setting.id, Id::FontFamily | Id::MdPreview | Id::SteeringMax);
+        let applies = matches!(
+            setting.id,
+            Id::FontFamily | Id::MdPreview | Id::ChatSuggestions | Id::SteeringMax
+        );
         let shown = egui::Frame::NONE
             .inner_margin(Margin::symmetric(10, 6))
             .show(ui, |ui| {
@@ -245,15 +258,21 @@ impl Editor {
                 }
                 ui.add_enabled_ui(applies, |ui| match setting.control {
                     Control::Check(preset) => {
-                        let mut value = if setting.id == Id::MdPreview {
-                            self.md_preview
-                        } else {
-                            preset
+                        // Los que se guardan, con su clave; el resto solo se muestra.
+                        let saved = match setting.id {
+                            Id::MdPreview => Some((&mut self.md_preview, "editor_md_preview")),
+                            Id::ChatSuggestions => {
+                                Some((&mut self.chat_suggestions, "chat_suggestions"))
+                            }
+                            _ => None,
                         };
+                        let mut value = saved.as_ref().map_or(preset, |(v, _)| **v);
                         ui.horizontal_top(|ui| {
-                            if ui.add(egui::Checkbox::without_text(&mut value)).changed() {
-                                self.md_preview = value;
-                                prefs::set("editor_md_preview", value);
+                            if ui.add(egui::Checkbox::without_text(&mut value)).changed()
+                                && let Some((field, key)) = saved
+                            {
+                                *field = value;
+                                prefs::set(key, value);
                             }
                             ui.add(egui::Label::new(help).wrap());
                         });

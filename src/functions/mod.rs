@@ -12,6 +12,7 @@ pub mod files;
 pub mod git;
 pub mod highlight;
 pub mod history;
+pub mod indent;
 pub mod keybindings;
 pub mod lsp;
 pub mod markdown;
