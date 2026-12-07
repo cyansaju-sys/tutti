@@ -13,8 +13,9 @@ use super::{ChatPanel, Event, View, spent};
 use crate::functions::chat::images;
 use crate::functions::chat::mentions::{self, Group, HASH, Item, SLASH};
 use crate::functions::chat::{Agent, Chat, MODES, Mode, aside_question};
-use crate::i18n::t;
-use crate::ui::theme::{ACCENT, ACCENT_BG, BG, LINE, MUTED, PANEL, TEXT, overlay};
+use crate::functions::voice::{self, Event as Dictated};
+use crate::i18n::{t, tv};
+use crate::ui::theme::{ACCENT, ACCENT_BG, BG, DANGER, LINE, MUTED, PANEL, TEXT, overlay};
 use crate::widgets::menu;
 
 /// Cuántas filas enseña como mucho la lista de «/» y «@».
@@ -324,6 +325,7 @@ impl ChatPanel {
         let id = composer_id(chat.id);
         self.inputs.push(id);
         self.queue(ui, chat);
+        self.dictated(ui);
         let running = chat.conversation.running;
         let focused = ui.memory(|m| m.has_focus(id));
         self.paste_image(ui, chat, view, focused);
@@ -386,9 +388,11 @@ impl ChatPanel {
                 } else {
                     t("chat.placeholder")
                 };
+                // Hasta 3 líneas; si el texto pasa, scroll.
+                let three_lines = ui.text_style_height(&egui::TextStyle::Body) * 3.0;
                 let field = ScrollArea::vertical()
                     .id_salt("chat-input-scroll")
-                    .max_height(140.0)
+                    .max_height(three_lines)
                     .show(ui, |ui| {
                         let escape = running || rows > 0;
                         ui.add(
@@ -397,7 +401,7 @@ impl ChatPanel {
                                 .frame(Frame::NONE)
                                 .hint_text(RichText::new(hint).color(MUTED.get()))
                                 .desired_width(f32::INFINITY)
-                                .desired_rows(2)
+                                .desired_rows(1)
                                 .event_filter(EventFilter {
                                     tab: true,
                                     horizontal_arrows: true,
@@ -407,7 +411,10 @@ impl ChatPanel {
                         )
                     })
                     .inner;
-                ui.add_space(4.0);
+                ui.add_space(1.0);
+                // Una línea separa la caja de la fila de botones.
+                divider(ui);
+                ui.add_space(1.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     self.plus(ui, chat, view, &mut focus);
@@ -443,6 +450,7 @@ impl ChatPanel {
                             });
                             send |= send_button(ui, arrow, tip, ready);
                         }
+                        self.mic(ui, chat.id);
                         mode_picker(ui, chat);
                     });
                 });
@@ -474,6 +482,100 @@ impl ChatPanel {
             if !field.has_focus() {
                 field.request_focus();
             }
+        }
+    }
+
+    /// Las frases que el dictado ya pasó a texto van a la caja de la conversación que dictaba.
+    fn dictated(&mut self, ui: &Ui) {
+        if !self.dictation.active() {
+            return;
+        }
+        for event in self.dictation.poll(voice::language()) {
+            match event {
+                Dictated::Text(text) => {
+                    let input = &mut self.views.entry(self.dictating).or_default().input;
+                    if !input.is_empty() && !input.ends_with(char::is_whitespace) {
+                        input.push(' ');
+                    }
+                    input.push_str(&text);
+                }
+                Dictated::Error(message) => self
+                    .events
+                    .push(Event::Error(tv("chat.micError", &[("message", &message)]))),
+            }
+        }
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(150));
+    }
+
+    /// El idioma del dictado y el micrófono: rojo al escuchar, de acento mientras pasa la voz a texto.
+    fn mic(&mut self, ui: &mut Ui, chat: u64) {
+        let recording = self.dictation.recording();
+        let busy = self.dictation.busy() > 0;
+        let percent = self.dictation.percent.filter(|_| recording || busy);
+        let tip = match percent {
+            Some(n) => tv("chat.micDownloading", &[("n", &n.to_string())]),
+            None if recording => t("chat.micStop").to_owned(),
+            None if busy => t("chat.micTranscribing").to_owned(),
+            None => t("chat.mic").to_owned(),
+        };
+        let (rect, response) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+        let color = if recording {
+            DANGER.get()
+        } else if busy {
+            ACCENT.get()
+        } else if response.hovered() {
+            TEXT.get()
+        } else {
+            MUTED.get()
+        };
+        if recording {
+            ui.painter()
+                .rect_filled(rect, 6.0, color.gamma_multiply(0.2));
+        } else if response.hovered() {
+            ui.painter().rect_filled(rect, 6.0, overlay(18));
+        }
+        match percent {
+            Some(n) => {
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    format!("{n}%"),
+                    egui::FontId::proportional(9.0),
+                    color,
+                );
+            }
+            None => tinted(
+                egui::include_image!("../../../assets/menu/mic.svg"),
+                15.0,
+                color,
+            )
+            .paint_at(ui, Rect::from_center_size(rect.center(), vec2(15.0, 15.0))),
+        }
+        if response.on_hover_text(tip).clicked() {
+            if recording {
+                self.dictation.stop(voice::language());
+            } else {
+                let ctx = ui.ctx().clone();
+                let wake: crate::functions::lsp::Wake =
+                    std::sync::Arc::new(move || ctx.request_repaint());
+                self.dictating = chat;
+                if let Err(message) = self.dictation.start(&wake) {
+                    self.events
+                        .push(Event::Error(tv("chat.micError", &[("message", &message)])));
+                }
+            }
+        }
+        let lang = egui::Button::new(
+            RichText::new(voice::language().to_uppercase())
+                .size(10.0)
+                .strong()
+                .color(MUTED.get()),
+        )
+        .frame(false)
+        .min_size(vec2(22.0, 22.0));
+        if ui.add(lang).on_hover_text(t("chat.micLang")).clicked() {
+            voice::next_language();
         }
     }
 
@@ -646,6 +748,20 @@ fn attached(ui: &mut Ui, chat: &mut Chat, sizes: &mut HashMap<PathBuf, String>) 
     if let Some(i) = remove {
         chat.attached.remove(i);
     }
+    // Una línea separa lo adjunto de lo que se escribe.
+    ui.add_space(4.0);
+    divider(ui);
+    ui.add_space(4.0);
+}
+
+/// Una línea fina de lado a lado.
+fn divider(ui: &mut Ui) {
+    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().hline(
+        line.x_range(),
+        line.center().y,
+        Stroke::new(1.0, LINE.get()),
+    );
 }
 
 /// La lista de «/» y «@», encima de la caja. Devuelve la fila pulsada.

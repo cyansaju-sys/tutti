@@ -36,6 +36,9 @@ jobs:
             grep -qE "^## (.*\(${v//./\\.}\)|v?${v//./\\.}( .*)?)$" "$file" || { echo "Falta la sección de la $v en $file: es lo que verán los usuarios al actualizar."; exit 1; }
           done
 
+      - name: libasound2-dev (el micrófono del dictado)
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo test --locked
 
@@ -46,7 +49,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/appimagetool"
 
       - name: desktop-file-validate (lo exige appimagetool)
-        run: sudo apt-get update && sudo apt-get install -y desktop-file-utils
+        run: sudo apt-get install -y desktop-file-utils
 
       - name: Empaquetar el AppImage
         env:

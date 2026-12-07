@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, Align2, FontId, Image, Rect, Ui, pos2, vec2};
 
 use crate::functions::{files, storage};
+use crate::i18n::t;
 use crate::ui::icons;
 use crate::ui::search_dialog::{self, Keys};
 use crate::ui::theme::{MUTED, TEXT};
@@ -36,6 +37,11 @@ pub fn remember(root: &Path, file: &Path) {
     if let Ok(text) = serde_json::to_string(&list) {
         storage::set(&key(root), &text);
     }
+}
+
+/// Olvida los archivos abiertos hace poco del proyecto.
+pub fn forget(root: &Path) {
+    storage::set(&key(root), "[]");
 }
 
 /// «clk» encuentra «Claude»: las letras, en orden, aunque haya otras en medio.
@@ -85,11 +91,14 @@ impl QuickOpen {
     pub fn show(&mut self, ctx: &egui::Context) -> Option<Option<PathBuf>> {
         let keys = Keys::take(ctx);
         let mut query = std::mem::take(&mut self.query);
-        let (chosen, closed) = search_dialog::show(
+        // Sin buscar, la lista son los recientes: se pueden limpiar desde el buscador.
+        let clearable = self.query.is_empty() && !self.recent.is_empty();
+        let (chosen, closed, clear) = search_dialog::show_with_action(
             ctx,
             "quick-open",
             "Abrir archivo…",
             &mut query,
+            clearable.then(|| t("dlg.quickOpenClear")),
             |ui, query, field| {
                 field.request_focus();
                 self.query.clone_from(query);
@@ -99,6 +108,11 @@ impl QuickOpen {
                 self.list(ui, keys)
             },
         );
+        if clear {
+            forget(&self.root);
+            self.recent.clear();
+            self.index = 0;
+        }
         self.query = query;
         match chosen {
             Some(file) => Some(Some(self.root.join(file))),

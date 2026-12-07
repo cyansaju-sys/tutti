@@ -7,6 +7,13 @@ fn operations_never_overwrite() {
     std::fs::create_dir_all(&root).unwrap();
 
     assert!(create(&root, "../fuera", false).is_err());
+    let nested = create(&root, "x/y/z.txt", false).unwrap();
+    assert!(nested.is_file());
+    assert!(create(&root, "x/y/z.txt", false).is_err());
+    assert!(create(&root, "x/y/z.txt/q", false).is_err());
+    assert!(create(&root, "x//q", false).is_err());
+    assert!(create(&root, "x/../q", false).is_err());
+    assert!(create(&root, "w/v", true).unwrap().is_dir());
     let dir = create(&root, "carpeta", true).unwrap();
     let file = create(&root, "a.txt", false).unwrap();
     std::fs::write(&file, "hola").unwrap();

@@ -45,13 +45,29 @@ fn into_itself(path: &Path, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Crea un archivo vacío o una carpeta dentro de `dir`. El nombre puede traer subcarpetas
+/// (`a/b/c.txt`): las que falten se crean, las que ya existan se reutilizan y lo último nunca se pisa.
 pub fn create(dir: &Path, name: &str, is_dir: bool) -> Result<PathBuf, String> {
-    let target = free_target(dir, name)?;
-    let result = if is_dir {
-        std::fs::create_dir(&target)
-    } else {
-        std::fs::File::create_new(&target).map(drop)
-    };
+    let mut parts: Vec<&str> = name.split('/').collect();
+    let last = parts.pop().unwrap_or_default();
+    if !valid_name(last) || !parts.iter().all(|p| valid_name(p)) {
+        return Err(t("m.fs.badName").into());
+    }
+    let mut parent = dir.to_path_buf();
+    for part in &parts {
+        parent.push(part);
+        if exists(&parent) && !parent.is_dir() {
+            return Err(tv("m.fs.exists", &[("name", part)]));
+        }
+    }
+    let target = free_target(&parent, last)?;
+    let result = std::fs::create_dir_all(&parent).and_then(|()| {
+        if is_dir {
+            std::fs::create_dir(&target)
+        } else {
+            std::fs::File::create_new(&target).map(drop)
+        }
+    });
     result.map(|()| target).map_err(|e| e.to_string())
 }
 

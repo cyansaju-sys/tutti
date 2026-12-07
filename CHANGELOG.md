@@ -2,6 +2,26 @@
 
 Cada versión lleva su sección `## Nombre (x.y.z)` (el nombre es opcional) con frases pensadas para quien usa la app. Tutti las muestra una vez, la primera vez que se abre tras actualizar.
 
+## Tutti Saxofón (1.6.1)
+
+### Dictado por voz
+
+- **Micrófono en el chat:** dicta tu mensaje y el texto va saliendo con cada pausa. Funciona en tu equipo, sin enviar tu voz a ningún servidor. La primera vez descarga el modelo de voz (unos 150 MB).
+- **Idioma:** cambia entre español e inglés con el selector junto al micrófono.
+
+### Chat
+
+- **Imágenes enviadas:** se ven como fichas con su nombre y tamaño encima del mensaje.
+- **Caja más compacta:** empieza con una línea, crece hasta tres y entonces hace scroll. Una línea la separa de los botones de abajo y de las imágenes adjuntas.
+- **Borrar historial** desde la columna de chats (no toca lo fijado ni lo abierto, y pide confirmación).
+
+### Explorador y editor
+
+- **Crear rutas anidadas:** al crear un archivo o carpeta puedes escribir `a/b/c.txt` y se crean las carpetas que falten. El campo de nombre ahora sale dentro de la carpeta elegida.
+- **Agrandar el editor:** un botón en la fila de pestañas esconde el chat para que el código ocupe todo el hueco.
+- **Más limpio:** el editor ya no muestra las barras de scroll y el minimapa es más estrecho.
+- **Abrir archivo:** un botón junto al buscador limpia la lista de recientes.
+
 ## Tutti Saxofón (1.6.0)
 
 ### Tutti en Rust

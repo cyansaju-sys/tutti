@@ -334,6 +334,10 @@ impl FileTree {
                 }
                 for row in &rows {
                     self.draw_row(ui, &root, row, &rows);
+                    // Creando dentro de esta carpeta: el campo va justo debajo, con un nivel más.
+                    if row.entry().is_dir && self.creating_in(&row.entry().path) {
+                        self.name_row(ui, row.depth + 1);
+                    }
                 }
                 self.empty_space(ui, &root);
             });
@@ -610,6 +614,10 @@ impl FileTree {
         match what {
             Naming::New { dir, is_dir } => match files::create(&dir, name, is_dir) {
                 Ok(path) => {
+                    // Abre las subcarpetas creadas para que se vea lo nuevo.
+                    for parent in path.ancestors().skip(1).take_while(|p| *p != dir) {
+                        self.expanded.insert(parent.to_path_buf());
+                    }
                     self.changed();
                     self.cursor = Some(path.clone());
                     if !is_dir {

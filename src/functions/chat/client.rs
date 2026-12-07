@@ -40,11 +40,21 @@ impl Drop for Client {
 
 impl Client {
     pub fn start(wake: Wake) -> Result<Self, String> {
+        Self::start_script("bridge.mjs", &[], wake)
+    }
+
+    /// Lo mismo con otro script de `bridge/` y variables de entorno propias (el dictado).
+    pub fn start_script(
+        script: &str,
+        env: &[(&str, &std::ffi::OsStr)],
+        wake: Wake,
+    ) -> Result<Self, String> {
         let dir = bridge::folder().ok_or_else(|| t("br.missing").to_owned())?;
         let failed = |e: std::io::Error| tv("br.failed", &[("error", &e.to_string())]);
         let mut child = crate::functions::bundle::quiet(&mut Command::new(bundle::node()))
-            .arg(dir.join("bridge.mjs"))
+            .arg(dir.join(script))
             .current_dir(&dir)
+            .envs(env.iter().copied())
             .env("PATH", mcp::extended_path())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

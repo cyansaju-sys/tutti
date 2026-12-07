@@ -78,6 +78,9 @@ pub struct ChatPanel {
     /// Las cajas que hay en pantalla.
     inputs: Vec<Id>,
     events: Vec<Event>,
+    /// El dictado por voz, y la conversación a la que van las frases.
+    dictation: crate::functions::voice::Dictation,
+    dictating: u64,
 }
 
 /// Centra el contenido en una columna de como mucho `MAX_WIDTH`.

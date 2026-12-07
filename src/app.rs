@@ -1497,7 +1497,12 @@ impl App {
                 let opened = self.editor.take_opened();
                 if let Some(project) = self.chat_project() {
                     let alone = !self.panes.any() && self.editor.is_empty() && title.is_none();
-                    self.chat_column(ui, &project, alone);
+                    if alone || self.editor.is_empty() || self.panes.showing() {
+                        self.editor.maximized = false;
+                    }
+                    if !self.editor.maximized {
+                        self.chat_column(ui, &project, alone);
+                    }
                     if alone {
                         return;
                     }
