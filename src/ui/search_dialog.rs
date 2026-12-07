@@ -6,7 +6,7 @@ use eframe::egui::{
     scroll_area::ScrollBarVisibility, vec2,
 };
 
-use crate::ui::theme::ACCENT_BG;
+use crate::ui::theme::{ACCENT_BG, MUTED, TEXT};
 use crate::ui::{dialog, input};
 
 const WIDTH: f32 = 532.0;
@@ -27,11 +27,53 @@ pub fn show<R>(
     query: &mut String,
     add: impl FnOnce(&mut Ui, &mut String, Response) -> R,
 ) -> (R, bool) {
-    dialog::frame(ctx, id, WIDTH, Margin::same(6), |ui| {
+    let (result, closed, _) = show_with_action(ctx, id, hint, query, None, add);
+    (result, closed)
+}
+
+/// Lo mismo, con un botón de papelera a la par del buscador (`action` es su ayuda). Devuelve además si se pulsó.
+pub fn show_with_action<R>(
+    ctx: &egui::Context,
+    id: &str,
+    hint: &str,
+    query: &mut String,
+    action: Option<&str>,
+    add: impl FnOnce(&mut Ui, &mut String, Response) -> R,
+) -> (R, bool, bool) {
+    let mut pressed = false;
+    let (result, closed) = dialog::frame(ctx, id, WIDTH, Margin::same(6), |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
-        let field = ui.add(input::single(query, hint).id(Id::unique((id, "query"))));
+        let field_id = Id::unique((id, "query"));
+        let field = match action {
+            None => ui.add(input::single(query, hint).id(field_id)),
+            Some(label) => {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    const SIDE: f32 = 24.0;
+                    let field = ui.add_sized(
+                        vec2(ui.available_width() - SIDE - 6.0, 0.0),
+                        input::single(query, hint).id(field_id),
+                    );
+                    // Un botón de icono; el texto es su ayuda.
+                    let (rect, response) = ui.allocate_exact_size(vec2(SIDE, SIDE), Sense::click());
+                    let color = if response.hovered() {
+                        ui.painter().rect_filled(rect, 6.0, ACCENT_BG.get());
+                        TEXT.get()
+                    } else {
+                        MUTED.get()
+                    };
+                    egui::Image::new(egui::include_image!("../../assets/menu/delete.svg"))
+                        .tint(color)
+                        .paint_at(ui, Rect::from_center_size(rect.center(), vec2(15.0, 15.0)));
+                    pressed = response.on_hover_text(label).clicked();
+                    field
+                })
+                .inner
+            }
+        };
         add(ui, query, field)
-    })
+    });
+    (result, closed, pressed)
 }
 
 /// La lista desplazable de debajo del buscador, sin barra a la vista.

@@ -46,7 +46,7 @@ const GUTTER_GAP: f32 = 22.0;
 const RIGHT_GAP: f32 = 16.0;
 const FONT_SIZE: f32 = 12.5;
 /// Minimapa: ancho de la columna y tamaño de cada línea y carácter en miniatura.
-const MAP_WIDTH: f32 = 120.0;
+const MAP_WIDTH: f32 = 84.0;
 const MAP_LINE: f32 = 3.0;
 const MAP_CHAR: f32 = 1.3;
 /// Con el editor más estrecho que esto no se muestra el minimapa.
@@ -261,6 +261,8 @@ impl Doc {
 /// Editor de texto con pestañas: una por archivo abierto, con barra de ruta y guardado con Ctrl+S.
 #[derive(Default)]
 pub struct FileEditor {
+    /// El editor ocupa todo el hueco: el chat se esconde.
+    pub maximized: bool,
     docs: Vec<Doc>,
     active: usize,
     /// La pestaña extra (la del formulario de creación de Tutti) está en primer plano.
@@ -882,6 +884,51 @@ impl FileEditor {
 
     /// Fila de pestañas, con el aspecto de `ui::tab`.
     /// Devuelve `true` si se cerró la pestaña extra.
+    /// El botón de agrandar (o devolver al tamaño de antes) al final de la fila de pestañas.
+    fn maximize_button(&mut self, ui: &mut Ui, row: Rect) {
+        let rect = Rect::from_center_size(
+            pos2(row.right() - 18.0, row.bottom() - tab::HEIGHT / 2.0),
+            vec2(22.0, 22.0),
+        );
+        let response = ui.interact(rect, Id::unique("editor-maximize"), Sense::click());
+        let color = if response.hovered() {
+            ui.painter().rect_filled(rect, 6.0, overlay(18));
+            TEXT.get()
+        } else {
+            MUTED.get()
+        };
+        let stroke = Stroke::new(1.2, color);
+        let c = rect.center();
+        let p = ui.painter();
+        let square = |at: egui::Vec2| {
+            p.rect_stroke(
+                Rect::from_center_size(c + at, vec2(7.0, 7.0)),
+                1.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        };
+        if self.maximized {
+            square(vec2(1.5, -1.5));
+            square(vec2(-1.5, 1.5));
+        } else {
+            p.rect_stroke(
+                Rect::from_center_size(c, vec2(9.0, 9.0)),
+                1.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+        let tip = t(if self.maximized {
+            "ed.restore"
+        } else {
+            "ed.maximize"
+        });
+        if response.on_hover_text(tip).clicked() {
+            self.maximized = !self.maximized;
+        }
+    }
+
     fn tabs(&mut self, ui: &mut Ui, extra: Option<&str>) -> bool {
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), tab::BAR), Sense::hover());
         let font = FontId::proportional(12.0);
@@ -922,8 +969,9 @@ impl FileEditor {
         // Pegadas a la línea de abajo.
         let inner = Rect::from_min_max(
             pos2(row.left(), row.bottom() - tab::HEIGHT),
-            pos2(row.right() - 10.0, row.bottom()),
+            pos2(row.right() - 34.0, row.bottom()),
         );
+        self.maximize_button(ui, row);
         let mut tabs_ui = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(inner)
@@ -1113,6 +1161,7 @@ impl FileEditor {
 
         let mut scroll = ScrollArea::both()
             .auto_shrink([false, false])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .id_salt(("file-editor", &salt));
         if let Some(y) = doc.scroll_to.take() {
             scroll = scroll.vertical_scroll_offset(y);

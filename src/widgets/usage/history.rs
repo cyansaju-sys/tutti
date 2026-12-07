@@ -138,6 +138,44 @@ impl History {
         }
     }
 
+    /// Las guardadas que se pueden borrar: sin las fijadas ni las abiertas.
+    fn removable(&mut self, open: &[String]) -> Vec<Session> {
+        let Some(Ok(list)) = &self.sessions else {
+            return Vec::new();
+        };
+        let marks = self.marks.get_or_insert_with(Marks::load);
+        list.iter()
+            .filter(|s| !marks.pinned(s) && !open.contains(&s.id))
+            .cloned()
+            .collect()
+    }
+
+    /// ¿Hay algo que limpiar? (para dejar sitio al botón de la columna de chats).
+    pub fn clearable(&mut self, open: &[String]) -> bool {
+        !self.removable(open).is_empty()
+    }
+
+    /// El botón de «Borrar historial» de la columna de chats, como el de la vista de consumo. Al
+    /// pulsarlo pregunta si se borra lo guardado (menos lo fijado y lo abierto).
+    pub fn clear_row(&mut self, ui: &mut Ui, open: &[String]) {
+        let removable = self.removable(open);
+        if removable.is_empty() {
+            return;
+        }
+        ui.add_space(4.0);
+        if clear_button(ui) {
+            self.ask(removable);
+        }
+    }
+
+    fn ask(&mut self, removable: Vec<Session>) {
+        let n = removable.len().to_string();
+        let question = Confirm::new(tv("us.clearBody", &[("n", &n)]), t("us.deleteAll"))
+            .title(t("us.clearTitle"))
+            .danger();
+        self.deleting = Some((removable, question));
+    }
+
     pub fn show(&mut self, ui: &mut Ui, events: &mut Vec<Event>) {
         if self.project.is_none() {
             return note(ui, t("us.openProject"));
@@ -175,11 +213,7 @@ impl History {
         if !removable.is_empty() {
             ui.add_space(6.0);
             if clear_button(ui) {
-                let n = removable.len().to_string();
-                let question = Confirm::new(tv("us.clearBody", &[("n", &n)]), t("us.deleteAll"))
-                    .title(t("us.clearTitle"))
-                    .danger();
-                self.deleting = Some((removable, question));
+                self.ask(removable);
             }
         }
     }

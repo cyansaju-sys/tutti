@@ -1,7 +1,7 @@
 //! El chat del modo agente: manda los mensajes al puente y lleva la conversación que se ve.
 
 mod aside;
-mod client;
+pub(crate) mod client;
 pub mod conversation;
 pub mod images;
 pub mod mentions;
@@ -465,12 +465,15 @@ impl Chat {
         }
         let agent = self.conversation.agent;
         let images = std::mem::take(&mut self.attached);
-        let mut shown = text.to_owned();
-        for image in &images {
-            let name = image.file_name().unwrap_or_default().to_string_lossy();
-            shown = format!("{shown}\n[{name}]");
-        }
-        self.conversation.add(Role::User, shown.trim());
+        let sent: Vec<_> = images
+            .iter()
+            .map(|image| {
+                let size = ::image::image_dimensions(image)
+                    .map_or_else(|_| String::new(), |(w, h)| format!("{w}×{h}"));
+                (image.clone(), size)
+            })
+            .collect();
+        self.conversation.add(Role::User, text).images = sent;
         let Some(executable) = executable(agent) else {
             let missing = tv("m.ag.notFound", &[("command", agent.command())]);
             self.conversation.add(Role::Error, missing);

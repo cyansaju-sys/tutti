@@ -1,6 +1,6 @@
 [package]
 name = "tutti"
-version = "1.6.0"
+version = "1.6.1"
 edition = "2024"
 description = "Tutti"
 license = "MIT"
@@ -29,6 +29,7 @@ syntect = { version = "5", default-features = false, features = ["default-fancy"
 trash = "5"
 two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
 vt100 = "0.18.1"
+cpal = "0.18.2"
 
 [profile.release]
 lto = true

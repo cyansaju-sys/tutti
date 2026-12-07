@@ -123,6 +123,8 @@ pub struct Message {
     /// En la herramienta Agent, el rol elegido.
     pub sub: Option<String>,
     pub task: Option<Task>,
+    /// Solo mensajes del usuario: las imágenes enviadas, con su tamaño («238×44»).
+    pub images: Vec<(std::path::PathBuf, String)>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -223,6 +225,7 @@ impl Conversation {
             parent: None,
             sub: None,
             task: None,
+            images: Vec::new(),
         });
         let last = self.messages.len() - 1;
         &mut self.messages[last]

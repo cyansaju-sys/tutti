@@ -1,6 +1,26 @@
 # What is new
 
-Each version has its own `## Name (x.y.z)` section (the name is optional) with sentences written for people who use the app. Tutti shows them once, the first time it opens after updating. This file is the English version of CHANGELOG.md.
+Each version has its own `## Name editions (x.y.z)` section (the name is optional) with sentences written for people who use the app. Tutti shows them once, the first time it opens after updating. This file is the English version of CHANGELOG.md.
+
+## Tutti Saxofón (1.6.1)
+
+### Voice dictation
+
+- **Microphone in the chat:** dictate your message and the text appears at each pause. It runs on your computer, without sending your voice to any server. The first time it downloads the speech model (about 150 MB).
+- **Language:** switch between Spanish and English with the selector next to the microphone.
+
+### Chat
+
+- **Sent images:** they show as chips with their name and size above the message.
+- **More compact box:** it starts with one line, grows up to three and then scrolls. A line separates it from the buttons below and from attached images.
+- **Clear history** from the chats column (pinned and open chats are kept, and it asks for confirmation).
+
+### Explorer and editor
+
+- **Nested paths:** when creating a file or folder you can type `a/b/c.txt` and the missing folders are created. The name field now appears inside the chosen folder.
+- **Expand the editor:** a button in the tab row hides the chat so the code takes the whole area.
+- **Cleaner:** the editor no longer shows scroll bars and the minimap is narrower.
+- **Open file:** a button next to the search box clears the recent list.
 
 ## Tutti Saxofón (1.6.0)
 

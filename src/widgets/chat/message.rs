@@ -90,10 +90,41 @@ fn user(ui: &mut Ui, message: &Message) {
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            wrapped(
-                ui,
-                RichText::new(&message.text).size(12.0).color(TEXT.get()),
-            );
+            if !message.images.is_empty() {
+                // Las imágenes, como fichas encima del texto.
+                ui.horizontal_wrapped(|ui| {
+                    for (path, size) in &message.images {
+                        Frame::NONE
+                            .fill(overlay(13))
+                            .stroke(Stroke::new(1.0, LINE.get()))
+                            .corner_radius(6.0)
+                            .inner_margin(Margin::symmetric(8, 4))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    ui.add(
+                                        egui::Image::new(format!("file://{}", path.display()))
+                                            .fit_to_exact_size(egui::vec2(18.0, 14.0))
+                                            .corner_radius(2.0),
+                                    );
+                                    let name =
+                                        path.file_name().unwrap_or_default().to_string_lossy();
+                                    ui.label(RichText::new(name).size(11.0).color(TEXT.get()));
+                                    ui.label(RichText::new(size).size(10.5).color(MUTED.get()));
+                                });
+                            });
+                    }
+                });
+                if !message.text.is_empty() {
+                    ui.add_space(4.0);
+                }
+            }
+            if !message.text.is_empty() {
+                wrapped(
+                    ui,
+                    RichText::new(&message.text).size(12.0).color(TEXT.get()),
+                );
+            }
         });
 }
 

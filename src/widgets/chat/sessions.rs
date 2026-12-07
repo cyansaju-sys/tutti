@@ -139,15 +139,23 @@ impl ChatPanel {
                 if row(ui, add, t("hub.newSession"), None, false).clicked() {
                     self.new_session(chat, chat.conversation.agent);
                 }
+                let open: Vec<String> = chat
+                    .tabs()
+                    .iter()
+                    .filter_map(|t| t.conversation.session.clone())
+                    .collect();
+                let clearable = self.history.clearable(&open);
                 heading(ui, t("hub.chats"));
                 // Abajo quedan los apartados: la lista ocupa lo que sobra.
-                let below = (PINNED.len() as f32 + 2.0) * (ROW + 1.0) + 36.0;
+                let button = if clearable { 32.0 } else { 0.0 };
+                let below = (PINNED.len() as f32 + 2.0) * (ROW + 1.0) + 36.0 + button;
                 let height = (ui.available_height() - below).max(ROW * 3.0);
                 ScrollArea::vertical()
                     .id_salt("chat-sessions")
                     .max_height(height)
                     .auto_shrink([false, false])
                     .show(ui, |ui| self.chats(ui, chat, &mut events));
+                self.history.clear_row(ui, &open);
                 let (line, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
                 ui.painter()
