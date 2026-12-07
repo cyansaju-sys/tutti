@@ -16,6 +16,7 @@ use crate::functions::git::conflicts::{self, Choice};
 use crate::functions::git::diff::{self as git_diff, Row};
 use crate::functions::git::{Mark, ago};
 use crate::functions::highlight::{Highlighter, Span};
+use crate::functions::indent;
 use crate::functions::prefs;
 use crate::functions::problems::Problem;
 use crate::functions::session::Session;
@@ -1198,7 +1199,10 @@ impl FileEditor {
                     doc.complete.close();
                     doc.dirty = true;
                     doc.error = None;
-                } else if doc.complete.before(ui, id, &mut doc.text) {
+                } else if doc.complete.before(ui, id, &mut doc.text)
+                    // Después de la lista: abierta, Enter acepta la opción.
+                    || auto_indent(ui, id, &doc.path, &mut doc.text)
+                {
                     doc.dirty = true;
                     doc.error = None;
                 }
@@ -1231,7 +1235,24 @@ impl FileEditor {
                 });
                 if let Some(range) = output.cursor_range {
                     let [a, b] = range.sorted_cursors();
-                    doc.selection = (a.index.0, b.index.0);
+                    let (from, to) = doc.selection;
+                    // El botón derecho (o la tecla de menú) sobre lo seleccionado no lo deshace.
+                    let keep = from < to
+                        && range.is_empty()
+                        && (from..=to).contains(&a.index.0)
+                        && response.hovered()
+                        && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary));
+                    if keep {
+                        let cursor = |at| CCursor::new(CharIndex(at));
+                        let mut state = output.state.clone();
+                        state
+                            .cursor
+                            .set_char_range(Some(CCursorRange::two(cursor(from), cursor(to))));
+                        state.store(ui.ctx(), response.id);
+                        ui.ctx().request_repaint();
+                    } else {
+                        doc.selection = (a.index.0, b.index.0);
+                    }
                 }
                 // Se pinta aparte para poder tocar el texto, que el campo tiene prestado.
                 let cursor = output
@@ -1502,6 +1523,40 @@ fn minimap(
         return None;
     };
     Some(target.clamp(0.0, max_top))
+}
+
+/// Enter con la sangría de la línea. Devuelve si cambió el texto; sin sangría que poner, la tecla
+/// se deja para el campo.
+fn auto_indent(ui: &Ui, id: egui::Id, path: &Path, text: &mut String) -> bool {
+    if !ui.memory(|m| m.has_focus(id)) {
+        return false;
+    }
+    let Some(mut state) = TextEdit::load_state(ui.ctx(), id) else {
+        return false;
+    };
+    let Some(range) = state.cursor.char_range() else {
+        return false;
+    };
+    let [a, b] = range.sorted_cursors();
+    let unit = if text.lines().any(|l| l.starts_with('\t')) {
+        "\t".to_owned()
+    } else {
+        " ".repeat(indent_unit(text))
+    };
+    let colon = matches!(
+        path.extension().and_then(|e| e.to_str()),
+        Some("py" | "yaml" | "yml")
+    );
+    let selection = byte_at(text, a.index.0)..byte_at(text, b.index.0);
+    let change = indent::newline(text, selection, &unit, colon);
+    if change.insert == "\n" || !ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+        return false;
+    }
+    text.replace_range(change.range, &change.insert);
+    let cursor = CCursor::new(CharIndex(text[..change.cursor].chars().count()));
+    state.cursor.set_char_range(Some(CCursorRange::one(cursor)));
+    state.store(ui.ctx(), id);
+    true
 }
 
 /// Espacios que ocupa un nivel: la menor sangría del archivo (una de 1 suele ser un comentario).

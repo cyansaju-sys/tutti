@@ -849,6 +849,7 @@ impl Git {
         ScrollArea::vertical()
             .id_salt("git-files")
             .auto_shrink([false, false])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if !staged.is_empty() {

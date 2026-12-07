@@ -17,6 +17,7 @@ use crate::functions::update::{self, Updater};
 use crate::i18n::{t, tv};
 use crate::ui::dialog::{self, Answer, Confirm, Kind};
 use crate::ui::keys;
+use crate::ui::menu_key;
 use crate::ui::theme;
 use crate::ui::theme::{BG, PANEL, SURFACE, TERMINAL, TEXT};
 use crate::widgets::agents::{self, AgentsPanel, picker as agent_picker};
@@ -90,6 +91,8 @@ fn gap(left: i8, right: i8, top: i8, bottom: i8) -> Frame {
 }
 
 pub struct App {
+    /// Dónde estaba el cursor de texto, para la tecla de menú.
+    caret: Option<egui::Pos2>,
     tree: FileTree,
     /// Sección Tutti: acordeón con lo que hay en la carpeta `.tutti` del proyecto.
     tutti: TuttiView,
@@ -187,6 +190,7 @@ impl Default for App {
             tree.set_root(project);
         }
         Self {
+            caret: None,
             tree,
             tutti: TuttiView::default(),
             editor,
@@ -803,7 +807,29 @@ impl App {
     }
 
     fn update_events(&mut self, ctx: &egui::Context) {
-        if !self.updater.poll() {
+        if self.settings.take_check_updates() {
+            let ctx = ctx.clone();
+            let wake = std::sync::Arc::new(move || ctx.request_repaint());
+            if self.updater.check_now(wake) {
+                self.footer.notify(false, t("upd.checking").to_owned());
+            }
+        }
+        let changed = self.updater.poll();
+        if let Some(answer) = self.updater.take_answer() {
+            let (error, text) = match answer {
+                update::Answer::UpToDate => (
+                    false,
+                    tv(
+                        "upd.upToDate",
+                        &[("v", crate::functions::changelog::VERSION)],
+                    ),
+                ),
+                update::Answer::Found(v) => (false, tv("app.updateAvailable", &[("v", &v)])),
+                update::Answer::Failed => (true, t("upd.failed").to_owned()),
+            };
+            self.footer.notify(error, text);
+        }
+        if !changed {
             return;
         }
         match &self.updater.state {
@@ -1149,6 +1175,11 @@ impl eframe::App for App {
         dioxus_devtools::subsecond::call(|| self.draw(ui));
         #[cfg(not(feature = "hot"))]
         self.draw(ui);
+        self.caret = ui.ctx().output(|o| o.ime.map(|i| i.cursor_rect.center()));
+    }
+
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        menu_key::apply(ctx, input, self.caret, self.tree.menu_point(ctx));
     }
 }
 

@@ -55,3 +55,26 @@ fn editing_gives_the_same_result_as_starting_over() {
         );
     }
 }
+
+#[test]
+fn colors_json_like_the_previous_app() {
+    let text = r#"{"a": "b", "c": 1, "d": true}"#;
+    let mut h = Highlighter::for_path(Path::new("a.json")).unwrap();
+    let spans = all(&mut h, text);
+    let color = |part: &str| {
+        let at = text.find(part).unwrap();
+        let mut end = 0;
+        spans
+            .iter()
+            .find(|s| {
+                end += s.len;
+                at < end
+            })
+            .unwrap()
+            .color
+    };
+    assert_eq!(color("\"a\""), [0x82, 0xaa, 0xff]);
+    assert_eq!(color("\"b\""), [0x7c, 0xcb, 0x8b]);
+    assert_eq!(color("1"), [0xf0, 0xb6, 0x7f]);
+    assert_eq!(color("true"), [0xf0, 0xb6, 0x7f]);
+}

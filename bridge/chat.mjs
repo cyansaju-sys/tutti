@@ -196,6 +196,8 @@ async function sendClaude(req, run, send) {
     effort: req.effort || undefined,
     thinking: req.thinking ? { type: 'adaptive', display: 'summarized' } : undefined,
     includePartialMessages: true,
+    // Al acabar el turno llega un posible mensaje siguiente (cuesta una llamada extra).
+    promptSuggestions: !!req.suggestions,
     settings: own.settings,
     resume: req.session ?? undefined,
     canUseTool: (tool, input, { signal }) => {
@@ -244,6 +246,8 @@ async function sendClaude(req, run, send) {
         for (const b of blocksOf(msg.message?.content)) {
           if (b.type === 'tool_result' && b.tool_use_id) send({ kind: 'toolResult', id: b.tool_use_id, text: resultText(b.content), error: !!b.is_error })
         }
+      } else if (msg.type === 'prompt_suggestion') {
+        if (msg.suggestion.trim()) send({ kind: 'suggestion', text: msg.suggestion.trim() })
       } else if (msg.type === 'result') {
         const u = msg.usage ?? {}
         send({ kind: 'usage', cost: msg.total_cost_usd ?? 0, input: u.input_tokens ?? 0, output: u.output_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0 })

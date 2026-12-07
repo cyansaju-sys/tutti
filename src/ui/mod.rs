@@ -4,6 +4,7 @@ pub mod glyphs;
 pub mod icons;
 pub mod input;
 pub mod keys;
+pub mod menu_key;
 pub mod palette;
 pub mod search_dialog;
 pub mod tab;

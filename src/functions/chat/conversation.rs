@@ -176,6 +176,8 @@ pub struct Conversation {
     pub asks: Vec<Ask>,
     pub plans: Vec<Plan>,
     pub spent: Spent,
+    /// El mensaje que Claude propone como siguiente.
+    pub suggestion: Option<String>,
     next: u64,
 }
 
@@ -261,6 +263,7 @@ impl Conversation {
         };
         match event["kind"].as_str().unwrap_or_default() {
             "session" => self.session = option(event, "id"),
+            "suggestion" => self.suggestion = option(event, "text"),
             "blockstart" => self.add(role, "").live = true,
             "delta" => {
                 let more = text(event, "text");

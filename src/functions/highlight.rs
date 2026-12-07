@@ -1,11 +1,15 @@
 //! Colores de sintaxis: definiciones de `two-face` (las de `bat`) con el tema Catppuccin Mocha,
-//! a juego con los iconos. Solo se rehacen las líneas que cambian.
+//! a juego con los iconos; JSON lleva los colores de la app anterior. Solo se rehacen las líneas que
+//! cambian.
 
 use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use syntect::highlighting::{HighlightIterator, HighlightState, Highlighter as Painter, Theme};
+use syntect::highlighting::{
+    Color, HighlightIterator, HighlightState, Highlighter as Painter, StyleModifier, Theme,
+    ThemeItem, ThemeSettings,
+};
 use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
 use two_face::theme::EmbeddedThemeName;
 
@@ -50,6 +54,52 @@ fn theme() -> &'static Theme {
     })
 }
 
+/// Los colores de JSON de la app anterior: claves en azul, textos en verde y números, `true`,
+/// `false` y `null` en naranja.
+fn json_theme() -> &'static Theme {
+    static THEMES: [OnceLock<Theme>; 2] = [OnceLock::new(), OnceLock::new()];
+    let light = light();
+    THEMES[usize::from(light)].get_or_init(|| {
+        let rgb = |hex: u32| {
+            let [_, r, g, b] = hex.to_be_bytes();
+            Color { r, g, b, a: 255 }
+        };
+        let [text, comment, key, string, number] = if light {
+            [0x272c3b, 0x5b6277, 0x1f5fd1, 0x1a7f37, 0xb35900]
+        } else {
+            [0xe6e8ef, 0x8a8f9a, 0x82aaff, 0x7ccb8b, 0xf0b67f]
+        };
+        let item = |scope: &str, color| ThemeItem {
+            scope: scope.parse().unwrap_or_default(),
+            style: StyleModifier {
+                foreground: Some(rgb(color)),
+                ..StyleModifier::default()
+            },
+        };
+        Theme {
+            settings: ThemeSettings {
+                foreground: Some(rgb(text)),
+                ..ThemeSettings::default()
+            },
+            scopes: vec![
+                item("comment", comment),
+                item("string", string),
+                item("meta.mapping.key string", key),
+                item("constant.numeric, constant.language", number),
+            ],
+            ..Theme::default()
+        }
+    })
+}
+
+fn theme_for(syntax: &SyntaxReference) -> &'static Theme {
+    if syntax.name.starts_with("JSON") {
+        json_theme()
+    } else {
+        theme()
+    }
+}
+
 /// La sintaxis de un archivo (por nombre o extensión) o de un bloque de código («rs», «python»).
 fn find(name: &str) -> Option<&'static SyntaxReference> {
     let set = syntaxes();
@@ -85,7 +135,7 @@ pub struct Highlighter {
 
 impl Highlighter {
     fn new(syntax: &'static SyntaxReference) -> Self {
-        let painter = Painter::new(theme());
+        let painter = Painter::new(theme_for(syntax));
         Self {
             syntax,
             light: light(),
@@ -138,7 +188,7 @@ impl Highlighter {
             .count();
 
         let mut rest: Vec<Line> = old.split_off(same);
-        let painter = Painter::new(theme());
+        let painter = Painter::new(theme_for(self.syntax));
         let mut state = old.last().map_or(&self.start, |l| &l.after).clone();
         for (i, line) in new.iter().enumerate().skip(same) {
             // En la cola sin cambios: si se llega en el mismo estado que antes, el resto vale.
