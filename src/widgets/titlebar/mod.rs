@@ -31,6 +31,9 @@ pub enum Action {
     AgentMode,
     /// El botón de actualizar, en la fase en que esté.
     Update,
+    /// El proyecto abierto antes o después («<» y «>»).
+    Back,
+    Forward,
 }
 
 /// Lo que los menús necesitan saber para enseñar cada opción.
@@ -42,6 +45,9 @@ pub struct State<'a> {
     pub unsaved: bool,
     pub terminals: bool,
     pub agent_mode: bool,
+    /// Hay proyectos a los que volver atrás o adelante.
+    pub back: bool,
+    pub forward: bool,
     pub update: &'a update::State,
     /// La versión nueva se puede instalar sola.
     pub can_install: bool,
@@ -83,21 +89,67 @@ pub fn show(ui: &mut egui::Ui, state: &State) -> Option<Action> {
     }
 
     let name = state.project.and_then(Path::file_name);
-    if let Some(name) = name.map(|n| n.to_string_lossy()) {
+    let name = name.map(|n| {
         ui.painter().text(
             bar.center(),
             Align2::CENTER_CENTER,
-            name,
+            n.to_string_lossy(),
             FontId::proportional(14.0),
             MUTED.get(),
-        );
-    }
+        )
+    });
 
     let mut action = left(ui, &ctx, bar, state);
+    // Junto al nombre del proyecto, a su izquierda.
+    if let Some(name) = name {
+        action = arrows(ui, name.left() - 10.0, bar, state).or(action);
+    }
     if update_button(ui, bar, state) {
         action = Some(Action::Update);
     }
     controls(ui, &ctx, bar, maximized);
+    action
+}
+
+/// «<» y «>»: acaban en `right`. Apagadas cuando no hay adónde ir.
+fn arrows(ui: &mut egui::Ui, right: f32, bar: Rect, state: &State) -> Option<Action> {
+    let size = vec2(24.0, 22.0);
+    let both = [
+        (Action::Forward, state.forward, 1.0, "title.forward"),
+        (Action::Back, state.back, -1.0, "title.back"),
+    ];
+    let mut action = None;
+    let mut edge = right;
+    for (chosen, enabled, side, tip) in both {
+        let rect = Rect::from_min_size(pos2(edge - size.x, bar.center().y - size.y / 2.0), size);
+        edge = rect.left() - 2.0;
+        let sense = if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
+        let response = ui
+            .interact(rect, Id::unique(("titlebar", tip)), sense)
+            .on_hover_text(t(tip));
+        let mut color = MUTED.get();
+        if !enabled {
+            color = color.gamma_multiply(0.4);
+        } else if response.hovered() {
+            ui.painter().rect_filled(rect, 5.0, theme::overlay(18));
+            color = theme::TEXT.get();
+        }
+        let c = rect.center();
+        let tip_x = c.x + 2.5 * side;
+        let end_x = c.x - 2.5 * side;
+        let stroke = Stroke::new(1.4, color);
+        ui.painter()
+            .line_segment([pos2(end_x, c.y - 4.5), pos2(tip_x, c.y)], stroke);
+        ui.painter()
+            .line_segment([pos2(tip_x, c.y), pos2(end_x, c.y + 4.5)], stroke);
+        if response.clicked() {
+            action = Some(chosen);
+        }
+    }
     action
 }
 

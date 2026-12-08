@@ -4,6 +4,7 @@ mod aside;
 mod composer;
 pub mod customize;
 mod message;
+mod picker;
 mod requests;
 mod sessions;
 pub mod toolbar;
@@ -57,6 +58,8 @@ struct View {
     open: HashSet<u64>,
     draft: requests::Draft,
     list: composer::List,
+    /// El buscador de modelos de «/models», si está abierto.
+    models: Option<picker::Pick>,
     /// El tamaño de cada imagen adjunta.
     sizes: HashMap<PathBuf, String>,
     /// Lo escrito en la pregunta al margen.
@@ -273,7 +276,11 @@ fn chips(ui: &mut Ui, chat: &mut Chat, place: &Place) {
                 });
             });
         let chip = chip.response.interact(egui::Sense::click());
-        if chip.on_hover_text(t("chat.switchAgent")).clicked() {
+        let tip = match agent {
+            Agent::OpenCode => format!("{} · {}", t("oc.powered"), t("chat.switchAgent")),
+            _ => t("chat.switchAgent").to_owned(),
+        };
+        if chip.on_hover_text(tip).clicked() {
             // Aún sin mensajes: se cambia sin abrir otra.
             chat.new_session(other);
         }
@@ -294,6 +301,11 @@ fn chips(ui: &mut Ui, chat: &mut Chat, place: &Place) {
 /// El logo del agente, de 14 px.
 fn logo(ui: &mut Ui, agent: Agent) {
     let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), egui::Sense::hover());
+    if agent == Agent::OpenCode {
+        // Con otro nombre no lleva el logo de OpenCode, sino el de Tutti.
+        egui::Image::new(egui::include_image!("../../../assets/logo.svg")).paint_at(ui, rect);
+        return;
+    }
     icon::paint(ui, rect, agent.name(), agent.command());
 }
 

@@ -2,6 +2,27 @@
 
 Cada versión lleva su sección `## Nombre edicion (x.y.z)` (el nombre es opcional) con frases pensadas para quien usa la app. Tutti las muestra una vez, la primera vez que se abre tras actualizar.
 
+## Tutti Saxofón (1.6.3)
+
+### Tutti Code
+
+- **Nuevo agente en el chat:** Tutti Code funciona con OpenCode y es con el que empieza el chat. Necesita OpenCode 2 instalado.
+- **Conecta tu proveedor:** escribe /connect para añadir una cuenta o una clave sin salir del chat, y /models para elegir modelo con buscador.
+- **Sus comandos:** también tiene /compact para resumir la conversación, y /undo y /redo para deshacer y rehacer (los archivos, si el proyecto usa git).
+- **Tu proyecto:** recibe los servidores MCP de .mcp.json, respeta los permisos de .tutti/settings.json y adjunta los archivos que nombres con @.
+
+### Chat y terminales
+
+- **Menciones resaltadas:** los @ y # se ven de otro color al escribir, en los mensajes y en los paneles de los agentes.
+
+### Terminales
+
+- **Al cambiar de proyecto:** una pantalla con el logo muestra el que se abre; las terminales y los agentes abiertos se cierran, y lo que tuvieran corriendo se termina. Cerrar una terminal también termina lo que lanzó.
+
+### Barra de título
+
+- **Proyecto anterior y siguiente:** los botones < y > junto al nombre del proyecto cambian entre los que has abierto, también de otras veces.
+
 ## Tutti Saxofón (1.6.2)
 
 ### Chat

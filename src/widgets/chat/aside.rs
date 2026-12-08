@@ -9,7 +9,7 @@ use eframe::egui::{
 };
 
 use super::composer::{icon_button, send_button, tinted};
-use super::{ChatPanel, View};
+use super::{ChatPanel, View, message};
 use crate::functions::chat::{Aside, Chat};
 use crate::i18n::t;
 use crate::ui::theme::{ACCENT, BG, DANGER, LINE, MUTED, PANEL, TEXT};
@@ -97,8 +97,14 @@ impl ChatPanel {
                             let arrow = egui::include_image!("../../../assets/menu/arrow_up.svg");
                             send |= send_button(ui, arrow, t("chat.send"), ready);
                             let hint = RichText::new(t("chat.btwPlaceholder")).color(MUTED.get());
+                            let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, wrap: f32| {
+                                let font = egui::TextStyle::Body.resolve(ui.style());
+                                let job = message::marked(text.as_str(), font, wrap);
+                                ui.painter().layout_job(job)
+                            };
                             let field = ui.add(
                                 egui::TextEdit::multiline(&mut view.aside)
+                                    .layouter(&mut layouter)
                                     .id(id)
                                     .frame(Frame::NONE)
                                     .hint_text(hint)

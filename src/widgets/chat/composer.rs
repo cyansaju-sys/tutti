@@ -9,7 +9,7 @@ use eframe::egui::{
     RectAlign, Response, RichText, ScrollArea, Sense, Stroke, Ui, UiKind, pos2, vec2,
 };
 
-use super::{ChatPanel, Event, View, spent};
+use super::{ChatPanel, Event, View, message, picker, spent};
 use crate::functions::chat::images;
 use crate::functions::chat::mentions::{self, Group, HASH, Item, SLASH};
 use crate::functions::chat::{Agent, Chat, MODES, Mode, aside_question};
@@ -264,6 +264,29 @@ fn two_lines(
     response
 }
 
+/// El buscador de «/models», agrupado por proveedor.
+fn models(ui: &Ui, chat: &mut Chat, view: &mut View) {
+    let Some(pick) = &mut view.models else {
+        return;
+    };
+    let list = chat.models().to_vec();
+    let items: Vec<_> = list
+        .iter()
+        .map(|m| picker::Item {
+            label: &m.name,
+            detail: &m.description,
+            section: &m.description,
+        })
+        .collect();
+    let hint = t("oc.searchModel");
+    if let Some(chosen) = picker::show(ui.ctx(), "chat-models", hint, &items, pick) {
+        if let Some(at) = chosen {
+            chat.set_model(&list[at].value);
+        }
+        view.models = None;
+    }
+}
+
 impl ChatPanel {
     fn rows(
         chat: &mut Chat,
@@ -413,8 +436,14 @@ impl ChatPanel {
                     .max_height(three_lines)
                     .show(ui, |ui| {
                         let escape = running || rows > 0;
+                        let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, wrap: f32| {
+                            let font = egui::TextStyle::Body.resolve(ui.style());
+                            let job = message::marked(text.as_str(), font, wrap);
+                            ui.painter().layout_job(job)
+                        };
                         ui.add(
                             egui::TextEdit::multiline(&mut view.input)
+                                .layouter(&mut layouter)
                                 .id(id)
                                 .frame(Frame::NONE)
                                 .hint_text(RichText::new(hint).color(MUTED.get()))
@@ -501,6 +530,7 @@ impl ChatPanel {
                 field.request_focus();
             }
         }
+        models(ui, chat, view);
     }
 
     /// Las frases que el dictado ya pasó a texto van a la caja de la conversación que dictaba.
@@ -610,6 +640,9 @@ impl ChatPanel {
             return;
         }
         match text {
+            "/models" if chat.conversation.agent == Agent::OpenCode => {
+                view.models = Some(picker::Pick::default());
+            }
             "/clear" => chat.clear(),
             "/new" => chat.new_session(chat.conversation.agent),
             // Respondiendo, las imágenes no se pueden dejar en espera.

@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { copilotCommands, copilotModels, sendCopilot } from './copilot.mjs'
 import { withoutPrompt } from './history.mjs'
+import { opencodeCommands, opencodeModels, sendOpencode } from './opencode.mjs'
 
 const runs = new Map()
 let nextAsk = 1
@@ -373,9 +374,11 @@ export function chatSend(req, emit) {
   const run = { abort: new AbortController(), asks: new Map(), allowed: new Set(req.allow ?? []) }
   runs.set(req.run, run)
   const send = (event) => emit({ ...event, run: req.run })
-  // Copilot lee el AGENTS.md por sí mismo: al empezar solo se le explica lo de Tutti.
-  const work = req.agent === 'copilot'
-    ? () => sendCopilot(req, run, send, asker(run, send), req.session ? expandInit(req.text) : `${tuttiPrompt(req.project)}\n\n---\n\n${expandInit(req.text)}`)
+  // Copilot y OpenCode leen el AGENTS.md por sí mismos: al empezar solo se les explica lo de Tutti.
+  const own = { copilot: sendCopilot, opencode: sendOpencode }[req.agent]
+  const work = own
+    // OpenCode no lee el `.mcp.json` ni los ajustes de `.tutti`: van con la petición.
+    ? () => own(req.agent === 'opencode' ? { ...req, settings: projectSettings(req.project), mcp: projectMcp(req.project) } : req, run, send, asker(run, send), req.session ? expandInit(req.text) : `${tuttiPrompt(req.project)}\n\n---\n\n${expandInit(req.text)}`)
     : () => (req.agent === 'codex' ? sendCodex : sendClaude)(req, run, send)
   work()
     .catch((e) => { if (!run.abort.signal.aborted) send({ kind: 'error', message: String(e?.message ?? e) }) })
@@ -440,6 +443,7 @@ export const chatPlanReply = ({ run, id, decision, feedback }) => answer(run, id
 /** Los modelos de la cuenta: Claude los da su SDK; Codex los guarda en `models_cache.json`. */
 export async function chatModels({ agent, executable, project }) {
   if (agent === 'copilot') return copilotModels({ executable, project })
+  if (agent === 'opencode') return opencodeModels({ executable, project })
   const known = ['low', 'medium', 'high', 'xhigh', 'max']
   if (agent === 'codex') {
     const cache = JSON.parse(readText(join(codexHome(), 'models_cache.json')) || '{}')
@@ -463,6 +467,7 @@ export async function chatModels({ agent, executable, project }) {
 /** Los comandos «/»: los de Claude Code (con las skills del usuario y del proyecto) o los prompts de Codex. */
 export async function chatCommands({ agent, executable, project }) {
   if (agent === 'copilot') return copilotCommands({ executable, project })
+  if (agent === 'opencode') return opencodeCommands({ executable, project })
   if (agent === 'codex') return codexPrompts().map((p) => ({ name: `prompts:${p.name}`, description: p.description, hint: p.hint }))
   const { query } = await import('@anthropic-ai/claude-agent-sdk')
   const never = (async function* () { await new Promise(() => undefined) })()

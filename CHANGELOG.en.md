@@ -2,6 +2,27 @@
 
 Each version has its own `## Name editions (x.y.z)` section (the name is optional) with sentences written for people who use the app. Tutti shows them once, the first time it opens after updating. This file is the English version of CHANGELOG.md.
 
+## Tutti Saxofón (1.6.3)
+
+### Tutti Code
+
+- **New agent in the chat:** Tutti Code is powered by OpenCode and is the one the chat starts with. It needs OpenCode 2 installed.
+- **Connect your provider:** type /connect to add an account or a key without leaving the chat, and /models to pick a model with search.
+- **Its commands:** it also has /compact to summarize the conversation, and /undo and /redo (files included, if the project uses git).
+- **Your project:** it gets the MCP servers in .mcp.json, follows the permissions in .tutti/settings.json and attaches the files you name with @.
+
+### Chat and terminals
+
+- **Highlighted mentions:** @ and # references stand out while typing, in messages and in agent panels.
+
+### Terminals
+
+- **When switching projects:** a screen with the logo shows the one being opened; open terminals and agents are closed, and whatever they were running is ended. Closing a terminal also ends what it started.
+
+### Title bar
+
+- **Previous and next project:** the < and > buttons next to the project name switch between the ones you have opened, including earlier sessions.
+
 ## Tutti Saxofón (1.6.2)
 
 ### Chat

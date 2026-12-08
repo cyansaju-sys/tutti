@@ -45,13 +45,15 @@ El instalador no está firmado: si Windows muestra el aviso de SmartScreen, puls
 
 ### Modo agentes
 
-Un chat con **Claude, Codex y Copilot** junto al editor:
+Un chat con **Tutti Code, Claude, Codex y Copilot** junto al editor. Empieza en Tutti Code:
 
 - Permisos, preguntas y planes; elección de modelo, esfuerzo y modo.
-- `@` y `#` añaden contexto del proyecto, y `/` abre los comandos del agente.
+- `@` y `#` añaden contexto del proyecto y se ven resaltados, y `/` abre los comandos del agente.
 - `/btw` hace una pregunta al margen a Claude sin interrumpir la respuesta ni guardarla en la conversación.
 - Imágenes adjuntas o pegadas.
 - Historial de conversaciones de Claude y Codex, para retomarlas.
+
+**Tutti Code** funciona con [OpenCode](https://opencode.ai): hace falta tener instalada su versión 2. Con `/connect` se conecta un proveedor desde el propio chat.
 
 Para el chat de Copilot hace falta su CLI con la sesión iniciada (`copilot login`).
 
@@ -155,3 +157,5 @@ Sale a internet para buscar actualizaciones en GitHub, consultar tus límites de
 ## Licencia
 
 MIT.
+
+Tutti Code usa [OpenCode](https://github.com/anomalyco/opencode) (licencia MIT, Copyright (c) 2025 opencode). Tutti no lo desarrolla el equipo de OpenCode ni está afiliado a él. OpenCode y su logo son marcas de Anomaly.

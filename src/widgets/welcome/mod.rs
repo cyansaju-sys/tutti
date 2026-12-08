@@ -159,7 +159,7 @@ impl Welcome {
     }
 }
 
-fn logo_image() -> egui::Image<'static> {
+pub fn logo_image() -> egui::Image<'static> {
     egui::Image::from_bytes(
         "bytes://logo.svg",
         LOGO_SVG.replace("#546376", "#ffffff").into_bytes(),

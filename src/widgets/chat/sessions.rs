@@ -84,6 +84,7 @@ fn open_row(ui: &mut Ui, agent: Agent, title: &str, active: bool, busy: bool) ->
             Agent::Claude => egui::include_image!("../../../assets/menu/chat.svg"),
             Agent::Codex => egui::include_image!("../../../assets/menu/code.svg"),
             Agent::Copilot => egui::include_image!("../../../assets/menu/smart_toy.svg"),
+            Agent::OpenCode => egui::include_image!("../../../assets/menu/terminal.svg"),
         };
         let tint = if active { ACCENT.get() } else { MUTED.get() };
         egui::Image::new(icon).tint(tint).paint_at(ui, at);

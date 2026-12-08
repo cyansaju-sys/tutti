@@ -6,7 +6,8 @@ use std::path::Path;
 use eframe::egui::{self, Frame, Margin, RichText, ScrollArea, Stroke, Ui};
 use serde_json::{Map, Value};
 
-use crate::functions::chat::conversation::{Ask, Permission, Plan};
+use super::picker;
+use crate::functions::chat::conversation::{Ask, Permission, Plan, Question};
 use crate::functions::chat::{Chat, PlanAnswer};
 use crate::i18n::{t, tv};
 use crate::ui::dialog::{self, Kind};
@@ -21,6 +22,8 @@ pub struct Draft {
     picked: HashMap<(String, usize), BTreeSet<usize>>,
     own: HashMap<(String, usize), String>,
     feedback: String,
+    /// El buscador de la pregunta que se muestra en un diálogo.
+    pick: HashMap<String, picker::Pick>,
 }
 
 fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
@@ -44,7 +47,12 @@ pub fn show(ui: &mut Ui, chat: &mut Chat, draft: &mut Draft, folder: &Path) {
         ui.push_id(&permission.id, |ui| ask_permission(ui, chat, &permission));
     }
     for ask in chat.conversation.asks.clone() {
-        ui.push_id(&ask.id, |ui| questions(ui, chat, draft, &ask));
+        match ask.questions.as_slice() {
+            [question] if question.picker => dialog_question(ui, chat, draft, &ask.id, question),
+            _ => {
+                ui.push_id(&ask.id, |ui| questions(ui, chat, draft, &ask));
+            }
+        }
     }
     for plan in chat.conversation.plans.clone() {
         ui.push_id(&plan.id, |ui| approve_plan(ui, chat, draft, &plan, folder));
@@ -79,6 +87,64 @@ fn ask_permission(ui: &mut Ui, chat: &mut Chat, permission: &Permission) {
     });
 }
 
+/// Una sola pregunta en un diálogo: con opciones, el buscador; sin ellas, un campo. Esc la omite.
+fn dialog_question(ui: &mut Ui, chat: &mut Chat, draft: &mut Draft, id: &str, question: &Question) {
+    let key = (id.to_owned(), 0);
+    // `Some` cuando se cierra, con la respuesta si la hay.
+    let mut done: Option<Option<String>> = None;
+    if question.options.is_empty() {
+        let own = draft.own.entry(key).or_default();
+        let closed = dialog::show(ui.ctx(), id, 460.0, Some(&question.header), |ui| {
+            dialog::text(ui, question.question.as_str());
+            let field = ui.add(input::single(own, "").password(question.secret));
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if ui.memory(|m| m.focused().is_none()) {
+                field.request_focus();
+            }
+            let ready = !own.trim().is_empty();
+            dialog::actions(ui, |ui| {
+                let send = dialog::button(ui, t("chat.askSend"), Kind::Primary, ready).clicked();
+                if (send || enter) && ready {
+                    done = Some(Some(own.trim().to_owned()));
+                }
+                if dialog::button(ui, t("dlg.cancel"), Kind::Ghost, true).clicked() {
+                    done = Some(None);
+                }
+            });
+        });
+        if closed {
+            done.get_or_insert(None);
+        }
+    } else {
+        let section = |at: usize| {
+            let found = question.sections.iter().rev().find(|(from, _)| *from <= at);
+            found.map_or("", |(_, title)| title.as_str())
+        };
+        let items: Vec<_> = question
+            .options
+            .iter()
+            .enumerate()
+            .map(|(at, (label, detail))| picker::Item {
+                label,
+                detail,
+                section: section(at),
+            })
+            .collect();
+        let pick = draft.pick.entry(id.to_owned()).or_default();
+        done = picker::show(ui.ctx(), id, &question.question, &items, pick)
+            .map(|chosen| chosen.map(|at| question.options[at].0.clone()));
+    }
+    if let Some(answer) = done {
+        chat.reply(
+            id,
+            answer.map(|a| Map::from_iter([(question.question.clone(), Value::from(a))])),
+        );
+        // Lo escrito no se queda en memoria: puede ser una clave.
+        draft.own.retain(|(ask, _), _| ask != id);
+        draft.pick.remove(id);
+    }
+}
+
 fn questions(ui: &mut Ui, chat: &mut Chat, draft: &mut Draft, ask: &Ask) {
     card(ui, |ui| {
         let mut answers = Map::new();
@@ -109,7 +175,12 @@ fn questions(ui: &mut Ui, chat: &mut Chat, draft: &mut Draft, ask: &Ask) {
                 }
             }
             let own = draft.own.entry(key).or_default();
-            ui.add(input::single(own, t("chat.askOther")));
+            let hint = if question.secret {
+                ""
+            } else {
+                t("chat.askOther")
+            };
+            ui.add(input::single(own, hint).password(question.secret));
             let mut parts: Vec<&str> = picked
                 .iter()
                 .filter_map(|&at| question.options.get(at))
@@ -123,14 +194,21 @@ fn questions(ui: &mut Ui, chat: &mut Chat, draft: &mut Draft, ask: &Ask) {
             }
         }
         let ready = answers.len() == ask.questions.len();
+        let mut done = false;
         ui.horizontal(|ui| {
             if dialog::button(ui, t("chat.askSend"), Kind::Primary, ready).clicked() {
                 chat.reply(&ask.id, Some(answers));
+                done = true;
             }
             if dialog::button(ui, t("chat.askSkip"), Kind::Ghost, true).clicked() {
                 chat.reply(&ask.id, None);
+                done = true;
             }
         });
+        // Lo escrito no se queda en memoria: puede ser una clave.
+        if done {
+            draft.own.retain(|(id, _), _| id != &ask.id);
+        }
     });
 }
 
