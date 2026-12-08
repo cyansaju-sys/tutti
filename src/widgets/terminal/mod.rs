@@ -12,9 +12,11 @@ use eframe::egui::{
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 use crate::functions::agents::Agent;
+use crate::functions::chat::mentions;
 use crate::functions::orchestra::launch::Launch;
 use crate::functions::orchestra::session::Session;
 use crate::functions::problems::Problem;
+use crate::functions::processes;
 use crate::functions::{mcp, prefs};
 use crate::i18n::t;
 use crate::ui::palette;
@@ -392,6 +394,19 @@ impl Terminal {
                 run.clear();
             };
 
+            // En los agentes, las menciones se resaltan como en el chat.
+            let mentioned = edge.then(|| {
+                let text: Vec<char> = (0..cols)
+                    .map(|col| match screen.cell(row, col) {
+                        // La segunda mitad de un carácter ancho no corta la palabra.
+                        Some(c) if c.is_wide_continuation() => '_',
+                        Some(c) => c.contents().chars().next().unwrap_or(' '),
+                        None => ' ',
+                    })
+                    .collect();
+                mentions::columns(&text)
+            });
+
             let mut col = 0u16;
             while col < cols {
                 let Some(cell) = screen.cell(row, col) else {
@@ -415,6 +430,12 @@ impl Terminal {
                 }
                 if cell.inverse() {
                     std::mem::swap(&mut fg, &mut bg);
+                }
+                if mentioned.as_ref().is_some_and(|m| m[usize::from(col)]) {
+                    fg = ACCENT.get();
+                    if bg == TERMINAL.get() {
+                        bg = fg.gamma_multiply(0.15);
+                    }
                 }
                 if let Some((a, b)) = selection {
                     let (start, end) = if a <= b { (a, b) } else { (b, a) };
@@ -559,6 +580,9 @@ impl Terminal {
 
 impl Drop for Terminal {
     fn drop(&mut self) {
+        if let Some(pid) = self.child.process_id() {
+            processes::end_session(pid);
+        }
         let _ = self.child.kill();
     }
 }

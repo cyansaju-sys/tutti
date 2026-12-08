@@ -15,6 +15,7 @@ pub mod resize;
 pub mod search;
 pub mod settings;
 pub mod sidebar;
+pub mod splash;
 pub mod terminal;
 pub mod titlebar;
 pub mod tutti;

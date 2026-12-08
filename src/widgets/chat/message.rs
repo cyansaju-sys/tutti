@@ -3,10 +3,13 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use eframe::egui::{self, Color32, Frame, Margin, RichText, Sense, Stroke, Ui};
+use eframe::egui::{
+    self, Color32, FontId, Frame, Margin, RichText, Sense, Stroke, TextFormat, Ui, text::LayoutJob,
+};
 
 use super::Event;
 use crate::functions::chat::conversation::{Message, Role};
+use crate::functions::chat::mentions;
 use crate::i18n::{t, tv};
 use crate::ui::theme::{ACCENT, DANGER, LINE, MUTED, OK, TEXT, overlay};
 use crate::widgets::markdown;
@@ -22,6 +25,23 @@ pub struct View<'a> {
 
 fn wrapped(ui: &mut Ui, text: RichText) {
     ui.add(egui::Label::new(text).wrap().selectable(true));
+}
+
+/// El texto con las menciones resaltadas.
+pub(super) fn marked(text: &str, font: FontId, wrap: f32) -> LayoutJob {
+    let plain = TextFormat::simple(font.clone(), TEXT.get());
+    let mut mention = TextFormat::simple(font, ACCENT.get());
+    mention.background = ACCENT.get().gamma_multiply(0.15);
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = wrap;
+    let mut at = 0;
+    for span in mentions::spans(text) {
+        job.append(&text[at..span.start], 0.0, plain.clone());
+        at = span.end;
+        job.append(&text[span], 0.0, mention.clone());
+    }
+    job.append(&text[at..], 0.0, plain);
+    job
 }
 
 /// Una fila que se pliega; devuelve si está abierta.
@@ -120,10 +140,12 @@ fn user(ui: &mut Ui, message: &Message) {
                 }
             }
             if !message.text.is_empty() {
-                wrapped(
-                    ui,
-                    RichText::new(&message.text).size(12.0).color(TEXT.get()),
+                let job = marked(
+                    &message.text,
+                    FontId::proportional(12.0),
+                    ui.available_width(),
                 );
+                ui.add(egui::Label::new(job).wrap().selectable(true));
             }
         });
 }

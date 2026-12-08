@@ -5,13 +5,14 @@ use serde_json::Value;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum Agent {
-    #[default]
     Claude,
     Codex,
     Copilot,
+    #[default]
+    OpenCode,
 }
 
-const AGENTS: [Agent; 3] = [Agent::Claude, Agent::Codex, Agent::Copilot];
+const AGENTS: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::Copilot, Agent::OpenCode];
 
 impl Agent {
     /// El siguiente al cambiar de agente.
@@ -26,6 +27,7 @@ impl Agent {
             Agent::Claude => "claude",
             Agent::Codex => "codex",
             Agent::Copilot => "copilot",
+            Agent::OpenCode => "opencode",
         }
     }
 
@@ -34,6 +36,8 @@ impl Agent {
             Agent::Claude => "Claude",
             Agent::Codex => "Codex",
             Agent::Copilot => "Copilot",
+            // Por dentro es OpenCode: la interfaz lo dice al señalar su ficha.
+            Agent::OpenCode => "Tutti Code",
         }
     }
 }
@@ -139,6 +143,12 @@ pub struct Question {
     pub question: String,
     pub header: String,
     pub multi: bool,
+    /// Lo que se escriba no se muestra (una clave).
+    pub secret: bool,
+    /// Se contesta en un diálogo con buscador, no en la tarjeta.
+    pub picker: bool,
+    /// Dónde empieza cada grupo de opciones y su título.
+    pub sections: Vec<(usize, String)>,
     /// Nombre y explicación.
     pub options: Vec<(String, String)>,
 }
@@ -194,6 +204,14 @@ fn question(value: &Value) -> Question {
         question: text(value, "question"),
         header: text(value, "header"),
         multi: value["multiSelect"].as_bool().unwrap_or(false),
+        secret: value["secret"].as_bool().unwrap_or(false),
+        picker: value["picker"].as_bool().unwrap_or(false),
+        sections: value["sections"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|s| (s["at"].as_u64().unwrap_or(0) as usize, text(s, "title")))
+            .collect(),
         options: value["options"]
             .as_array()
             .into_iter()

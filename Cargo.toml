@@ -1,6 +1,6 @@
 [package]
 name = "tutti"
-version = "1.6.2"
+version = "1.6.3"
 edition = "2024"
 description = "Tutti"
 license = "MIT"
@@ -30,6 +30,10 @@ trash = "5"
 two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
 vt100 = "0.18.1"
 cpal = "0.18.2"
+
+# Para terminar lo que corre en las terminales. Ya venía con `portable-pty`.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [profile.release]
 lto = true

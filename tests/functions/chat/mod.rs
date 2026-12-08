@@ -89,6 +89,7 @@ fn the_real_bridge_asks_permission_and_resumes_the_session() {
         assert!(until(chat), "{:?}", chat.conversation.messages);
     };
     let mut chat = Chat::default();
+    chat.new_session(Agent::Claude);
     chat.sync(Some(&project), &wake);
     chat.mode = Mode::Manual;
     chat.send("Crea con la herramienta Write el archivo nota.txt con el texto hola.");
@@ -158,6 +159,8 @@ fn only_a_btw_command_is_a_side_question() {
 #[test]
 fn side_questions_stay_out_of_the_conversation() {
     let (mut chat, sent, answers) = connected();
+    // «/btw» solo existe con Claude.
+    chat.new_session(Agent::Claude);
     chat.conversation.running = true;
     chat.ask_aside("primera");
     chat.ask_aside("segunda");

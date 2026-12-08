@@ -66,3 +66,14 @@ fn keeps_the_suggested_next_message_after_the_turn() {
     conversation.apply(&json!({ "kind": "done" }));
     assert_eq!(conversation.suggestion.as_deref(), Some("pasa las pruebas"));
 }
+
+#[test]
+fn a_key_question_is_secret() {
+    let mut conversation = talk();
+    conversation.apply(&json!({
+        "kind": "question",
+        "id": "1",
+        "questions": [{ "question": "clave", "options": [], "secret": true }],
+    }));
+    assert!(conversation.asks[0].questions[0].secret);
+}

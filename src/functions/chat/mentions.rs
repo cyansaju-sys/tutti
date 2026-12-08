@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::functions::orchestra::{plan, powers};
 use crate::functions::tutti::{self, roadmap, steering};
-use crate::functions::{files, git, mcp};
+use crate::functions::{files, git, mcp, storage};
 
 /// A partir de aquí el diff se recorta.
 const MAX_DIFF: usize = 20_000;
@@ -142,7 +142,20 @@ fn skill_dirs(project: &Path) -> Vec<PathBuf> {
         home.join(".codex").join("skills"),
         home.join(".agents").join("skills"),
         home.join(".copilot").join("skills"),
+        project.join(".opencode").join("skills"),
+        home.join(".config").join("opencode").join("skills"),
     ]
+}
+
+/// Lo que se puede mencionar y está fuera del proyecto (skills, steering y powers de todos): el agente
+/// puede leerlo sin preguntar. De la configuración de Tutti solo esas carpetas, nunca los ajustes.
+pub fn readable_dirs(project: &Path) -> Vec<PathBuf> {
+    skill_dirs(project)
+        .into_iter()
+        .chain(steering::global_dir())
+        .chain(storage::config_dir().map(|d| d.join("powers")))
+        .filter(|d| !d.starts_with(project) && d.is_dir())
+        .collect()
 }
 
 fn skill_file(dir: &Path) -> Option<PathBuf> {
@@ -388,6 +401,36 @@ fn describe(project: &Path, kind: &str, name: &str) -> Option<String> {
         "dir" => format!("Carpeta {name}: revisa su contenido."),
         _ => return None,
     })
+}
+
+/// Dónde están las menciones («@ruta» y «#tipo:nombre»), para resaltarlas.
+pub fn spans(text: &str) -> Vec<std::ops::Range<usize>> {
+    text.split_whitespace()
+        .filter(|word| match word.split_at_checked(1) {
+            // «@@» de un diff no es una mención.
+            Some(("@", path)) => {
+                path.starts_with(|c: char| c.is_alphanumeric() || "._~/\"".contains(c))
+            }
+            Some(("#", rest)) => rest
+                .split_once(':')
+                .is_some_and(|(kind, name)| Group::parse(kind).is_some() && !name.is_empty()),
+            _ => false,
+        })
+        .map(|word| {
+            // `word` es un trozo de `text`: su posición sale de la dirección.
+            let start = word.as_ptr() as usize - text.as_ptr() as usize;
+            start..start + word.len()
+        })
+        .collect()
+}
+
+/// Lo mismo sobre una fila de la terminal, un carácter por columna: cuáles son de una mención.
+pub fn columns(row: &[char]) -> Vec<bool> {
+    let text: String = row.iter().collect();
+    let spans = spans(&text);
+    text.char_indices()
+        .map(|(at, _)| spans.iter().any(|s| s.contains(&at)))
+        .collect()
 }
 
 /// El mensaje con un bloque final que explica cada mención; sin menciones queda igual.

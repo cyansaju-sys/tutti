@@ -198,6 +198,47 @@ fn btw_command() -> Slash {
     }
 }
 
+/// Los de OpenCode que su API no lista: los resuelven Tutti y el puente.
+fn opencode_commands() -> Vec<Slash> {
+    [
+        ("connect", "oc.connectDesc", t("oc.connectHint")),
+        ("models", "oc.modelsDesc", ""),
+        ("new", "oc.newDesc", ""),
+        ("compact", "oc.compactDesc", ""),
+        ("undo", "oc.undoDesc", ""),
+        ("redo", "oc.redoDesc", ""),
+    ]
+    .into_iter()
+    .map(|(name, description, hint)| Slash {
+        name: name.to_owned(),
+        description: t(description).to_owned(),
+        hint: hint.to_owned(),
+    })
+    .collect()
+}
+
+/// Lo que dice «/connect», en el idioma de la interfaz.
+fn connect_texts() -> Value {
+    json!({
+        "provider": t("oc.provider"),
+        "already": t("oc.already"),
+        "method": t("oc.method"),
+        "apiKey": t("oc.apiKey"),
+        "key": t("oc.key"),
+        "code": t("oc.code"),
+        "unknown": t("oc.unknown"),
+        "noMethod": t("oc.noMethod"),
+        "connected": t("oc.connected"),
+        "failed": t("oc.failed"),
+        "popular": t("oc.popular"),
+        "services": t("oc.services"),
+        "noSession": t("oc.noSession"),
+        "compacted": t("oc.compacted"),
+        "undone": t("oc.undone"),
+        "redone": t("oc.redone"),
+    })
+}
+
 fn slash(value: &Value) -> Slash {
     let text = |key: &str| value[key].as_str().unwrap_or_default().to_owned();
     Slash {
@@ -306,6 +347,11 @@ impl Chat {
                 return;
             };
             tab.conversation.apply(event);
+            // Se conectó un proveedor: sus modelos se vuelven a pedir.
+            if event["kind"] == "reload" {
+                let agent = tab.conversation.agent;
+                self.asked_models.retain(|a| *a != agent);
+            }
             if matches!(event["kind"].as_str(), Some("toolResult" | "done")) {
                 self.touched = true;
             }
@@ -330,6 +376,7 @@ impl Chat {
                     // «/btw» lo resuelve Tutti, no el SDK.
                     Agent::Claude => vec![btw_command()],
                     Agent::Copilot => Vec::new(),
+                    Agent::OpenCode => opencode_commands(),
                 };
                 list.extend(
                     result
@@ -496,6 +543,8 @@ impl Chat {
             "thinking": self.model().is_some_and(|m| m.thinking),
             "allow": allowed(&project),
             "suggestions": prefs::chat_suggestions(),
+            "texts": (agent == Agent::OpenCode).then(connect_texts),
+            "readable": (agent == Agent::OpenCode).then(|| mentions::readable_dirs(&project)),
         });
         match self.request("chatSend", params) {
             Ok(id) => {

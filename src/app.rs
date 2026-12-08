@@ -9,6 +9,7 @@ use crate::functions::cli;
 use crate::functions::copilot::Copilot;
 use crate::functions::history::Session as AgentSession;
 use crate::functions::lsp::{Lsp, Wake};
+use crate::functions::navigation;
 use crate::functions::orchestra::{Hub, View};
 use crate::functions::problems::{self, Problem};
 use crate::functions::session::{self, Session};
@@ -37,6 +38,7 @@ use crate::widgets::resize;
 use crate::widgets::search::{self, SearchPanel};
 use crate::widgets::settings::Settings;
 use crate::widgets::sidebar::{Sidebar, Tab};
+use crate::widgets::splash::Splash;
 use crate::widgets::terminal::Terminals;
 use crate::widgets::titlebar::{self, Action};
 use crate::widgets::tutti::TuttiView;
@@ -157,6 +159,10 @@ pub struct App {
     chord: Option<f64>,
     /// Pregunta por los cambios sin guardar y lo que se hará después.
     discarding: Option<(Confirm, Pending)>,
+    /// Por qué proyectos se ha pasado («<» y «>»).
+    navigation: navigation::History,
+    /// La pantalla con el logo tras cambiar de proyecto.
+    splash: Option<Splash>,
     /// Ya se contestó que se cierre la ventana.
     quitting: bool,
 }
@@ -166,6 +172,9 @@ enum Pending {
     OpenFolder,
     CloseFolder,
     OpenProject(std::path::PathBuf),
+    /// «<» y «>»: el historial solo se mueve cuando de verdad se cambia.
+    PreviousProject,
+    NextProject,
     CloseWindow,
 }
 
@@ -188,6 +197,14 @@ impl Default for App {
             }
         } else if !empty && let Some(project) = crate::functions::storage::last_project() {
             tree.set_root(project);
+        }
+        // «<» lleva a los proyectos de otras veces, no solo a los de esta.
+        let mut navigation = navigation::History::default();
+        if let Some(root) = tree.root() {
+            for project in crate::functions::storage::recent_projects().iter().rev() {
+                navigation.visit(project);
+            }
+            navigation.visit(root);
         }
         Self {
             caret: None,
@@ -233,6 +250,8 @@ impl Default for App {
             session: None,
             chord: None,
             discarding: None,
+            splash: None,
+            navigation,
             quitting: false,
         }
     }
@@ -367,7 +386,20 @@ impl App {
                 }
             }
             Pending::OpenProject(dir) => self.set_project(dir),
+            Pending::PreviousProject => {
+                if let Some(dir) = self.navigation.go_back(std::path::Path::is_dir) {
+                    let splash = Splash::new(&dir, true);
+                    self.set_project(dir);
+                    self.splash = Some(splash);
+                }
+            }
+            Pending::NextProject => {
+                if let Some(dir) = self.navigation.go_forward(std::path::Path::is_dir) {
+                    self.set_project(dir);
+                }
+            }
             Pending::CloseFolder => {
+                self.leave_project();
                 self.editor.clear();
                 crate::functions::storage::forget_project();
                 self.tree = FileTree::default();
@@ -747,7 +779,17 @@ impl App {
         }
     }
 
+    /// Lo abierto en las terminales es del proyecto que se deja: se cierra y se termina.
+    fn leave_project(&mut self) {
+        self.terminals.close_all();
+        self.panes.close_all();
+    }
+
     fn set_project(&mut self, dir: std::path::PathBuf) {
+        if self.tree.root() != Some(dir.as_path()) {
+            self.leave_project();
+            self.splash = Some(Splash::new(&dir, false));
+        }
         self.editor.clear();
         crate::functions::storage::remember_project(&dir);
         self.tree.set_root(dir);
@@ -771,6 +813,8 @@ impl App {
                         .notify(true, tv("title.windowFailed", &[("error", &e.to_string())]));
                 }
             }
+            Action::Back => self.after_discard(ctx, Pending::PreviousProject),
+            Action::Forward => self.after_discard(ctx, Pending::NextProject),
             Action::OpenFile => self.quick_open = self.tree.root().map(QuickOpen::new),
             Action::OpenFolder => self.after_discard(ctx, Pending::OpenFolder),
             Action::OpenRecent(dir) => self.after_discard(ctx, Pending::OpenProject(dir)),
@@ -1201,7 +1245,12 @@ impl App {
             self.footer.notify(false, text.to_owned());
         }
         self.shortcuts(ui.ctx());
+        if let Some(project) = self.tree.root() {
+            self.navigation.visit(project);
+        }
         let state = titlebar::State {
+            back: self.navigation.can_go_back(),
+            forward: self.navigation.can_go_forward(),
             project: self.tree.root(),
             has_tab: self.editor.has_tab(),
             text_file: self.editor.text_path().is_some(),
@@ -1566,6 +1615,9 @@ impl App {
         self.git.dialogs(ui.ctx());
         self.pick_agent(ui.ctx());
         self.discard_dialog(ui.ctx());
+        if self.splash.as_mut().is_some_and(|s| !s.show(ui.ctx())) {
+            self.splash = None;
+        }
         self.settings.dialogs(ui.ctx());
         self.toolbar(ui.ctx(), middle);
         self.customize_dialog(ui.ctx());

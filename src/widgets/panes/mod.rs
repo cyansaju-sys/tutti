@@ -221,6 +221,15 @@ impl Panes {
         self.give_focus();
     }
 
+    /// Cierra todos los agentes, al dejar el proyecto.
+    pub fn close_all(&mut self) {
+        let open: Vec<u32> = self.panes.keys().copied().collect();
+        for id in open {
+            self.close(id);
+        }
+        self.files = false;
+    }
+
     fn give_focus(&mut self) {
         if let Some(pane) = self
             .groups
