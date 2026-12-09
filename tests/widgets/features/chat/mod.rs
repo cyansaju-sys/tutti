@@ -18,7 +18,7 @@ fn enter_queues_while_answering_and_escape_stops() {
     crate::ui::theme::apply(&ctx);
     let mut panel = ChatPanel::default();
     let mut chat = Chat::default();
-    let wake: crate::functions::lsp::Wake = std::sync::Arc::new(|| {});
+    let wake: crate::functions::editor::lsp::Wake = std::sync::Arc::new(|| {});
     chat.sync(Some(Path::new("/p")), &wake);
     chat.conversation.running = true;
     let frame = |panel: &mut ChatPanel, chat: &mut Chat, events: Vec<egui::Event>| {

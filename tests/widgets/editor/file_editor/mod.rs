@@ -85,7 +85,8 @@ fn tab_accepts_a_suggestion_and_escape_dismisses_it() {
     let offer = |editor: &mut FileEditor| {
         let (path, text, cursor) = editor.caret().unwrap();
         let item = serde_json::json!({ "insertText": "a, b" });
-        let found = crate::functions::copilot::suggestion(path.into(), text.into(), cursor, &item);
+        let found =
+            crate::functions::ai::copilot::suggestion(path.into(), text.into(), cursor, &item);
         editor.set_suggestion(found.as_ref());
     };
     editor.open_at(file.clone(), 1, 4, 0);

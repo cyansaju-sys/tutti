@@ -1,5 +1,5 @@
 use super::*;
-use crate::functions::agents::Agent;
+use crate::functions::ai::agents::Agent;
 use eframe::egui::{Pos2, RawInput};
 
 fn picker() -> Picker {
