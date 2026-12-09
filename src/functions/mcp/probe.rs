@@ -150,7 +150,7 @@ fn local(spec: &Spec, cwd: Option<&Path>, timeout: Duration) -> Tools {
         .find(|p| p.is_file())
         .unwrap_or_else(|| spec.command.clone().into());
     let mut command = Command::new(program);
-    crate::functions::bundle::quiet(&mut command);
+    crate::functions::system::bundle::quiet(&mut command);
     command
         .args(&spec.args)
         .env("PATH", path)

@@ -7,7 +7,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::{Agent, Object, Scope, Server, Spec};
-use crate::functions::storage;
+use crate::functions::system::storage;
 
 const KEY: &str = "mcpDisabled";
 

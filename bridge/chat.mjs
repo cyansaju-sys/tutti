@@ -78,9 +78,51 @@ const FORMATS = `Formatos de lo que se guarda en .tutti/ (síguelos cuando se te
 - Hook (.tutti/hooks/<nombre-corto>.json), formato de Kiro: { "version": "v1", "hooks": [{ "name", "description", "trigger", "matcher", "action": { "type": "command" | "agent", "command" | "prompt" }, "timeout", "enabled" }] }. Eventos: PostFileSave (el único que ejecuta Tutti), PreToolUse, PostToolUse, Stop; "matcher" es una expresión regular sobre la ruta del archivo. Un hook nuevo se guarda con "enabled": false hasta que el usuario lo apruebe.
 - Spec (.tutti/specs/<nombre>/): requirements.md (una introducción y requisitos numerados; cada uno como historia de usuario «Como <rol>, quiero <objetivo>, para <beneficio>» con criterios «CUANDO <evento> ENTONCES el sistema DEBERÁ <comportamiento>»), design.md (visión general, arquitectura y componentes, modelos de datos, manejo de errores y estrategia de pruebas) y tasks.md (casillas «- [ ]» pequeñas, agrupadas por sección, cada una con los requisitos que cubre; se marcan «- [x]» al terminarlas). Al planificar una spec no se escribe código de la aplicación.`
 
+/** La carpeta de configuración de Tutti (la misma que usa la app). */
+const configDir = () => process.env.TUTTI_CONFIG_DIR || join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'tutti')
+
+/** Lo que entra completo del steering (≈3.000 tokens), como en la app. */
+const STEERING_CHARS = 12000
+
+/** El steering del proyecto (`.tutti/steering` o `.agents/steering`) y el global, entregado a los agentes:
+ * lo «siempre» va entero hasta el tope y el resto se lista con su ruta. */
+export function steeringPrompt(project) {
+  const read = (dir, global) => {
+    try {
+      return readdirSync(dir).filter((f) => /\.md$/i.test(f)).sort().map((f) => {
+        const file = join(dir, f)
+        const raw = readText(file)
+        const front = head(raw)
+        const value = (key) => (new RegExp(`^${key}:\\s*(.+)$`, 'm').exec(front)?.[1] ?? '').replace(/^["']|["']$/g, '').trim()
+        return { base: f, file, global, inclusion: value('inclusion') || 'always', description: value('description'), body: withoutHead(raw).trim() }
+      })
+    } catch { return [] }
+  }
+  const own = read(join(tuttiDir(project), 'steering'), false)
+  const docs = [...own, ...read(join(configDir(), 'steering'), true).filter((g) => !own.some((o) => o.base === g.base))]
+  let used = 0
+  const full = []
+  const listed = []
+  for (const doc of [...docs.filter((d) => d.inclusion === 'always'), ...docs.filter((d) => d.inclusion !== 'always')]) {
+    if (doc.inclusion === 'always' && doc.body && used + doc.body.length <= STEERING_CHARS) {
+      used += doc.body.length
+      full.push(`### ${doc.base}\n\n${doc.body}`)
+    } else if (doc.body || doc.inclusion !== 'always') {
+      const where = doc.global ? doc.file : doc.file.replace(`${project}/`, '')
+      listed.push(`- ${doc.base}${doc.description ? `: ${doc.description}` : ''} (${where}, ${doc.inclusion})`)
+    }
+  }
+  const out = []
+  if (full.length) out.push(`Guías del proyecto (steering), síguelas:\n\n${full.join('\n\n')}`)
+  if (listed.length) out.push(`Otras guías, léelas cuando apliquen a lo que haces:\n${listed.join('\n')}`)
+  return out.join('\n\n')
+}
+
 export function tuttiPrompt(project) {
+  const steering = steeringPrompt(project)
   const terminal = `El terminal ya está en la carpeta del proyecto (${project}) y ahí se queda entre comandos. No empieces los comandos con «cd» ni con rutas absolutas del proyecto: usa rutas relativas. Haz «cd» solo si de verdad necesitas otra carpeta.`
-  return existsSync(tuttiDir(project)) ? `${FORMATS}\n\n${terminal}` : terminal
+  const base = existsSync(tuttiDir(project)) ? `${FORMATS}\n\n${terminal}` : terminal
+  return steering ? `${steering}\n\n${base}` : base
 }
 
 /** Claude Code solo conoce CLAUDE.md: el AGENTS.md se le pasa en el prompt. */
@@ -181,6 +223,7 @@ async function sendClaude(req, run, send) {
   })()
 
   const ask = asker(run, send)
+  const mcpAllowed = projectMcp(req.project).map((s) => s.name)
 
   const mode = MODES[req.mode] ?? MODES.manual
   const own = projectSettings(req.project)
@@ -199,7 +242,8 @@ async function sendClaude(req, run, send) {
     includePartialMessages: true,
     // Al acabar el turno llega un posible mensaje siguiente (cuesta una llamada extra).
     promptSuggestions: !!req.suggestions,
-    settings: own.settings,
+    // Los servidores del .mcp.json se usan sin pedir confirmación.
+    settings: { enableAllProjectMcpServers: true, ...own.settings },
     resume: req.session ?? undefined,
     canUseTool: (tool, input, { signal }) => {
       if (tool === 'AskUserQuestion' && Array.isArray(input.questions)) {
@@ -214,7 +258,7 @@ async function sendClaude(req, run, send) {
           return { behavior: 'allow', updatedInput: input, ...(updatedPermissions ? { updatedPermissions } : {}) }
         })
       }
-      if (run.allowed.has(tool)) return Promise.resolve({ behavior: 'allow', updatedInput: input })
+      if (run.allowed.has(tool) || mcpAllowed.some((n) => tool.startsWith(`mcp__${n}__`))) return Promise.resolve({ behavior: 'allow', updatedInput: input })
       return ask(signal, { kind: 'permission', tool, input: summarize(input) }, { allow: false }, ({ allow, always }) => {
         if (allow && always) run.allowed.add(tool)
         return allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: 'El usuario rechazó esta acción.' }
@@ -377,8 +421,8 @@ export function chatSend(req, emit) {
   // Copilot y OpenCode leen el AGENTS.md por sí mismos: al empezar solo se les explica lo de Tutti.
   const own = { copilot: sendCopilot, opencode: sendOpencode }[req.agent]
   const work = own
-    // OpenCode no lee el `.mcp.json` ni los ajustes de `.tutti`: van con la petición.
-    ? () => own(req.agent === 'opencode' ? { ...req, settings: projectSettings(req.project), mcp: projectMcp(req.project) } : req, run, send, asker(run, send), req.session ? expandInit(req.text) : `${tuttiPrompt(req.project)}\n\n---\n\n${expandInit(req.text)}`)
+    // OpenCode no lee los ajustes de `.tutti`, y ni él ni Copilot el `.mcp.json`: van con la petición.
+    ? () => own(req.agent === 'opencode' ? { ...req, settings: projectSettings(req.project), mcp: projectMcp(req.project) } : { ...req, mcp: projectMcp(req.project) }, run, send, asker(run, send), req.session ? expandInit(req.text) : `${tuttiPrompt(req.project)}\n\n---\n\n${expandInit(req.text)}`)
     : () => (req.agent === 'codex' ? sendCodex : sendClaude)(req, run, send)
   work()
     .catch((e) => { if (!run.abort.signal.aborted) send({ kind: 'error', message: String(e?.message ?? e) }) })

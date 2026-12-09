@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::roadmap::{Roadmap, Status};
 use super::{Data, agents_md, dir_name, ensure_dir, spec_name, tutti_dir};
-use crate::functions::agents::Agent;
+use crate::functions::ai::agents::Agent;
 use crate::i18n::{t, tv};
 
 /// El agente al que se le pide: Claude Code si está instalado; si no, el primero.

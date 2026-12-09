@@ -1,7 +1,8 @@
 //! Historial, reparto en carriles del grafo y operaciones sobre un commit.
 
 use crate::i18n::{t, tv};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, channel};
 
 use super::run;
 
@@ -337,3 +338,50 @@ pub fn layout(commits: &[Commit]) -> (Vec<Row>, usize) {
 #[cfg(test)]
 #[path = "../../../tests/functions/git/history.rs"]
 mod tests;
+
+/// Lo que lee el hilo: los commits, sus filas y cuántos carriles hay.
+type Read = (Vec<Commit>, Vec<Row>, usize);
+
+/// El historial con su reparto en carriles, leído en segundo plano: el hilo de la interfaz nunca
+/// espera a `git log`, ni al abrir un proyecto ni cuando algo cambia.
+#[derive(Default)]
+pub struct Log {
+    pub commits: Vec<Commit>,
+    pub rows: Vec<Row>,
+    pub lanes: usize,
+    root: Option<PathBuf>,
+    /// La generación de git con la que se leyó lo que hay.
+    generation: Option<u64>,
+    reading: Option<(u64, Receiver<Read>)>,
+}
+
+impl Log {
+    /// Recoge lo que acabó y, si el repositorio cambió, lo vuelve a leer. `wake` avisa al acabar.
+    pub fn refresh(&mut self, root: &Path, generation: u64, wake: impl Fn() + Send + 'static) {
+        if self.root.as_deref() != Some(root) {
+            // Otro proyecto: lo del anterior no vale ni se muestra mientras llega lo nuevo.
+            *self = Self {
+                root: Some(root.to_path_buf()),
+                ..Self::default()
+            };
+        }
+        if let Some((read, receiver)) = &self.reading
+            && let Ok((commits, rows, lanes)) = receiver.try_recv()
+        {
+            self.generation = Some(*read);
+            (self.commits, self.rows, self.lanes) = (commits, rows, lanes);
+            self.reading = None;
+        }
+        if self.reading.is_none() && self.generation != Some(generation) {
+            let (send, receive) = channel();
+            let root = root.to_path_buf();
+            std::thread::spawn(move || {
+                let commits = log(&root);
+                let (rows, lanes) = layout(&commits);
+                let _ = send.send((commits, rows, lanes));
+                wake();
+            });
+            self.reading = Some((generation, receive));
+        }
+    }
+}

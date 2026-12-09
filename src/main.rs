@@ -17,7 +17,7 @@ fn main() -> eframe::Result {
     }
     // Lo usa el comando `tutti` de la terminal.
     if std::env::args().any(|a| a == "--tutti-version") {
-        println!("{}", functions::changelog::VERSION);
+        println!("{}", functions::system::changelog::VERSION);
         return Ok(());
     }
     let options = eframe::NativeOptions {

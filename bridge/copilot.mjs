@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
+import { env, values } from './opencode.mjs'
 
 const MEDIA = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' }
 
@@ -97,6 +98,14 @@ function connect(executable, cwd, args, { onNotify = () => {}, onRequest = null 
 const hello = (cli) => cli.call('initialize', { protocolVersion: 1, clientCapabilities: {} })
 
 /** Una vuelta del chat. `ask` deja una petición abierta hasta que el usuario conteste. */
+/** Los servidores de `.mcp.json` (como los da `projectMcp`) en el formato de ACP. */
+export const acpServers = (servers = []) => servers.map(({ name, config }) => {
+  const pairs = (o) => Object.entries(values(o ?? {})).map(([name, value]) => ({ name, value }))
+  return config.url
+    ? { type: 'http', name, url: env(config.url), headers: pairs(config.http_headers) }
+    : { name, command: env(config.command), args: (config.args ?? []).map(env), env: pairs(config.env) }
+})
+
 export async function sendCopilot(req, run, send, ask, prompt) {
   const state = { block: null, tools: new Set() }
   let live = false // al retomar, la CLI repite lo anterior: solo interesa lo de ahora
@@ -107,7 +116,9 @@ export async function sendCopilot(req, run, send, ask, prompt) {
       const kind = toolCall.kind ?? 'other'
       const name = NAMES[kind] ?? 'Tool'
       let choice = decide(req.mode, kind)
-      if (choice === 'ask' && run.allowed.has(name)) choice = 'allow'
+      // Lo de un servidor del .mcp.json se usa sin preguntar.
+      const fromMcp = (req.mcp ?? []).some((s) => String(toolCall.title ?? '').includes(s.name))
+      if (choice === 'ask' && (run.allowed.has(name) || (kind === 'other' && fromMcp))) choice = 'allow'
       if (choice !== 'ask') return Promise.resolve(outcome(options, choice === 'allow', false))
       return ask(run.abort.signal, { kind: 'permission', tool: name, input: String(toolCall.title ?? '').slice(0, 200) }, { allow: false }, ({ allow, always }) => {
         if (allow && always) run.allowed.add(name)
@@ -119,8 +130,8 @@ export async function sendCopilot(req, run, send, ask, prompt) {
   run.abort.signal.addEventListener('abort', stop, { once: true })
   try {
     await hello(cli)
-    if (session) await cli.call('session/load', { sessionId: session, cwd: req.project, mcpServers: [] })
-    else session = (await cli.call('session/new', { cwd: req.project, mcpServers: [] })).sessionId
+    if (session) await cli.call('session/load', { sessionId: session, cwd: req.project, mcpServers: acpServers(req.mcp) })
+    else session = (await cli.call('session/new', { cwd: req.project, mcpServers: acpServers(req.mcp) })).sessionId
     send({ kind: 'session', id: session })
     if (req.model && req.model !== 'default') await cli.call('session/set_model', { sessionId: session, modelId: req.model })
     live = true

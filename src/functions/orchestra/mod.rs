@@ -33,8 +33,8 @@ pub use tasks::Status;
 use tasks::{BUSY_SECONDS, Report, ReportStatus, Seen, Task, one_line};
 pub use view::{Attention, Mark, TaskInfo, View};
 
-use crate::functions::agents::{self, Agent};
-use crate::functions::{mcp, storage};
+use crate::functions::ai::agents::{self, Agent};
+use crate::functions::{mcp, system::storage};
 use crate::i18n::tv;
 
 /// Cada cuánto se siguen las tareas y se entregan los avisos.
@@ -199,7 +199,7 @@ fn project_root(cwd: &Path) -> PathBuf {
     {
         return root;
     }
-    crate::functions::bundle::quiet(&mut std::process::Command::new("git"))
+    crate::functions::system::bundle::quiet(&mut std::process::Command::new("git"))
         .args(["rev-parse", "--show-toplevel"])
         .current_dir(cwd)
         .output()

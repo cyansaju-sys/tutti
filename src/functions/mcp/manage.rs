@@ -161,7 +161,7 @@ fn run(argv: &[String], cwd: Option<&Path>) -> Outcome {
         .find(|p| p.is_file())
         .ok_or_else(|| format!("{} no está instalado", argv[0]))?;
     let mut command = Command::new(program);
-    crate::functions::bundle::quiet(&mut command);
+    crate::functions::system::bundle::quiet(&mut command);
     command
         .args(&argv[1..])
         .env("PATH", path)

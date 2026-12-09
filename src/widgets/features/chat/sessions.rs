@@ -1,0 +1,215 @@
+//! La columna de chats: las conversaciones abiertas y el historial en una sola lista y, abajo,
+//! «Personalización» y los ajustes.
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{
+    self, Align2, FontId, Frame, ImageSource, Margin, Rect, RichText, ScrollArea, Sense, Ui, pos2,
+    vec2,
+};
+
+use super::customize::{Item, PINNED};
+use super::{ChatPanel, Event};
+use crate::functions::chat::{Agent, Chat};
+use crate::i18n::t;
+use crate::ui::theme::{ACCENT, ACCENT_BG, LINE, MUTED, TEXT, overlay};
+use crate::widgets::features::usage;
+
+const ROW: f32 = 26.0;
+/// Cada cuánto se vuelven a contar los apartados.
+const RECOUNT: Duration = Duration::from_secs(5);
+
+/// Una fila de la columna: icono, nombre y, a la derecha, un número.
+pub(super) fn row(
+    ui: &mut Ui,
+    icon: ImageSource<'static>,
+    label: &str,
+    count: Option<usize>,
+    selected: bool,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+    let hot = selected || response.hovered();
+    if hot {
+        ui.painter().rect_filled(rect, 6.0, ACCENT_BG.get());
+    }
+    let color = if hot { TEXT.get() } else { MUTED.get() };
+    let at = Rect::from_center_size(pos2(rect.left() + 15.0, rect.center().y), vec2(14.0, 14.0));
+    egui::Image::new(icon).tint(color).paint_at(ui, at);
+    let mut right = rect.right() - 8.0;
+    if let Some(count) = count.filter(|&n| n > 0) {
+        let drawn = ui.painter().text(
+            pos2(right, rect.center().y),
+            Align2::RIGHT_CENTER,
+            count,
+            FontId::proportional(11.0),
+            MUTED.get(),
+        );
+        right = drawn.left() - 6.0;
+    }
+    let clip = Rect::from_min_max(rect.min, pos2(right, rect.bottom()));
+    ui.painter_at(clip).text(
+        pos2(rect.left() + 29.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(12.0),
+        color,
+    );
+    response
+}
+
+fn heading(ui: &mut Ui, text: &str) {
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        let text = RichText::new(text).size(11.0).strong().color(MUTED.get());
+        ui.label(text);
+    });
+    ui.add_space(2.0);
+}
+
+/// Una conversación abierta. Devuelve (traerla delante, cerrarla).
+fn open_row(ui: &mut Ui, agent: Agent, title: &str, active: bool, busy: bool) -> (bool, bool) {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+    let hot = ui.rect_contains_pointer(rect);
+    if active || hot {
+        let fill = if active { ACCENT_BG.get() } else { overlay(10) };
+        ui.painter().rect_filled(rect, 6.0, fill);
+    }
+    let at = Rect::from_center_size(pos2(rect.left() + 15.0, rect.center().y), vec2(12.0, 12.0));
+    if busy {
+        ui.put(at, egui::Spinner::new().size(11.0).color(ACCENT.get()));
+    } else {
+        let icon = match agent {
+            Agent::Claude => egui::include_image!("../../../../assets/menu/chat.svg"),
+            Agent::Codex => egui::include_image!("../../../../assets/menu/code.svg"),
+            Agent::Copilot => egui::include_image!("../../../../assets/menu/smart_toy.svg"),
+            Agent::OpenCode => egui::include_image!("../../../../assets/menu/terminal.svg"),
+        };
+        let tint = if active { ACCENT.get() } else { MUTED.get() };
+        egui::Image::new(icon).tint(tint).paint_at(ui, at);
+    }
+    let close =
+        Rect::from_center_size(pos2(rect.right() - 13.0, rect.center().y), vec2(18.0, 18.0));
+    let button = ui.interact(close, response.id.with("close"), Sense::click());
+    if active || hot {
+        if button.hovered() {
+            ui.painter().rect_filled(close, 4.0, overlay(25));
+        }
+        egui::Image::new(egui::include_image!("../../../../assets/menu/close.svg"))
+            .tint(MUTED.get())
+            .paint_at(ui, Rect::from_center_size(close.center(), vec2(11.0, 11.0)));
+    }
+    let clip = Rect::from_min_max(rect.min, pos2(close.left() - 4.0, rect.bottom()));
+    ui.painter_at(clip).text(
+        pos2(rect.left() + 29.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        title,
+        FontId::proportional(12.0),
+        if active { TEXT.get() } else { MUTED.get() },
+    );
+    let closed = button.on_hover_text(t("chat.closeTab")).clicked();
+    (response.on_hover_text(title).clicked() && !closed, closed)
+}
+
+impl ChatPanel {
+    /// La columna de chats. `settings` dibuja la fila de Configuración.
+    pub fn sessions(
+        &mut self,
+        ui: &mut Ui,
+        chat: &mut Chat,
+        project: &Path,
+        settings: impl FnOnce(&mut Ui),
+    ) {
+        self.history.refresh(ui.ctx(), Some(project));
+        if self
+            .counted
+            .as_ref()
+            .is_none_or(|(p, at, _)| p != project || at.elapsed() > RECOUNT)
+        {
+            let counts = Item::counts(project);
+            self.counted = Some((project.to_path_buf(), Instant::now(), counts));
+        }
+        let mut events = Vec::new();
+        Frame::NONE
+            .inner_margin(Margin::symmetric(6, 8))
+            .show(ui, |ui| {
+                ui.set_min_size(ui.available_size());
+                ui.spacing_mut().item_spacing.y = 1.0;
+                let add = egui::include_image!("../../../../assets/menu/add.svg");
+                if row(ui, add, t("hub.newSession"), None, false).clicked() {
+                    self.new_session(chat, chat.conversation.agent);
+                }
+                let open: Vec<String> = chat
+                    .tabs()
+                    .iter()
+                    .filter_map(|t| t.conversation.session.clone())
+                    .collect();
+                let clearable = self.history.clearable(&open);
+                heading(ui, t("hub.chats"));
+                // Abajo quedan los apartados: la lista ocupa lo que sobra.
+                let button = if clearable { 32.0 } else { 0.0 };
+                let below = (PINNED.len() as f32 + 2.0) * (ROW + 1.0) + 36.0 + button;
+                let height = (ui.available_height() - below).max(ROW * 3.0);
+                ScrollArea::vertical()
+                    .id_salt("chat-sessions")
+                    .max_height(height)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.chats(ui, chat, &mut events));
+                self.history.clear_row(ui, &open);
+                let (line, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
+                ui.painter()
+                    .hline(line.x_range(), line.center().y, (1.0, LINE.get()));
+                heading(ui, t("hub.customize"));
+                for item in PINNED {
+                    let count = self.counted.as_ref().and_then(|(_, _, c)| c.get(&item));
+                    if row(ui, item.icon(), item.label(), count.copied(), false).clicked() {
+                        self.events.push(Event::Customize(item));
+                    }
+                }
+                let more = egui::include_image!("../../../../assets/menu/more_horiz.svg");
+                let rest = Item::ALL.len() - PINNED.len();
+                if row(ui, more, t("hub.seeMore"), Some(rest), false).clicked() {
+                    self.events.push(Event::Customize(Item::AgentsMd));
+                }
+                settings(ui);
+            });
+        self.history.dialogs(ui.ctx(), &mut events);
+        self.events
+            .extend(events.into_iter().map(|event| match event {
+                usage::Event::Resume { session, title } => Event::Resume { session, title },
+                usage::Event::Error(text) => Event::Error(text),
+            }));
+    }
+
+    /// Primero las abiertas y después las guardadas, con la misma fila.
+    fn chats(&mut self, ui: &mut Ui, chat: &mut Chat, events: &mut Vec<usage::Event>) {
+        let front = chat.id;
+        let (mut switch, mut close) = (None, None);
+        for tab in chat.tabs() {
+            let title = tab.title().unwrap_or_else(|| t("chat.newChat").to_owned());
+            let (picked, closed) = ui
+                .push_id(("chat-tab", tab.id), |ui| {
+                    let c = &tab.conversation;
+                    open_row(ui, c.agent, &title, tab.id == front, c.running)
+                })
+                .inner;
+            switch = switch.or(picked.then_some(tab.id));
+            close = close.or(closed.then_some(tab.id));
+        }
+        // Las que ya están abiertas no se repiten.
+        let open: Vec<String> = chat
+            .tabs()
+            .iter()
+            .filter_map(|t| t.conversation.session.clone())
+            .collect();
+        if let Some(id) = close {
+            chat.close(id);
+        } else if let Some(id) = switch {
+            chat.switch(id);
+            self.focus = true;
+        }
+        self.history.rows(ui, &open, events);
+    }
+}

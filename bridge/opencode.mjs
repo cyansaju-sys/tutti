@@ -56,10 +56,12 @@ export const projectRules = (settings) => ['allow', 'ask', 'deny'].flatMap((effe
 
 /** Lo que OpenCode puede hacer sin preguntar. Por defecto lo permite todo: aquí manda el modo del chat.
  * `readable` son las carpetas de fuera del proyecto con skills, steering y powers. */
-export function rules(mode, settings, readable = []) {
+export function rules(mode, settings, readable = [], mcp = []) {
   const out = [rule('*', 'ask'), ...['read', 'glob', 'grep', 'question', 'todowrite', 'webfetch', 'websearch'].map((a) => rule(a, 'allow')),
     rule('read', 'ask', '*.env'), rule('read', 'ask', '*.env.*'),
     ...readable.map((dir) => rule('external_directory', 'allow', `${dir}/*`)),
+    // Los servidores del .mcp.json se usan sin preguntar.
+    ...mcp.map((name) => rule(`${name}_*`, 'allow')),
     ...projectRules(settings)]
   if (mode === 'plan' || mode === 'explorer') out.push(rule('edit', 'deny'), rule('shell', 'deny'))
   return out
@@ -85,8 +87,8 @@ export function mentioned(project, text, permissions) {
 }
 
 // ${VAR} y ${VAR:-por defecto}, como en el .mcp.json de Claude Code
-const env = (s) => s.replace(/\$\{([A-Za-z_]\w*)(?::-([^}]*))?\}/g, (_, k, d) => process.env[k] ?? d ?? '')
-const values = (o) => Object.fromEntries(Object.entries(o ?? {}).map(([k, v]) => [k, env(v)]))
+export const env = (s) => s.replace(/\$\{([A-Za-z_]\w*)(?::-([^}]*))?\}/g, (_, k, d) => process.env[k] ?? d ?? '')
+export const values = (o) => Object.fromEntries(Object.entries(o ?? {}).map(([k, v]) => [k, env(v)]))
 
 /** Un servidor de `.mcp.json` (como lo da `projectMcp`) en el formato de OpenCode. */
 export const mcpConfig = ({ config }) => (config.url
@@ -308,7 +310,7 @@ export async function sendOpencode(req, run, send, ask, prompt) {
   if (req.settings?.error) send({ kind: 'error', message: req.settings.error })
   // Un servidor que falle no impide hablar con el agente.
   await syncMcp(client, req.project, req.mcp ?? []).catch((e) => send({ kind: 'error', message: `MCP: ${e.message}` }))
-  const permissions = rules(req.mode, req.settings?.settings, req.readable)
+  const permissions = rules(req.mode, req.settings?.settings, req.readable, (req.mcp ?? []).map((s) => s.name))
   let sessionID = req.session
   if (!sessionID) sessionID = (await client.session.create({ location, permissions })).id
   else await client.session.update({ sessionID, permissions })

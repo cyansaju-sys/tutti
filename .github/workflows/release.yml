@@ -1,9 +1,9 @@
-# Al subir un tag v* (p. ej. v1.6.0) de un commit de `master`: pasa las pruebas, empaqueta y deja en BORRADOR la
-# release con
+# Al subir un tag v* (p. ej. v1.6.0) de un commit de `master`: pasa las pruebas, empaqueta y publica la
+# release, marcada como «latest», con
 #   Linux:    Tutti-<versión>-x86_64.AppImage + latest-linux.yml + install.sh
 #   Windows:  Tutti-Setup-<versión>.exe + latest.yml
 # La descripción lleva la sección de la versión en CHANGELOG.md y el enlace «Full Changelog».
-# Nadie la ve hasta publicarla. Los latest*.yml son lo que lee la app Electron anterior para actualizarse a esta.
+# Sale publicada al momento: los usuarios reciben el aviso de actualización en cuanto termina. Los latest*.yml son lo que lee la app Electron anterior para actualizarse a esta.
 # Si el build de Windows falla, la de Linux sale igual (y se ve el fallo en Actions).
 name: Release
 
@@ -99,10 +99,10 @@ jobs:
             found
           ' CHANGELOG.md > notes.md
 
-      - name: Crear la release en borrador
+      - name: Crear la release como latest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* \
-            --draft --title "Tutti $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
+            --latest --title "Tutti $GITHUB_REF_NAME" --notes-file notes.md --generate-notes

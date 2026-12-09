@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use super::run;
-use crate::functions::agents::{self, Agent};
+use crate::functions::ai::agents::{self, Agent};
 use crate::functions::mcp;
 use crate::i18n::{t, tv};
 
@@ -110,7 +110,7 @@ fn ask(
     root: &Path,
     cancel: &AtomicBool,
 ) -> Option<String> {
-    let mut child = crate::functions::bundle::quiet(&mut Command::new(&agent.path))
+    let mut child = crate::functions::system::bundle::quiet(&mut Command::new(&agent.path))
         .arg(flag)
         .arg(prompt)
         .current_dir(root)

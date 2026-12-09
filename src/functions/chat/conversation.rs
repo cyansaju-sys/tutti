@@ -1,6 +1,7 @@
 //! Lo que se ve de una conversación y cómo lo cambia cada evento del puente (el `store/chat.ts` de
 //! la app anterior).
 
+use super::times;
 use serde_json::Value;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -12,15 +13,9 @@ pub enum Agent {
     OpenCode,
 }
 
-const AGENTS: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::Copilot, Agent::OpenCode];
+pub const AGENTS: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::Copilot, Agent::OpenCode];
 
 impl Agent {
-    /// El siguiente al cambiar de agente.
-    pub fn next(self) -> Self {
-        let at = AGENTS.iter().position(|a| *a == self).unwrap_or(0);
-        AGENTS[(at + 1) % AGENTS.len()]
-    }
-
     /// El nombre de su ejecutable, que es también el que entiende el puente.
     pub fn command(self) -> &'static str {
         match self {
@@ -129,6 +124,24 @@ pub struct Message {
     pub task: Option<Task>,
     /// Solo mensajes del usuario: las imágenes enviadas, con su tamaño («238×44»).
     pub images: Vec<(std::path::PathBuf, String)>,
+    /// Cuándo se escribió (segundos Unix); vacío en los que vienen del historial.
+    pub sent: Option<u64>,
+}
+
+/// La hora local («2:05 PM») de un instante en segundos Unix.
+pub fn clock(secs: u64) -> String {
+    let time = secs as libc::time_t;
+    // SAFETY: `tm` es un valor de solo números y `localtime_r` lo rellena sin guardar nada.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    if unsafe { libc::localtime_r(&time, &mut tm) }.is_null() {
+        return String::new();
+    }
+    let hour = match tm.tm_hour % 12 {
+        0 => 12,
+        h => h,
+    };
+    let half = if tm.tm_hour < 12 { "AM" } else { "PM" };
+    format!("{hour}:{:02} {half}", tm.tm_min)
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -246,6 +259,10 @@ impl Conversation {
             sub: None,
             task: None,
             images: Vec::new(),
+            sent: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .map(|d| d.as_secs()),
         });
         let last = self.messages.len() - 1;
         &mut self.messages[last]
@@ -280,7 +297,10 @@ impl Conversation {
             Role::Assistant
         };
         match event["kind"].as_str().unwrap_or_default() {
-            "session" => self.session = option(event, "id"),
+            "session" => {
+                self.session = option(event, "id");
+                self.save_times();
+            }
             "suggestion" => self.suggestion = option(event, "text"),
             "blockstart" => self.add(role, "").live = true,
             "delta" => {
@@ -383,8 +403,24 @@ impl Conversation {
         }
     }
 
+    /// Guarda la hora de los mensajes del usuario, para verla al retomar la sesión.
+    pub fn save_times(&self) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        let times: Vec<u64> = self
+            .messages
+            .iter()
+            .filter(|m| m.role == Role::User)
+            .map(|m| m.sent.unwrap_or(0))
+            .collect();
+        times::save(session, &times);
+    }
+
     /// Los mensajes guardados de una sesión que se retoma.
     pub fn load(&mut self, history: &Value) {
+        let times = self.session.as_deref().map(times::load).unwrap_or_default();
+        let mut users = 0;
         for item in history.as_array().into_iter().flatten() {
             let role = match item["role"].as_str() {
                 Some("user") => Role::User,
@@ -402,6 +438,11 @@ impl Conversation {
             message.failed = item["error"].as_bool().unwrap_or(false);
             message.parent = option(item, "parent");
             message.sub = option(item, "sub");
+            message.sent = None;
+            if role == Role::User {
+                message.sent = times.get(users).copied().filter(|&t| t > 0);
+                users += 1;
+            }
         }
     }
 }

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-use crate::functions::storage;
+use crate::functions::system::storage;
 
 pub const TRIGGERS: [&str; 4] = ["PostFileSave", "PreToolUse", "PostToolUse", "Stop"];
 /// El único evento que Tutti puede ejecutar; los demás son de la sesión interna de cada agente.

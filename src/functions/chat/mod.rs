@@ -5,6 +5,7 @@ pub(crate) mod client;
 pub mod conversation;
 pub mod images;
 pub mod mentions;
+pub mod times;
 
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
@@ -17,8 +18,8 @@ pub use aside::{Aside, question as aside_question};
 use client::Client;
 pub use conversation::{Agent, Conversation, MODES, Mode, Role};
 
-use crate::functions::lsp::Wake;
-use crate::functions::{agents, prefs, storage};
+use crate::functions::editor::lsp::Wake;
+use crate::functions::{ai::agents, system::prefs, system::storage};
 use crate::i18n::{t, tv};
 
 /// Las herramientas permitidas «siempre» en cada proyecto, con la clave de la app anterior.
@@ -522,6 +523,7 @@ impl Chat {
             .collect();
         self.conversation.suggestion = None;
         self.conversation.add(Role::User, text).images = sent;
+        self.conversation.save_times();
         let Some(executable) = executable(agent) else {
             let missing = tv("m.ag.notFound", &[("command", agent.command())]);
             self.conversation.add(Role::Error, missing);
