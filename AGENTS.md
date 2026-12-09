@@ -18,13 +18,21 @@ Antes de dar un cambio por terminado, pasa `cargo fmt` y `cargo test`, y no aña
 
 ## Estructura
 
-- `src/app.rs`: la ventana. Reparte las zonas y conecta los widgets entre sí.
-- `src/functions/`: la lógica (disco, git, LSP, MCP, búsqueda, ajustes, `.tutti`). No usa `egui`.
-- `src/widgets/`: cada zona o vista de la interfaz.
+- `src/app/`: la ventana. `mod.rs` guarda el estado y el dibujo; `chat.rs`, `git.rs`, `project.rs`, `window.rs` y `layout.rs` reparten los eventos y conectan los widgets entre sí.
+- `src/functions/`: la lógica, sin `egui`. Agrupada por tema:
+  - `system/`: ajustes, sesión, navegación, empaquetado, actualizaciones, procesos, voz.
+  - `editor/`: archivos, resaltado, LSP, búsqueda, markdown, problemas.
+  - `ai/`: agentes, puente, Copilot, consumo, historial de sesiones.
+  - `chat/`, `git/`, `mcp/`, `orchestra/`, `tutti/`: cada uno su dominio.
+- `src/widgets/`: cada zona o vista de la interfaz, agrupada así:
+  - `layout/`: armazón de la ventana (sidebar, footer, titlebar, panes, menú, splash, welcome).
+  - `editor/`: zonas con archivos (editor, explorador, búsqueda, quick open, terminal, markdown).
+  - `features/`: vistas por funcionalidad (chat, git, agentes, ajustes, tutti, powers, usage…).
 - `src/ui/`: piezas visuales compartidas (tema, paleta, diálogos, campos, iconos).
 - `src/i18n/`: los textos de la interfaz.
 - `bridge/`: puente en Node con los SDK de los agentes (`npm install --omit=optional` dentro). Lo llama `src/functions/bridge.rs` con un JSON por línea.
 - `tests/`: las pruebas, con la misma estructura que `src/`.
+- `.agents/`: skills y guías para agentes (`check`, `add-text`, `add-widget`, `add-test`, `changelog`).
 - `assets/`: iconos, fuentes y logos de agentes, con sus licencias y avisos.
 - `legacy/`: la app Electron anterior. No está en git y puede faltar en tu copia. Sirve de referencia; no la modifiques.
 
