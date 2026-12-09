@@ -2,6 +2,27 @@
 
 Cada versión lleva su sección `## Nombre edicion (x.y.z)` (el nombre es opcional) con frases pensadas para quien usa la app. Tutti las muestra una vez, la primera vez que se abre tras actualizar.
 
+## Tutti Saxofón (1.6.4)
+
+### Chat
+
+- **Hora en tus mensajes:** cada mensaje que envías muestra su hora encima, y se recuerda al retomar la sesión (en las sesiones anteriores a esta versión no aparece).
+- **Elegir agente en una lista:** el agente de arriba del chat abre una lista con todos, con su logo y una marca en el que usas.
+- **Botón /:** abre la lista de comandos sin escribir nada en el campo.
+- **Botones más cuidados:** el campo de texto y los botones de + y / miden lo mismo y tienen el mismo color.
+
+### Explorador
+
+- **Intro abre y escribe:** al abrir un archivo con Intro, el cursor pasa directamente al editor.
+
+### Git
+
+- **Mensaje del commit:** mientras se redacta, un arco de carga gira alrededor de la estrella.
+
+### Barra de título
+
+- **Botón de actualizar:** con las esquinas menos redondeadas.
+
 ## Tutti Saxofón (1.6.3)
 
 ### Tutti Code

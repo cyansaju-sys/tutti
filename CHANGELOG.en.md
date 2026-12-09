@@ -2,6 +2,27 @@
 
 Each version has its own `## Name editions (x.y.z)` section (the name is optional) with sentences written for people who use the app. Tutti shows them once, the first time it opens after updating. This file is the English version of CHANGELOG.md.
 
+## Tutti Saxofón (1.6.4)
+
+### Chat
+
+- **Time on your messages:** each message you send shows its time above it, and it is remembered when you resume the session (sessions from before this version do not show it).
+- **Pick the agent from a list:** the agent at the top of the chat opens a list with all of them, with their logo and a mark on the one you use.
+- **/ button:** opens the command list without typing anything in the field.
+- **Tidier buttons:** the text field and the + and / buttons are the same size and color.
+
+### Explorer
+
+- **Enter opens and types:** when you open a file with Enter, the cursor goes straight to the editor.
+
+### Git
+
+- **Commit message:** while it is being written, a loading arc spins around the star.
+
+### Title bar
+
+- **Update button:** with less rounded corners.
+
 ## Tutti Saxofón (1.6.3)
 
 ### Tutti Code
