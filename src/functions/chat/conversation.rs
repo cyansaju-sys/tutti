@@ -130,18 +130,52 @@ pub struct Message {
 
 /// La hora local («2:05 PM») de un instante en segundos Unix.
 pub fn clock(secs: u64) -> String {
+    let Some((hour24, min)) = local_hm(secs) else {
+        return String::new();
+    };
+    let hour = match hour24 % 12 {
+        0 => 12,
+        h => h,
+    };
+    let half = if hour24 < 12 { "AM" } else { "PM" };
+    format!("{hour}:{min:02} {half}")
+}
+
+/// Hora (0-23) y minuto locales de un instante Unix.
+#[cfg(unix)]
+fn local_hm(secs: u64) -> Option<(u32, u32)> {
     let time = secs as libc::time_t;
     // SAFETY: `tm` es un valor de solo números y `localtime_r` lo rellena sin guardar nada.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     if unsafe { libc::localtime_r(&time, &mut tm) }.is_null() {
-        return String::new();
+        return None;
     }
-    let hour = match tm.tm_hour % 12 {
-        0 => 12,
-        h => h,
+    Some((tm.tm_hour as u32, tm.tm_min as u32))
+}
+
+/// Hora (0-23) y minuto locales de un instante Unix.
+#[cfg(windows)]
+fn local_hm(secs: u64) -> Option<(u32, u32)> {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+
+    // De 1601 (época de Windows) a 1970, en intervalos de 100 ns.
+    let ticks = (secs + 11_644_473_600) * 10_000_000;
+    let file = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
     };
-    let half = if tm.tm_hour < 12 { "AM" } else { "PM" };
-    format!("{hour}:{:02} {half}", tm.tm_min)
+    // SAFETY: ambas estructuras son de solo números y las funciones las rellenan.
+    unsafe {
+        let mut utc: SYSTEMTIME = std::mem::zeroed();
+        let mut local: SYSTEMTIME = std::mem::zeroed();
+        if FileTimeToSystemTime(&file, &mut utc) == 0
+            || SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) == 0
+        {
+            return None;
+        }
+        Some((local.wHour as u32, local.wMinute as u32))
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]

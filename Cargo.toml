@@ -35,6 +35,10 @@ cpal = "0.18.2"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# La hora local en Windows.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_System_Time"] }
+
 [profile.release]
 lto = true
 codegen-units = 1
