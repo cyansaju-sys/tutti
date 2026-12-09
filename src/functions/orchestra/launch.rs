@@ -7,7 +7,7 @@ use fancy_regex::Regex;
 use serde_json::{Value, json};
 
 use super::server::TOOL_NAMES;
-use crate::functions::{mcp, storage};
+use crate::functions::{mcp, system::storage};
 
 /// La dirección y la clave con las que un agente llega al servidor.
 #[derive(Clone, PartialEq, Debug)]
@@ -134,7 +134,7 @@ fn agy_config() -> PathBuf {
 
 /// Registra el puente en Antigravity, que no admite configuración por proceso.
 pub fn ensure_agy_bridge() -> Result<(), String> {
-    let exe = crate::functions::bundle::executable()
+    let exe = crate::functions::system::bundle::executable()
         .map_err(|e| e.to_string())?
         .to_string_lossy()
         .into_owned();

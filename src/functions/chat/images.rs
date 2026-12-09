@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::functions::storage;
+use crate::functions::system::storage;
 
 /// Las que admite un mensaje.
 pub const LIMIT: usize = 5;

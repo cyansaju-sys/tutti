@@ -15,7 +15,7 @@ use std::process::{Command, Stdio};
 
 /// La salida de git, o su mensaje de error.
 pub(crate) fn run_with(root: &Path, args: &[&str], input: Option<&[u8]>) -> Result<String, String> {
-    let mut child = crate::functions::bundle::quiet(&mut Command::new("git"))
+    let mut child = crate::functions::system::bundle::quiet(&mut Command::new("git"))
         .arg("-C")
         .arg(root)
         .args(args)

@@ -3,7 +3,7 @@
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{Color32, FontId};
 
-use crate::functions::highlight::Highlighter;
+use crate::functions::editor::highlight::Highlighter;
 use crate::ui::theme::TEXT;
 
 /// El código en `font`, coloreado si se conoce el lenguaje.

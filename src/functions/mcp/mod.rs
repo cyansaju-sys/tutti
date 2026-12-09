@@ -163,7 +163,7 @@ pub fn extended_path() -> std::ffi::OsString {
 }
 
 pub fn installed(agent: Agent) -> bool {
-    crate::functions::prefs::resolve_executable(agent.command()).is_some()
+    crate::functions::system::prefs::resolve_executable(agent.command()).is_some()
 }
 
 /// El JSON de un archivo; vacío si no existe o está roto.
@@ -494,7 +494,7 @@ pub fn list(project: Option<&Path>) -> Vec<Server> {
         let resolve = |found: Vec<(String, Object)>| {
             found
                 .into_iter()
-                .map(|(n, e)| (n, mirror::resolve_entry(e, &shared)))
+                .map(|(n, e)| (n, mirror::resolve_entry(project, e, &shared)))
                 .collect()
         };
         for file in mirror::agy_project_files(project) {

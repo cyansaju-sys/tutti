@@ -157,7 +157,7 @@ fn parse_list(output: &str, first_column: bool) -> Vec<String> {
 
 /// La salida de un comando que acaba bien y a tiempo.
 pub fn output_of(program: &Path, args: &[&str], timeout: Duration) -> Option<String> {
-    let mut child = crate::functions::bundle::quiet(&mut Command::new(program))
+    let mut child = crate::functions::system::bundle::quiet(&mut Command::new(program))
         .args(args)
         .env("PATH", mcp::extended_path())
         .stdin(Stdio::null())

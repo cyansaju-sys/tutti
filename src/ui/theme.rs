@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Color32, CornerRadius, Stroke};
 
-use crate::functions::{appearance, highlight, prefs};
+use crate::functions::{editor::highlight, system::appearance, system::prefs};
 use crate::ui::palette::{self, Palette};
 
 /// Un color de la paleta en uso: `TEXT.get()` da el del tema actual.

@@ -1,10 +1,10 @@
-//! Lo que une los atajos (`functions::keybindings`) con el teclado de egui.
+//! Lo que une los atajos (`functions::system::keybindings`) con el teclado de egui.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use eframe::egui::{Context, Event, Key, Modifiers};
 
-use crate::functions::keybindings;
+use crate::functions::system::keybindings;
 
 /// Mientras se elige un atajo nuevo, la app no atiende los que ya hay.
 static CAPTURING: AtomicBool = AtomicBool::new(false);

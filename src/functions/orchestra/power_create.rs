@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 
 use super::powers::valid_name;
 use crate::functions::mcp::{self, Agent, Scope, Server, Spec};
-use crate::functions::storage;
+use crate::functions::system::storage;
 use crate::functions::tutti::{self, skills, steering};
 use crate::i18n::{t, tv};
 

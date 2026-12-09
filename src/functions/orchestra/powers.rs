@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::functions::mcp::{self, Spec, manage, probe};
-use crate::functions::storage;
+use crate::functions::system::storage;
 use crate::functions::tutti::{self, skills, steering};
 use crate::i18n::{t, tv};
 

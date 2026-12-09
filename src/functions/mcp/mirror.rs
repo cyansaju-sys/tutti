@@ -6,14 +6,23 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use super::super::tutti::dir_name;
 use super::{
     Agent, Object, installed, is_remote, mcp_servers, read_json, text_of, write_atomic, write_json,
 };
 
-const LAUNCHER_PATH: &str = ".tutti/mcp/launch.mjs";
+/// El lanzador, en la carpeta de Tutti del proyecto (`.tutti`, o `.agents` si es la que hay).
+fn launcher_path(project: &Path) -> String {
+    format!("{}/mcp/launch.mjs", dir_name(project))
+}
+
 const LAUNCHER: &str = include_str!("launch.mjs");
 const PLUGIN: &str = "tutti-mcp";
-const PLUGINS_DIR: &str = ".tutti/plugins";
+/// Los plugins, en la misma carpeta.
+fn plugins_dir(project: &Path) -> String {
+    format!("{}/plugins", dir_name(project))
+}
+
 const AGY_LAUNCHER: &str = "${PLUGIN_ROOT}/../../mcp/launch.mjs";
 
 pub fn codex_project_config(project: &Path) -> PathBuf {
@@ -21,7 +30,7 @@ pub fn codex_project_config(project: &Path) -> PathBuf {
 }
 
 fn agy_plugin(project: &Path) -> PathBuf {
-    project.join(PLUGINS_DIR).join(PLUGIN)
+    project.join(plugins_dir(project)).join(PLUGIN)
 }
 
 pub fn agy_plugin_config(project: &Path) -> PathBuf {
@@ -30,7 +39,7 @@ pub fn agy_plugin_config(project: &Path) -> PathBuf {
 
 /// `mcp_config.json` de los plugins del proyecto.
 pub fn agy_project_files(project: &Path) -> Vec<PathBuf> {
-    [".agents/plugins", PLUGINS_DIR]
+    [".agents/plugins".to_owned(), plugins_dir(project)]
         .iter()
         .filter_map(|root| std::fs::read_dir(project.join(root)).ok())
         .flat_map(|rd| rd.flatten().map(|d| d.path().join("mcp_config.json")))
@@ -43,14 +52,15 @@ pub fn shared_servers(project: &Path) -> Object {
 }
 
 /// Si la entrada lanza un servidor de `.mcp.json`, la de allí.
-pub fn resolve_entry(entry: Object, shared: &Object) -> Object {
+pub fn resolve_entry(project: &Path, entry: Object, shared: &Object) -> Object {
+    let launcher = launcher_path(project);
     let launched = (entry.get("command").and_then(Value::as_str) == Some("node"))
         .then(|| entry.get("args")?.as_array())
         .flatten()
         .filter(|a| {
             a.first()
                 .and_then(Value::as_str)
-                .is_some_and(|p| p == AGY_LAUNCHER || p == LAUNCHER_PATH)
+                .is_some_and(|p| p == AGY_LAUNCHER || p == launcher)
         })
         .and_then(|a| a.get(1)?.as_str());
     match launched.and_then(|name| shared.get(name)?.as_object()) {
@@ -60,7 +70,7 @@ pub fn resolve_entry(entry: Object, shared: &Object) -> Object {
 }
 
 fn write_launcher(project: &Path) -> Result<(), String> {
-    let file = project.join(LAUNCHER_PATH);
+    let file = project.join(launcher_path(project));
     if std::fs::read_to_string(&file).unwrap_or_default() != LAUNCHER {
         write_atomic(&file, LAUNCHER)?;
     }
@@ -79,7 +89,7 @@ fn url_value(entry: &Object) -> Value {
         .unwrap_or_default()
 }
 
-/// Declara `.tutti/plugins` en `.agents/plugins.json`, conservando lo demás.
+/// Declara los plugins de Tutti en `.agents/plugins.json`, conservando lo demás.
 fn declare_plugins_dir(project: &Path) -> Result<(), String> {
     let file = project.join(".agents/plugins.json");
     let mut data = read_json(&file);
@@ -88,15 +98,16 @@ fn declare_plugins_dir(project: &Path) -> Result<(), String> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    let dir = plugins_dir(project);
     let declared = list.iter().any(|e| {
         e["path"]
             .as_str()
-            .is_some_and(|p| p.trim_start_matches("./").trim_end_matches('/') == PLUGINS_DIR)
+            .is_some_and(|p| p.trim_start_matches("./").trim_end_matches('/') == dir)
     });
     if declared {
         return Ok(());
     }
-    list.push(json!({ "path": PLUGINS_DIR }));
+    list.push(json!({ "path": dir }));
     data.insert("entries".into(), list.into());
     write_json(&file, &data)
 }
@@ -161,12 +172,12 @@ fn toml_string(v: &Value) -> String {
 }
 
 /// El bloque `[mcp_servers.<name>]` de Codex.
-fn codex_block(name: &str, entry: &Object) -> String {
+fn codex_block(project: &Path, name: &str, entry: &Object) -> String {
     let head = format!("[mcp_servers.{}]", toml_key(name));
     if !is_remote(entry) {
         return format!(
             "{head}\ncommand = \"node\"\nargs = [{}, {}]\n",
-            toml_string(&LAUNCHER_PATH.into()),
+            toml_string(&launcher_path(project).into()),
             toml_string(&name.into())
         );
     }
@@ -236,7 +247,7 @@ pub fn mirror_to_codex(project: &Path, name: &str, force: bool) -> Result<(), St
                 write_launcher(project)?;
             }
             let gap = if rest.is_empty() { "" } else { "\n\n" };
-            format!("{rest}{gap}{}", codex_block(name, entry))
+            format!("{rest}{gap}{}", codex_block(project, name, entry))
         }
         None if rest == text.trim_end() => return Ok(()),
         None => format!("{rest}\n"),

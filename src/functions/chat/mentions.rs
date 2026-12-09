@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::functions::orchestra::{plan, powers};
 use crate::functions::tutti::{self, roadmap, steering};
-use crate::functions::{files, git, mcp, storage};
+use crate::functions::{editor::files, git, mcp, system::storage};
 
 /// A partir de aquí el diff se recorta.
 const MAX_DIFF: usize = 20_000;

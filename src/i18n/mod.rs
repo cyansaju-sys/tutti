@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::functions::{prefs, storage};
+use crate::functions::{system::prefs, system::storage};
 
 const ES: &str = include_str!("locales/es.json");
 const EN: &str = include_str!("locales/en.json");
