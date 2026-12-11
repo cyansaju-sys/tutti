@@ -66,17 +66,15 @@ const toolOf = (block) => {
 const blocksOf = (content) => (Array.isArray(content) ? content.filter((b) => b && typeof b === 'object') : [])
 const resultText = (content) => (typeof content === 'string' ? content : blocksOf(content).map((b) => (b.type === 'text' ? String(b.text ?? '') : '')).join('\n')).slice(0, 4000)
 
-const tuttiDir = (project) => {
-  const own = join(project, '.tutti')
-  const other = join(project, '.agents')
-  return !existsSync(own) && existsSync(other) ? other : own
-}
+/** `.agents` si existe y, si no, `.tutti`. */
+const tuttiName = (project) => (existsSync(join(project, '.agents')) ? '.agents' : '.tutti')
+const tuttiDir = (project) => join(project, tuttiName(project))
 
-/** Los formatos de lo que Tutti guarda en `.tutti/`. */
-const FORMATS = `Formatos de lo que se guarda en .tutti/ (síguelos cuando se te pida crear algo así):
+/** Los formatos de lo que Tutti guarda en su carpeta (`.agents/` si existe, si no `.tutti/`). */
+const formats = (dir) => `Formatos de lo que se guarda en ${dir}/ (síguelos cuando se te pida crear algo así):
 
-- Hook (.tutti/hooks/<nombre-corto>.json), formato de Kiro: { "version": "v1", "hooks": [{ "name", "description", "trigger", "matcher", "action": { "type": "command" | "agent", "command" | "prompt" }, "timeout", "enabled" }] }. Eventos: PostFileSave (el único que ejecuta Tutti), PreToolUse, PostToolUse, Stop; "matcher" es una expresión regular sobre la ruta del archivo. Un hook nuevo se guarda con "enabled": false hasta que el usuario lo apruebe.
-- Spec (.tutti/specs/<nombre>/): requirements.md (una introducción y requisitos numerados; cada uno como historia de usuario «Como <rol>, quiero <objetivo>, para <beneficio>» con criterios «CUANDO <evento> ENTONCES el sistema DEBERÁ <comportamiento>»), design.md (visión general, arquitectura y componentes, modelos de datos, manejo de errores y estrategia de pruebas) y tasks.md (casillas «- [ ]» pequeñas, agrupadas por sección, cada una con los requisitos que cubre; se marcan «- [x]» al terminarlas). Al planificar una spec no se escribe código de la aplicación.`
+- Hook (${dir}/hooks/<nombre-corto>.json), formato de Kiro: { "version": "v1", "hooks": [{ "name", "description", "trigger", "matcher", "action": { "type": "command" | "agent", "command" | "prompt" }, "timeout", "enabled" }] }. Eventos: PostFileSave (el único que ejecuta Tutti), PreToolUse, PostToolUse, Stop; "matcher" es una expresión regular sobre la ruta del archivo. Un hook nuevo se guarda con "enabled": false hasta que el usuario lo apruebe.
+- Spec (${dir}/specs/<nombre>/): requirements.md (una introducción y requisitos numerados; cada uno como historia de usuario «Como <rol>, quiero <objetivo>, para <beneficio>» con criterios «CUANDO <evento> ENTONCES el sistema DEBERÁ <comportamiento>»), design.md (visión general, arquitectura y componentes, modelos de datos, manejo de errores y estrategia de pruebas) y tasks.md (casillas «- [ ]» pequeñas, agrupadas por sección, cada una con los requisitos que cubre; se marcan «- [x]» al terminarlas). Al planificar una spec no se escribe código de la aplicación.`
 
 /** La carpeta de configuración de Tutti (la misma que usa la app). */
 const configDir = () => process.env.TUTTI_CONFIG_DIR || join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'tutti')
@@ -121,7 +119,7 @@ export function steeringPrompt(project) {
 export function tuttiPrompt(project) {
   const steering = steeringPrompt(project)
   const terminal = `El terminal ya está en la carpeta del proyecto (${project}) y ahí se queda entre comandos. No empieces los comandos con «cd» ni con rutas absolutas del proyecto: usa rutas relativas. Haz «cd» solo si de verdad necesitas otra carpeta.`
-  const base = existsSync(tuttiDir(project)) ? `${FORMATS}\n\n${terminal}` : terminal
+  const base = existsSync(tuttiDir(project)) ? `${formats(tuttiName(project))}\n\n${terminal}` : terminal
   return steering ? `${steering}\n\n${base}` : base
 }
 

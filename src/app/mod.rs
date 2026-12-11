@@ -334,7 +334,6 @@ impl App {
             text_file: self.editor.text_path().is_some(),
             unsaved: self.editor.dirty(),
             terminals: self.terminals.any(),
-            agent_mode: self.agent_mode,
             update: &self.updater.state,
             can_install: self.updater.can_install(),
         };

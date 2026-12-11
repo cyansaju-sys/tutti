@@ -6,11 +6,13 @@ Cada versión lleva su sección `## Nombre edicion (x.y.z)` (el nombre es opcion
 
 ### Modo chat
 
-- **Nuevo nombre y menú:** «Modo agentes» pasa a llamarse «Modo chat» y se activa desde el menú «Modo» de la barra de título. Tutti siempre arranca en modo normal.
+- **Nuevo nombre y menú:** «Modo agentes» pasa a llamarse «Modo chat» y se activa desde la pantalla de bienvenida. Tutti siempre arranca en modo normal.
 - **Volver a normal:** la barra flotante del chat tiene un botón, junto al de terminal, para volver al modo normal.
 - **Todo llega al chat:** archivos, selección, prompts de los hooks y peticiones `ask` de Tutti se envían al chat cuando estás en modo chat.
 - **Historial de mensajes:** con ↑ y ↓ en el campo recuperas los mensajes que ya enviaste.
 - **# más completo:** muestra todos los grupos al empezar y ofrece «Crear» para specs, docs y steering que aún no existen.
+- **Crear con #:** lo que eliges como «Crear» (spec, doc o steering) se crea al enviar el mensaje y el agente lo rellena sin duplicarlo. `#steering` ahora reconoce los archivos que ya existen.
+- **Carpeta de recursos:** si el proyecto tiene `.agents`, los recursos se guardan ahí; si no, en `.tutti`.
 - **#file y #dir más limpios:** ya no listan `.tutti` ni `.agents`.
 - **Lista de sugerencias:** es más grande y la fila seleccionada siempre se ve al navegar.
 - **Columna de sesiones:** nuevo aspecto, con Configuración fijada abajo del todo y la sección «Recursos» renombrada.

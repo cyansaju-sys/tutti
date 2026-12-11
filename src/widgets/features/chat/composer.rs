@@ -44,8 +44,6 @@ struct Row {
     detail: String,
     /// El texto de la caja si se elige.
     result: String,
-    /// Si elegirla crea antes lo que nombra: el grupo y el nombre.
-    create: Option<(Group, String)>,
 }
 
 /// Lo que se está escribiendo para elegir de una lista.
@@ -93,7 +91,6 @@ fn group_rows(group: Group, items: &[Item], filter: &str, prefix: &str) -> Vec<R
             label: i.name.clone(),
             detail: i.detail.clone(),
             result: format!("{prefix}{} ", i.name),
-            create: None,
         })
         .collect();
     if mentions::can_create(group) && !prefix.ends_with('@') {
@@ -103,7 +100,6 @@ fn group_rows(group: Group, items: &[Item], filter: &str, prefix: &str) -> Vec<R
                 label: tv("chat.createNew", &[("name", &name)]),
                 detail: t(group.label()).to_owned(),
                 result: format!("{prefix}{name} "),
-                create: Some((group, name)),
             });
         } else if filter.is_empty() && items.is_empty() {
             // Sin nada que elegir: avisa de que escribir un nombre lo crea.
@@ -111,7 +107,6 @@ fn group_rows(group: Group, items: &[Item], filter: &str, prefix: &str) -> Vec<R
                 label: t("chat.createHint").to_owned(),
                 detail: t(group.label()).to_owned(),
                 result: prefix.to_owned(),
-                create: None,
             });
         }
     }
@@ -144,7 +139,6 @@ fn openers(groups: &[Group], filter: &str, before: &str, trigger: char) -> Vec<R
             label: format!("{trigger}{}", g.id()),
             detail: t(g.label()).to_owned(),
             result: format!("{before}{trigger}{}:", g.id()),
-            create: None,
         })
         .collect()
 }
@@ -341,7 +335,6 @@ impl ChatPanel {
                             label: format!("/{} {}", c.name, c.hint),
                             detail: c.description.clone(),
                             result: format!("/{} ", c.name),
-                            create: None,
                         }),
                 );
                 (t("chat.commandsTitle"), rows)
@@ -623,16 +616,8 @@ impl ChatPanel {
         if let Some((title, list)) = &listed {
             let picked = suggestions(&outer.response, title, list, view.list.selected, chat);
             chosen = chosen.or(picked);
-            let created = chosen
-                .and_then(|at| list.get(at))
-                .map(|row| match &row.create {
-                    Some((group, name)) => mentions::create(project, *group, name),
-                    None => Ok(()),
-                });
-            if let Some(Err(error)) = created {
-                self.events.push(Event::Error(error));
-            } else if let Some(row) = chosen.and_then(|at| list.get(at)) {
-                // Lo recién creado debe aparecer en la lista la próxima vez.
+            if let Some(row) = chosen.and_then(|at| list.get(at)) {
+                // La lista se vuelve a armar con lo que haya ahora.
                 view.list.items = None;
                 view.list.groups = None;
                 view.input.clone_from(&row.result);

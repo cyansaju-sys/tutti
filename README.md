@@ -45,7 +45,7 @@ El instalador no está firmado: si Windows muestra el aviso de SmartScreen, puls
 
 ### Modo chat
 
-Un chat con **Tutti Code, Claude, Codex y Copilot** junto al editor. Se activa en el menú «Modo» de la barra de título y la app siempre arranca en modo normal. Empieza en Tutti Code:
+Un chat con **Tutti Code, Claude, Codex y Copilot** junto al editor. Se activa desde la pantalla de bienvenida y la app siempre arranca en modo normal. Empieza en Tutti Code:
 
 - Permisos, preguntas y planes; elección de modelo, esfuerzo y modo.
 - `@` y `#` añaden contexto del proyecto y se ven resaltados, y `/` abre los comandos del agente.

@@ -12,14 +12,14 @@ pub mod steering;
 use crate::i18n::t;
 use std::path::{Path, PathBuf};
 
-/// Carpeta de Tutti en un proyecto, como en la app anterior: `.tutti`, salvo que no exista y `.agents` sí.
+/// Carpeta de Tutti en un proyecto, como en la app anterior: `.agents` si existe y, si no, `.tutti`.
 pub fn tutti_dir(project: &Path) -> PathBuf {
     project.join(dir_name(project))
 }
 
 /// El nombre de esa carpeta en este proyecto.
 pub fn dir_name(project: &Path) -> &'static str {
-    if !project.join(".tutti").exists() && project.join(".agents").exists() {
+    if project.join(".agents").exists() {
         ".agents"
     } else {
         ".tutti"

@@ -6,11 +6,13 @@ Each version has its own `## Name editions (x.y.z)` section (the name is optiona
 
 ### Chat mode
 
-- **New name and menu:** "Agent mode" is now "Chat mode" and is turned on from the "Mode" menu in the title bar. Tutti always starts in normal mode.
+- **New name and menu:** "Agent mode" is now "Chat mode" and is turned on from the welcome screen. Tutti always starts in normal mode.
 - **Back to normal:** the chat floating toolbar has a button, next to the terminal one, to go back to normal mode.
 - **Everything reaches the chat:** files, selection, hook prompts and Tutti `ask` requests are sent to the chat when you are in chat mode.
 - **Message history:** ↑ and ↓ in the field bring back the messages you already sent.
 - **Fuller #:** it lists every group at the start and offers "Create" for specs, docs and steering that do not exist yet.
+- **Create with #:** what you pick as "Create" (spec, doc or steering) is created when the message is sent and the agent fills it in without duplicating it. `#steering` now recognizes files that already exist.
+- **Resources folder:** if the project has `.agents`, resources are saved there; otherwise in `.tutti`.
 - **Cleaner #file and #dir:** they no longer list `.tutti` or `.agents`.
 - **Suggestion list:** it is bigger and the selected row always stays visible while navigating.
 - **Sessions column:** new look, with Settings pinned at the very bottom and the "Resources" section renamed.

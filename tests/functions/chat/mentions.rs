@@ -24,7 +24,7 @@ fn each_mention_adds_where_to_read_it() {
 #[test]
 fn what_does_not_exist_stays_as_written() {
     let dir = project("missing");
-    for text in ["#spec:nada", "# titulo", "#doc:../../etc/passwd", "#otro:x"] {
+    for text in ["# titulo", "#doc:../../etc/passwd", "#otro:x"] {
         assert_eq!(expand(&dir, text), text);
     }
     let _ = std::fs::remove_dir_all(dir);
@@ -94,4 +94,49 @@ fn agent_config_folders_are_recognised() {
     assert!(is_agent_config(".agents/skills"));
     assert!(!is_agent_config("src/.tutti"));
     assert!(!is_agent_config(".tuttifoo"));
+}
+
+#[test]
+fn a_missing_steering_is_created_once_when_the_message_is_expanded() {
+    let dir = project("expand-create");
+    let text = "crea #steering:estilo-nuevo con eso";
+    let first = expand(&dir, text);
+    assert!(dir.join(".tutti/steering/estilo-nuevo.md").is_file());
+    assert!(first.contains("Acaba de crearse vacío"));
+    // La segunda vez ya existe: se describe sin crear nada más.
+    assert!(!expand(&dir, text).contains("Acaba de crearse"));
+    // Un nombre que no sería el de un archivo válido no crea nada.
+    expand(&dir, "#steering:Mal Nombre");
+    assert_eq!(
+        std::fs::read_dir(dir.join(".tutti/steering"))
+            .unwrap()
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn steering_is_listed_and_mentioned_without_extension() {
+    let dir = project("steering-stem");
+    std::fs::create_dir_all(dir.join(".tutti/steering")).unwrap();
+    std::fs::write(dir.join(".tutti/steering/estilo.md"), "uso tabs").unwrap();
+    let names: Vec<String> = items(&dir, Group::Steering)
+        .into_iter()
+        .map(|i| i.name)
+        .collect();
+    assert_eq!(names, ["estilo"]);
+    assert!(expand(&dir, "#steering:estilo").contains(".tutti/steering/estilo.md"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn missing_specs_and_docs_are_created_once_when_the_message_is_expanded() {
+    let dir = project("expand-create-all");
+    let out = expand(&dir, "haz #spec:pagos y lee #doc:how-to/cli");
+    assert!(dir.join(".tutti/specs/pagos/tasks.md").is_file());
+    assert!(dir.join(".tutti/docs/how-to/cli.md").is_file());
+    assert_eq!(out.matches("Acaba de crearse vacío").count(), 2);
+    let again = expand(&dir, "haz #spec:pagos y lee #doc:how-to/cli");
+    assert!(!again.contains("Acaba de crearse"));
+    let _ = std::fs::remove_dir_all(dir);
 }

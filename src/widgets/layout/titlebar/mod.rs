@@ -44,7 +44,6 @@ pub struct State<'a> {
     pub text_file: bool,
     pub unsaved: bool,
     pub terminals: bool,
-    pub agent_mode: bool,
     /// Hay proyectos a los que volver atrás o adelante.
     pub back: bool,
     pub forward: bool,
@@ -171,12 +170,7 @@ fn left(ui: &mut egui::Ui, ctx: &egui::Context, bar: Rect, state: &State) -> Opt
     menu::dropdown(&mut row, t("title.file.file"), 260.0, |ui| {
         file_menu(ui, ctx, state, &mut action);
     });
-    // Donde estaba «Terminal»: el cambio de modo y, debajo, lo de las terminales.
-    menu::dropdown(&mut row, t("title.mode"), 240.0, |ui| {
-        if menu::checked_item(ui, t("ed.fullWidth.t"), "", state.agent_mode).clicked() {
-            action = Some(Action::AgentMode);
-        }
-        menu::separator(ui);
+    menu::dropdown(&mut row, t("title.terminal"), 240.0, |ui| {
         if menu::item(ui, t("title.newTerminal"), None, true).clicked() {
             action = Some(Action::NewTerminal);
         }
