@@ -307,6 +307,16 @@ pub fn create_doc(project: &Path, category: &str, name: &str) -> Result<PathBuf,
     Ok(file)
 }
 
+/// Un steering vacío en `.tutti/steering/`.
+pub fn create_steering(project: &Path, name: &str) -> Result<PathBuf, String> {
+    if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
+        return Err(t("tt.badName").to_owned());
+    }
+    let file = ensure_dir(project, "steering")?.join(format!("{name}.md"));
+    new_file(&file, "")?;
+    Ok(file)
+}
+
 fn new_file(file: &Path, content: &str) -> Result<(), String> {
     if file.exists() {
         return Err(t("tt.exists").to_owned());

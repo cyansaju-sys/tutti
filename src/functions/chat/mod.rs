@@ -5,6 +5,7 @@ pub(crate) mod client;
 pub mod conversation;
 pub mod images;
 pub mod mentions;
+pub mod recall;
 pub mod times;
 
 use std::collections::HashMap;
@@ -709,7 +710,7 @@ impl Chat {
         self.conversation = Conversation::new(self.conversation.agent);
     }
 
-    /// Retoma una sesión guardada de Claude o Codex: se ve y los mensajes siguientes la continúan.
+    /// Retoma una sesión guardada de Claude, Codex u OpenCode: se ve y los mensajes siguientes la continúan.
     /// `file` es donde está guardada.
     pub fn resume(&mut self, agent: Agent, session: &str, file: &Path) {
         let open = self

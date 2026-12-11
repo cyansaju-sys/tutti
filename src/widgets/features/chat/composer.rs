@@ -12,7 +12,8 @@ use eframe::egui::{
 use super::{ChatPanel, Event, View, message, picker, spent};
 use crate::functions::chat::images;
 use crate::functions::chat::mentions::{self, Group, HASH, Item, SLASH};
-use crate::functions::chat::{Agent, Chat, MODES, Mode, aside_question};
+use crate::functions::chat::recall;
+use crate::functions::chat::{Agent, Chat, MODES, Mode, Role, aside_question};
 use crate::functions::system::voice::{self, Event as Dictated};
 use crate::i18n::{t, tv};
 use crate::ui::theme::{ACCENT, ACCENT_BG, BG, DANGER, LINE, MUTED, PANEL, TEXT, overlay};
@@ -43,6 +44,8 @@ struct Row {
     detail: String,
     /// El texto de la caja si se elige.
     result: String,
+    /// Si elegirla crea antes lo que nombra: el grupo y el nombre.
+    create: Option<(Group, String)>,
 }
 
 /// Lo que se está escribiendo para elegir de una lista.
@@ -80,28 +83,49 @@ fn query(input: &str) -> Option<(&str, Query<'_>)> {
 }
 
 /// Las filas de un grupo que contienen `filter`; elegir una deja su mención (o la ruta, con «@»).
-fn group_rows(items: &[Item], filter: &str, prefix: &str) -> Vec<Row> {
-    let filter = filter.to_lowercase();
-    items
+fn group_rows(group: Group, items: &[Item], filter: &str, prefix: &str) -> Vec<Row> {
+    let lower = filter.to_lowercase();
+    let mut rows: Vec<Row> = items
         .iter()
-        .filter(|i| i.name.to_lowercase().contains(&filter))
+        .filter(|i| i.name.to_lowercase().contains(&lower))
         .take(SHOWN)
         .map(|i| Row {
             label: i.name.clone(),
             detail: i.detail.clone(),
             result: format!("{prefix}{} ", i.name),
+            create: None,
         })
-        .collect()
+        .collect();
+    if mentions::can_create(group) && !prefix.ends_with('@') {
+        let name = mentions::new_name(group, filter);
+        if !name.is_empty() && !items.iter().any(|i| i.name == name) {
+            rows.push(Row {
+                label: tv("chat.createNew", &[("name", &name)]),
+                detail: t(group.label()).to_owned(),
+                result: format!("{prefix}{name} "),
+                create: Some((group, name)),
+            });
+        } else if filter.is_empty() && items.is_empty() {
+            // Sin nada que elegir: avisa de que escribir un nombre lo crea.
+            rows.push(Row {
+                label: t("chat.createHint").to_owned(),
+                detail: t(group.label()).to_owned(),
+                result: prefix.to_owned(),
+                create: None,
+            });
+        }
+    }
+    rows
 }
 
-/// Los grupos que tienen algo: lo que no existe en el proyecto no se lista (aunque escribirlo a mano
-/// sigue abriendo su grupo).
+/// Los grupos que se listan: con «#» salen todos; con «/» solo los que tienen algo en el proyecto
+/// (aunque escribirlo a mano sigue abriendo su grupo).
 fn available(project: &Path, list: &mut List, trigger: char, all: &[Group]) -> Vec<Group> {
     if list.groups.as_ref().is_none_or(|(t, _)| *t != trigger) {
         let found = all
             .iter()
             .copied()
-            .filter(|&g| !mentions::items(project, g).is_empty())
+            .filter(|&g| trigger == '#' || !mentions::items(project, g).is_empty())
             .collect();
         list.groups = Some((trigger, found));
     }
@@ -120,6 +144,7 @@ fn openers(groups: &[Group], filter: &str, before: &str, trigger: char) -> Vec<R
             label: format!("{trigger}{}", g.id()),
             detail: t(g.label()).to_owned(),
             result: format!("{before}{trigger}{}:", g.id()),
+            create: None,
         })
         .collect()
 }
@@ -316,6 +341,7 @@ impl ChatPanel {
                             label: format!("/{} {}", c.name, c.hint),
                             detail: c.description.clone(),
                             result: format!("/{} ", c.name),
+                            create: None,
                         }),
                 );
                 (t("chat.commandsTitle"), rows)
@@ -325,16 +351,22 @@ impl ChatPanel {
                 ("#", openers(&groups, word, before, '#'))
             }
             Query::Group(group, filter) => {
+                let at = input[before.len()..].starts_with('@');
                 if list.items.as_ref().is_none_or(|(g, _)| *g != group) {
-                    list.items = Some((group, mentions::items(project, group)));
+                    let mut items = mentions::items(project, group);
+                    // «@» sí las ofrece; «#file» y «#dir» no.
+                    if !at && matches!(group, Group::File | Group::Dir) {
+                        items.retain(|i| !mentions::is_agent_config(&i.name));
+                    }
+                    list.items = Some((group, items));
                 }
                 let items = list.items.as_ref().map_or(&[][..], |(_, i)| i);
-                let prefix = if input[before.len()..].starts_with('@') {
+                let prefix = if at {
                     format!("{before}@")
                 } else {
                     format!("{before}#{}:", group.kind())
                 };
-                (t(group.label()), group_rows(items, filter, &prefix))
+                (t(group.label()), group_rows(group, items, filter, &prefix))
             }
         })
     }
@@ -368,6 +400,18 @@ impl ChatPanel {
             .flatten();
         let rows = listed.as_ref().map_or(0, |(_, rows)| rows.len());
 
+        view.recall.typed(&view.input);
+        // ↑ y ↓ recorren lo enviado antes, pero solo desde la primera y la última línea: en medio
+        // de un texto largo siguen moviendo el cursor.
+        let (on_first, on_last) = egui::TextEdit::load_state(ui.ctx(), id)
+            .and_then(|state| state.cursor.char_range())
+            .map_or((true, true), |range| {
+                let at = range.primary.index.0;
+                let before = view.input.chars().take(at).any(|c| c == '\n');
+                let after = view.input.chars().skip(at).any(|c| c == '\n');
+                (!before, !after)
+            });
+        let mut recalled = None;
         let mut send = false;
         let mut chosen = None;
         let suggestion = (!running && view.input.is_empty() && rows == 0)
@@ -395,6 +439,25 @@ impl ChatPanel {
                         view.list.dismissed = Some(view.input.clone());
                     }
                 }
+                if rows == 0 && !popup {
+                    let sent = || {
+                        let texts = chat
+                            .conversation
+                            .messages
+                            .iter()
+                            .filter(|m| m.role == Role::User)
+                            .map(|m| m.text.as_str());
+                        recall::sent(texts)
+                    };
+                    if on_first && i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                        recalled = view.recall.older(&view.input, &sent());
+                    } else if view.recall.browsing()
+                        && on_last
+                        && i.consume_key(Modifiers::NONE, Key::ArrowDown)
+                    {
+                        recalled = view.recall.newer(&sent());
+                    }
+                }
                 if i.modifiers.is_none() && i.consume_key(Modifiers::NONE, Key::Enter) {
                     send = true;
                 }
@@ -409,6 +472,17 @@ impl ChatPanel {
                     chat.stop();
                 }
             });
+        }
+
+        if let Some(text) = recalled {
+            let end = egui::text::CCursor::new(egui::text::CharIndex(text.chars().count()));
+            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::one(end)));
+            state.store(ui.ctx(), id);
+            view.input = text;
+            // Lo que se trajo es lo «mostrado»: solo cambiarlo a mano corta el recorrido.
         }
 
         if accepted && let Some(text) = chat.conversation.suggestion.take() {
@@ -549,7 +623,18 @@ impl ChatPanel {
         if let Some((title, list)) = &listed {
             let picked = suggestions(&outer.response, title, list, view.list.selected, chat);
             chosen = chosen.or(picked);
-            if let Some(row) = chosen.and_then(|at| list.get(at)) {
+            let created = chosen
+                .and_then(|at| list.get(at))
+                .map(|row| match &row.create {
+                    Some((group, name)) => mentions::create(project, *group, name),
+                    None => Ok(()),
+                });
+            if let Some(Err(error)) = created {
+                self.events.push(Event::Error(error));
+            } else if let Some(row) = chosen.and_then(|at| list.get(at)) {
+                // Lo recién creado debe aparecer en la lista la próxima vez.
+                view.list.items = None;
+                view.list.groups = None;
                 view.input.clone_from(&row.result);
                 // El cursor, al final de lo elegido.
                 if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
@@ -682,6 +767,7 @@ impl ChatPanel {
             chat.aside_open = true;
             self.focus_aside = true;
             view.input.clear();
+            view.recall.reset();
             return;
         }
         match text {
@@ -696,6 +782,7 @@ impl ChatPanel {
             _ => chat.send(text),
         }
         view.input.clear();
+        view.recall.reset();
     }
 
     /// El «+»: subir imágenes, añadir un archivo como contexto o buscar en la web.
@@ -889,21 +976,26 @@ fn suggestions(
                 header(ui, text);
                 return;
             }
-            ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                for (at, row) in rows.iter().enumerate() {
-                    let response =
-                        two_lines(ui, None, &row.label, &row.detail, at == selected, false);
-                    if at == selected
-                        && ui
-                            .input(|i| i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowUp))
-                    {
-                        response.scroll_to_me(None);
+            // El teclado ya consumió las flechas: se nota que cambió la elegida comparándola.
+            let memory = anchor.id.with("suggestions-selected");
+            let last = ui.data(|d| d.get_temp::<usize>(memory));
+            ui.data_mut(|d| d.insert_temp(memory, selected));
+            let moved = last != Some(selected);
+            ScrollArea::vertical()
+                .min_scrolled_height(300.0)
+                .max_height(360.0)
+                .show(ui, |ui| {
+                    for (at, row) in rows.iter().enumerate() {
+                        let response =
+                            two_lines(ui, None, &row.label, &row.detail, at == selected, false);
+                        if at == selected && moved {
+                            response.scroll_to_me(None);
+                        }
+                        if response.clicked() {
+                            picked = Some(at);
+                        }
                     }
-                    if response.clicked() {
-                        picked = Some(at);
-                    }
-                }
-            });
+                });
         });
     picked
 }

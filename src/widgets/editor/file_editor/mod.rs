@@ -12,8 +12,10 @@ use eframe::egui::{
 };
 
 use crate::functions::ai::copilot::Suggestion;
+use crate::functions::editor::format;
 use crate::functions::editor::highlight::{Highlighter, Span};
 use crate::functions::editor::indent;
+use crate::functions::editor::lines::{self, Edit};
 use crate::functions::editor::problems::Problem;
 use crate::functions::git::conflicts::{self, Choice};
 use crate::functions::git::diff::{self as git_diff, Row};
@@ -40,12 +42,13 @@ const MAX_BYTES: u64 = 4 * 1024 * 1024;
 /// Icono del tipo de archivo en cada pestaña.
 const TAB_ICON: f32 = 14.0;
 const CRUMBS_HEIGHT: f32 = 22.0;
-const GUTTER: f32 = 44.0;
+/// Lo que sobra a los lados de los dígitos en la columna de números.
+const GUTTER_PAD: f32 = 6.0;
 /// Aire entre los números de línea y el código.
 const GUTTER_GAP: f32 = 22.0;
 /// Aire entre el código y el borde derecho (o el minimapa).
 const RIGHT_GAP: f32 = 16.0;
-const FONT_SIZE: f32 = 12.5;
+const FONT_SIZE: f32 = prefs::FONT_SIZE;
 /// Minimapa: ancho de la columna y tamaño de cada línea y carácter en miniatura.
 const MAP_WIDTH: f32 = 84.0;
 const MAP_LINE: f32 = 3.0;
@@ -107,6 +110,32 @@ fn char_at(text: &str, at: usize) -> usize {
     text.char_indices().take_while(|(i, _)| *i < at).count()
 }
 
+/// El último maquetado del texto: sin cambios, el scroll no vuelve a colorear ni a medir nada.
+struct TextLayout {
+    text: String,
+    scale: f32,
+    color: egui::Color32,
+    font: FontId,
+    /// El ancho al que se parte (infinito sin ajuste de línea).
+    wrap: f32,
+    galley: Arc<egui::Galley>,
+    /// Con ajuste de línea, la columna de números: uno por línea y en blanco en las filas partidas.
+    numbers: String,
+    /// La altura (dentro del texto) a la que empieza cada línea.
+    tops: Vec<f32>,
+}
+
+/// Lo que se calcula recorriendo todo el texto: solo se rehace cuando el texto (o el tema) cambia.
+struct Derived {
+    text: String,
+    color: egui::Color32,
+    lines: usize,
+    longest: f32,
+    unit: usize,
+    colors: Option<Vec<Span>>,
+    conflicts: Vec<conflicts::Conflict>,
+}
+
 /// Un archivo abierto en una pestaña.
 struct Doc {
     path: PathBuf,
@@ -131,6 +160,16 @@ struct Doc {
     row_height: f32,
     /// Colores de sintaxis, si se conoce el lenguaje.
     highlighter: Option<Highlighter>,
+    layout: Option<TextLayout>,
+    derived: Option<Derived>,
+    /// Lo que debe bajar (o subir) la vista por una Re Pág / Av Pág.
+    page: Option<f32>,
+    /// Cuándo se tocó el texto por última vez (para guardar tras una pausa).
+    touched: std::time::Instant,
+    /// El editor tenía el teclado en el fotograma anterior.
+    had_focus: bool,
+    /// Dando formato en otro hilo antes de guardar: lo que llega y el texto que se mandó.
+    formatting: Option<(std::sync::mpsc::Receiver<String>, String)>,
     /// Solo cambia en los Markdown; el resto es siempre código.
     view: View,
     /// Último fallo al guardar.
@@ -185,6 +224,12 @@ impl Doc {
             marks: Vec::new(),
             just_saved: false,
             highlighter: Highlighter::for_path(&path),
+            layout: None,
+            derived: None,
+            page: None,
+            touched: std::time::Instant::now(),
+            had_focus: false,
+            formatting: None,
             path,
             content,
             text,
@@ -219,6 +264,12 @@ impl Doc {
             marks: Vec::new(),
             just_saved: false,
             highlighter: None,
+            layout: None,
+            derived: None,
+            page: None,
+            touched: std::time::Instant::now(),
+            had_focus: false,
+            formatting: None,
             view: View::Source,
             error: None,
             complete: complete::Popup::default(),
@@ -244,10 +295,49 @@ impl Doc {
         self.title.clone().unwrap_or_else(|| self.file_name())
     }
 
+    /// Guarda; con «formatear al guardar», el formato se hace aparte y el guardado llega después.
     fn save(&mut self) {
-        if !matches!(self.content, Content::Text) {
+        if !matches!(self.content, Content::Text) || self.formatting.is_some() {
             return;
         }
+        if prefs::editor_prefs().format_on_save {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (path, text) = (self.path.clone(), self.text.clone());
+            std::thread::spawn(move || {
+                let _ = tx.send(format::format(&path, &text));
+            });
+            self.formatting = Some((rx, self.text.clone()));
+            return;
+        }
+        self.write();
+    }
+
+    /// Recoge el texto con formato, si ya está, y guarda. Devuelve si sigue esperándolo.
+    fn poll_format(&mut self, ctx: &egui::Context) {
+        let Some((rx, sent)) = &self.formatting else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(formatted) => {
+                // Si se siguió escribiendo mientras tanto, se guarda lo que hay sin pisarlo.
+                if self.text == *sent {
+                    self.text = formatted;
+                }
+                self.formatting = None;
+                self.write();
+                ctx.request_repaint();
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(30));
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.formatting = None;
+                self.write();
+            }
+        }
+    }
+
+    fn write(&mut self) {
         match std::fs::write(&self.path, &self.text) {
             Ok(()) => {
                 self.dirty = false;
@@ -776,6 +866,7 @@ impl FileEditor {
         self.ghost.visible = false;
         for doc in &mut self.docs {
             doc.caret = None;
+            doc.poll_format(ui.ctx());
         }
         self.closing_dialog(ui.ctx());
         self.reverting_dialog(ui.ctx());
@@ -1151,7 +1242,35 @@ impl FileEditor {
         send: &mut bool,
         ghost: &mut Ghost,
     ) {
-        let lines = doc.text.bytes().filter(|&b| b == b'\n').count() + 1;
+        let editor = prefs::editor_prefs();
+        let size = editor.font_size;
+        let wrap = editor.word_wrap;
+        let color = TEXT.get();
+        if doc
+            .derived
+            .as_ref()
+            .is_none_or(|d| d.color != color || d.text != doc.text)
+        {
+            let colors = doc
+                .highlighter
+                .as_mut()
+                .and_then(|h| h.spans(&doc.text))
+                .map(|spans| spans.copied().collect::<Vec<_>>());
+            doc.touched = std::time::Instant::now();
+            doc.derived = Some(Derived {
+                text: doc.text.clone(),
+                color,
+                lines: doc.text.bytes().filter(|&b| b == b'\n').count() + 1,
+                longest: doc.text.lines().map(str::len).max().unwrap_or(0) as f32,
+                unit: indent_unit(&doc.text),
+                colors,
+                conflicts: conflicts::find(&doc.text),
+            });
+        }
+        let (lines, longest) = doc
+            .derived
+            .as_ref()
+            .map_or((1, 0.0), |d| (d.lines, d.longest));
         if lines != doc.numbered_lines {
             doc.numbers = (1..=lines)
                 .map(|n| n.to_string())
@@ -1159,9 +1278,16 @@ impl FileEditor {
                 .join("\n");
             doc.numbered_lines = lines;
         }
-        let longest = doc.text.lines().map(str::len).max().unwrap_or(0) as f32;
-        let font = FontId::new(FONT_SIZE, theme::editor_family(ui.ctx()));
-        let viewport_rows = (ui.available_height() / (FONT_SIZE * 1.2)).ceil() as usize;
+        // Guardado automático tras una pausa al escribir.
+        if !read_only && doc.dirty && editor.auto_save == prefs::AutoSave::AfterDelay {
+            let pause = std::time::Duration::from_secs(1);
+            match pause.checked_sub(doc.touched.elapsed()) {
+                Some(left) => ui.ctx().request_repaint_after(left),
+                None => doc.save(),
+            }
+        }
+        let font = FontId::new(size, theme::editor_family(ui.ctx()));
+        let viewport_rows = (ui.available_height() / (size * 1.2)).ceil() as usize;
         let salt = doc.path.clone();
 
         let area = ui.available_rect_before_wrap();
@@ -1182,22 +1308,73 @@ impl FileEditor {
         let json = matches!(language(&doc.path), "JSON");
         let code_area = text_area.with_max_x(text_area.right() - RIGHT_GAP);
         let mut text_ui = ui.new_child(egui::UiBuilder::new().max_rect(code_area));
-        let mut row_height = FONT_SIZE * 1.2;
+        let mut row_height = size * 1.2;
         let output = scroll.show(&mut text_ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                ui.allocate_ui_with_layout(vec2(GUTTER, 0.0), Layout::top_down(Align::Max), |ui| {
-                    ui.set_width(GUTTER);
-                    ui.label(line_numbers(&doc.numbers, &doc.marks, font.clone()));
-                });
-                ui.add_space(GUTTER_GAP);
-                let width = ui.available_width().max(longest * 7.8 + 48.0);
+                if editor.line_numbers {
+                    // Con ajuste de línea, una fila partida deja su número en blanco.
+                    let numbers = match &doc.layout {
+                        Some(l) if wrap && l.wrap.is_finite() => &l.numbers,
+                        _ => &doc.numbers,
+                    };
+                    // Tan ancha como el número más largo: sin hueco vacío a la izquierda.
+                    let digits = lines.to_string().len().max(2) as f32;
+                    let gutter = digits * size * 0.62 + GUTTER_PAD;
+                    ui.allocate_ui_with_layout(
+                        vec2(gutter, 0.0),
+                        Layout::top_down(Align::Max),
+                        |ui| {
+                            ui.set_width(gutter);
+                            ui.label(line_numbers(numbers, &doc.marks, font.clone()));
+                        },
+                    );
+                    ui.add_space(GUTTER_GAP);
+                } else {
+                    ui.add_space(12.0);
+                }
+                let width = if wrap {
+                    ui.available_width()
+                } else {
+                    ui.available_width().max(longest * size * 0.63 + 48.0)
+                };
                 let highlighter = &mut doc.highlighter;
+                let cache = &mut doc.layout;
+                // Cada número de la columna queda en la fila donde empieza su línea.
                 let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, wrap_width: f32| {
-                    let mut job = code::job(highlighter.as_mut(), text.as_str(), font.clone());
-                    job.wrap.max_width = wrap_width;
-                    ui.fonts_mut(|f| f.layout_job(job))
+                    let text = text.as_str();
+                    let scale = ui.ctx().pixels_per_point();
+                    let color = TEXT.get();
+                    let wrap_at = if wrap {
+                        wrap_width.max(40.0).floor()
+                    } else {
+                        f32::INFINITY
+                    };
+                    if let Some(last) = cache.as_ref().filter(|l| {
+                        l.scale == scale
+                            && l.color == color
+                            && l.font == font
+                            && l.wrap == wrap_at
+                            && l.text == text
+                    }) {
+                        return last.galley.clone();
+                    }
+                    let mut job = code::job(highlighter.as_mut(), text, font.clone());
+                    job.wrap.max_width = wrap_at;
+                    let galley = ui.fonts_mut(|f| f.layout_job(job));
+                    let (numbers, tops) = row_numbers(&galley);
+                    *cache = Some(TextLayout {
+                        text: text.to_owned(),
+                        scale,
+                        color,
+                        font: font.clone(),
+                        wrap: wrap_at,
+                        galley: galley.clone(),
+                        numbers,
+                        tops,
+                    });
+                    galley
                 };
                 let id = ui.make_persistent_id(("file-text", &salt));
                 let at = (doc.selection.0 == doc.selection.1)
@@ -1213,7 +1390,9 @@ impl FileEditor {
                     doc.error = None;
                 } else if doc.complete.before(ui, id, &mut doc.text)
                     // Después de la lista: abierta, Enter acepta la opción.
+                    || line_keys(ui, id, &doc.path, &mut doc.text)
                     || auto_indent(ui, id, &doc.path, &mut doc.text)
+                    || bracket_pairs(ui, id, &mut doc.text)
                 {
                     doc.dirty = true;
                     doc.error = None;
@@ -1240,6 +1419,38 @@ impl FileEditor {
                     .desired_rows(viewport_rows.max(lines));
                 let output = edit.show(ui);
                 let response = &output.response;
+                if response.has_focus()
+                    && let Some(range) = output.cursor_range
+                {
+                    // Re Pág / Av Pág: egui no las trae. Mueven el cursor una pantalla y la vista con él.
+                    let (down, up, shift) = ui.input_mut(|i| {
+                        let shift = i.modifiers.shift;
+                        let down = i.consume_key(Modifiers::SHIFT, Key::PageDown)
+                            || i.consume_key(Modifiers::NONE, Key::PageDown);
+                        let up = i.consume_key(Modifiers::SHIFT, Key::PageUp)
+                            || i.consume_key(Modifiers::NONE, Key::PageUp);
+                        (down, up, shift)
+                    });
+                    if down || up {
+                        let page = (text_area.height() - row_height).max(row_height);
+                        let from = output.galley.pos_from_cursor(range.primary);
+                        let sign = if down { 1.0 } else { -1.0 };
+                        let target = vec2(from.center().x, from.center().y + sign * page);
+                        let to = output.galley.cursor_from_pos(target);
+                        let moved = output.galley.pos_from_cursor(to).center().y - from.center().y;
+                        let range = if shift {
+                            CCursorRange::two(range.secondary, to)
+                        } else {
+                            CCursorRange::one(to)
+                        };
+                        let mut state = output.state.clone();
+                        state.cursor.set_char_range(Some(range));
+                        state.store(ui.ctx(), response.id);
+                        // La vista se mueve a la vez que el cursor: sin animación que lo persiga.
+                        *doc.page.get_or_insert(0.0) += moved;
+                        ui.ctx().request_repaint();
+                    }
+                }
                 response.context_menu(|ui| {
                     if menu::item(ui, t("ed.sendSelection"), Some("Ctrl+L"), true).clicked() {
                         *send = true;
@@ -1318,8 +1529,19 @@ impl FileEditor {
                     );
                     ui.ctx().request_repaint();
                 }
-                row_height = response.rect.height() / viewport_rows.max(lines) as f32;
+                row_height = output
+                    .galley
+                    .rows
+                    .first()
+                    .map_or(size * 1.2, |row| row.rect().height());
                 doc.row_height = row_height;
+                if editor.auto_save == prefs::AutoSave::OnFocusChange && !read_only {
+                    let window = ui.input(|i| i.viewport().focused.unwrap_or(true));
+                    if doc.dirty && ((doc.had_focus && !focused) || !window) {
+                        doc.save();
+                    }
+                }
+                doc.had_focus = focused;
                 decorate(
                     ui,
                     doc,
@@ -1338,6 +1560,14 @@ impl FileEditor {
                 }
             });
         });
+
+        if let Some(moved) = doc.page.take() {
+            let offset = output.state.clamped_offset().y;
+            // Sin pasarse del final: pedir más de lo que hay hace que la vista rebote al recortarse.
+            let last = (output.content_size.y - output.inner_rect.height()).max(0.0);
+            doc.scroll_to = Some((offset + moved).clamp(0.0, last));
+            ui.ctx().request_repaint();
+        }
 
         if let Some(open) = find {
             let (a, b) = doc.selection;
@@ -1376,12 +1606,7 @@ impl FileEditor {
         if map_width > 0.0 {
             let top = (output.state.clamped_offset().y - 4.0).max(0.0) / row_height;
             let visible = output.inner_rect.height() / row_height;
-            let colors = doc
-                .highlighter
-                .as_mut()
-                .and_then(|h| h.spans(&doc.text))
-                .map(|spans| spans.copied().collect::<Vec<_>>());
-            let colors = colors.as_deref();
+            let colors = doc.derived.as_ref().and_then(|d| d.colors.as_deref());
             if let Some(line) = minimap(ui, map_area, &doc.text, colors, lines, top, visible) {
                 doc.scroll_to = Some(line * row_height);
                 ui.ctx().request_repaint();
@@ -1537,10 +1762,160 @@ fn minimap(
     Some(target.clamp(0.0, max_top))
 }
 
+/// Un nivel de sangría del archivo: tabulador o los espacios que use.
+fn indent_string(text: &str) -> String {
+    if text.lines().any(|l| l.starts_with('\t')) {
+        "\t".to_owned()
+    } else {
+        " ".repeat(indent_unit(text))
+    }
+}
+
+/// Aplica un cambio de `lines` al texto y deja la selección donde dice.
+fn apply_edit(
+    ui: &Ui,
+    id: egui::Id,
+    mut state: egui::text_edit::TextEditState,
+    text: &mut String,
+    edit: Edit,
+) {
+    text.replace_range(edit.range, &edit.insert);
+    let at = |byte: usize| CCursor::new(CharIndex(text[..byte].chars().count()));
+    let range = CCursorRange::two(at(edit.select.start), at(edit.select.end));
+    state.cursor.set_char_range(Some(range));
+    state.store(ui.ctx(), id);
+}
+
+enum LineKey {
+    Indent(bool),
+    Move(bool),
+    Copy(bool),
+    Delete,
+    Open(bool),
+    Comment,
+}
+
+/// Teclas por líneas, como en la app anterior: Tab y Mayús+Tab sangran; Alt+↑/↓ mueve y
+/// Mayús+Alt+↑/↓ copia; Ctrl+Mayús+K borra; Ctrl+Intro (con Mayús, encima) abre línea; Ctrl+/
+/// comenta; Ctrl+] y Ctrl+[ sangran. Devuelve si cambió el texto.
+fn line_keys(ui: &Ui, id: egui::Id, path: &Path, text: &mut String) -> bool {
+    if !ui.memory(|m| m.has_focus(id)) {
+        return false;
+    }
+    let ctrl = Modifiers::COMMAND;
+    let key = ui.input_mut(|i| {
+        let mut hit = |modifiers, key| i.consume_key(modifiers, key);
+        Some(
+            if hit(Modifiers::SHIFT, Key::Tab) || hit(ctrl, Key::OpenBracket) {
+                LineKey::Indent(false)
+            } else if hit(Modifiers::NONE, Key::Tab) || hit(ctrl, Key::CloseBracket) {
+                LineKey::Indent(true)
+            } else if hit(Modifiers::ALT | Modifiers::SHIFT, Key::ArrowUp) {
+                LineKey::Copy(true)
+            } else if hit(Modifiers::ALT | Modifiers::SHIFT, Key::ArrowDown) {
+                LineKey::Copy(false)
+            } else if hit(Modifiers::ALT, Key::ArrowUp) {
+                LineKey::Move(true)
+            } else if hit(Modifiers::ALT, Key::ArrowDown) {
+                LineKey::Move(false)
+            } else if hit(ctrl | Modifiers::SHIFT, Key::K) {
+                LineKey::Delete
+            } else if hit(ctrl | Modifiers::SHIFT, Key::Enter) {
+                LineKey::Open(false)
+            } else if hit(ctrl, Key::Enter) {
+                LineKey::Open(true)
+            } else if hit(ctrl, Key::Slash) {
+                LineKey::Comment
+            } else {
+                return None;
+            },
+        )
+    });
+    let Some(key) = key else {
+        return false;
+    };
+    let Some(state) = TextEdit::load_state(ui.ctx(), id) else {
+        return false;
+    };
+    let Some(range) = state.cursor.char_range() else {
+        return false;
+    };
+    let [a, b] = range.sorted_cursors();
+    let sel = byte_at(text, a.index.0)..byte_at(text, b.index.0);
+    let edit = match key {
+        LineKey::Indent(more) => lines::indent(text, &sel, &indent_string(text), more),
+        LineKey::Move(up) => lines::move_lines(text, &sel, up),
+        LineKey::Copy(up) => lines::copy_lines(text, &sel, up),
+        LineKey::Delete => lines::delete_lines(text, &sel),
+        LineKey::Open(below) => Some(lines::open_line(text, &sel, below)),
+        LineKey::Comment => path
+            .extension()
+            .and_then(|e| e.to_str())
+            .and_then(lines::comment_prefix)
+            .and_then(|prefix| lines::toggle_comment(text, &sel, prefix)),
+    };
+    let Some(edit) = edit else {
+        return false;
+    };
+    apply_edit(ui, id, state, text, edit);
+    true
+}
+
+/// Cierra paréntesis, corchetes, llaves y comillas al teclearlos, salta el cierre que ya está,
+/// envuelve la selección y, con Retroceso entre un par vacío, borra los dos.
+fn bracket_pairs(ui: &Ui, id: egui::Id, text: &mut String) -> bool {
+    if !ui.memory(|m| m.has_focus(id)) {
+        return false;
+    }
+    let typed = ui.input(|i| {
+        i.events.iter().find_map(|e| match e {
+            egui::Event::Text(t) if t.chars().count() == 1 => t.chars().next(),
+            _ => None,
+        })
+    });
+    let backspace =
+        typed.is_none() && ui.input(|i| i.key_pressed(Key::Backspace) && i.modifiers.is_none());
+    if typed.is_none() && !backspace {
+        return false;
+    }
+    let Some(state) = TextEdit::load_state(ui.ctx(), id) else {
+        return false;
+    };
+    let Some(range) = state.cursor.char_range() else {
+        return false;
+    };
+    let [a, b] = range.sorted_cursors();
+    let sel = byte_at(text, a.index.0)..byte_at(text, b.index.0);
+    let edit = match typed {
+        Some(c) => lines::type_pair(text, &sel, c),
+        None => lines::backspace_pair(text, &sel),
+    };
+    let Some(edit) = edit else {
+        return false;
+    };
+    // Solo si de verdad se hace el cambio se le quita la tecla al campo.
+    ui.input_mut(|i| match typed {
+        Some(_) => {
+            if let Some(at) = i
+                .events
+                .iter()
+                .position(|e| matches!(e, egui::Event::Text(t) if t.chars().count() == 1))
+            {
+                i.events.remove(at);
+            }
+        }
+        None => {
+            i.consume_key(Modifiers::NONE, Key::Backspace);
+        }
+    });
+    apply_edit(ui, id, state, text, edit);
+    true
+}
+
 /// Enter con la sangría de la línea. Devuelve si cambió el texto; sin sangría que poner, la tecla
 /// se deja para el campo.
 fn auto_indent(ui: &Ui, id: egui::Id, path: &Path, text: &mut String) -> bool {
-    if !ui.memory(|m| m.has_focus(id)) {
+    if !ui.memory(|m| m.has_focus(id)) || !ui.input(|i| i.key_pressed(Key::Enter)) {
         return false;
     }
     let Some(mut state) = TextEdit::load_state(ui.ctx(), id) else {
@@ -1550,11 +1925,7 @@ fn auto_indent(ui: &Ui, id: egui::Id, path: &Path, text: &mut String) -> bool {
         return false;
     };
     let [a, b] = range.sorted_cursors();
-    let unit = if text.lines().any(|l| l.starts_with('\t')) {
-        "\t".to_owned()
-    } else {
-        " ".repeat(indent_unit(text))
-    };
+    let unit = indent_string(text);
     let colon = matches!(
         path.extension().and_then(|e| e.to_str()),
         Some("py" | "yaml" | "yml")
@@ -1604,12 +1975,11 @@ fn indent_levels(line: impl Iterator<Item = char>, unit: usize) -> Vec<(usize, u
 /// Traza una guía al inicio de cada nivel de sangría de las líneas a la vista, un color por nivel.
 fn indent_rainbow(
     painter: &egui::Painter,
-    text: &str,
+    unit: usize,
     galley: &egui::Galley,
     galley_pos: egui::Pos2,
     clip: Rect,
 ) {
-    let unit = indent_unit(text);
     for row in &galley.rows {
         let area = row.rect().translate(galley_pos.to_vec2());
         if area.bottom() < clip.top() {
@@ -1632,6 +2002,31 @@ fn indent_rainbow(
     }
 }
 
+/// El signo junto al cursor y su pareja, con fondo.
+fn bracket_pair(
+    painter: &egui::Painter,
+    text: &str,
+    galley: &egui::Galley,
+    galley_pos: egui::Pos2,
+    cursor: egui::text::CCursor,
+) {
+    let at = byte_at(text, cursor.index.0);
+    let Some((a, b)) = lines::matching_bracket(text, at) else {
+        return;
+    };
+    for byte in [a, b] {
+        let from = char_at(text, byte);
+        let start = galley.pos_from_cursor(CCursor::new(CharIndex(from)));
+        let end = galley.pos_from_cursor(CCursor::new(CharIndex(from + 1)));
+        let area = Rect::from_min_max(
+            start.left_top(),
+            pos2(end.left().max(start.left() + 1.0), start.bottom()),
+        )
+        .translate(galley_pos.to_vec2());
+        painter.rect_filled(area, 2.0, ACCENT.get().gamma_multiply(0.25));
+    }
+}
+
 /// Marcas de git junto a los números, quién cambió la línea del cursor y el fondo de los conflictos.
 fn decorate(
     ui: &Ui,
@@ -1643,10 +2038,23 @@ fn decorate(
     cursor: Option<egui::text::CCursor>,
 ) {
     let painter = ui.painter();
-    let top = |line: usize| rect.top() + line as f32 * row_height;
+    // La altura de cada línea sale del texto maquetado: con ajuste de línea no es línea × fila.
+    let tops = doc.layout.as_ref().map_or(&[][..], |l| &l.tops);
+    let end = galley_pos.y + galley.size().y;
+    let top = |line: usize| tops.get(line).map_or(end, |y| galley_pos.y + y);
     let clip = ui.clip_rect();
     let visible = |y: f32| y + row_height >= clip.top() && y <= clip.bottom();
-    indent_rainbow(painter, &doc.text, galley, galley_pos, clip);
+    let derived = doc.derived.as_ref();
+    indent_rainbow(
+        painter,
+        derived.map_or(4, |d| d.unit),
+        galley,
+        galley_pos,
+        clip,
+    );
+    if let Some(cursor) = cursor {
+        bracket_pair(painter, &doc.text, galley, galley_pos, cursor);
+    }
     // La línea del cursor, recuadrada de lado a lado.
     if let Some(cursor) = cursor
         && let Some(row) = galley.rows.get(galley.layout_from_cursor(cursor).row)
@@ -1663,7 +2071,7 @@ fn decorate(
             StrokeKind::Inside,
         );
     }
-    for c in conflicts::find(&doc.text) {
+    for c in derived.map_or(&[][..], |d| &d.conflicts) {
         for (from, to, color) in [
             (c.start, c.middle, OK.get()),
             (c.middle, c.end + 1, ACCENT.get()),
@@ -1783,6 +2191,25 @@ fn conflict_bar(ui: &mut Ui, doc: &mut Doc) {
     }
 }
 
+/// Por cada fila del texto ya maquetado: el número de su línea (en blanco si es la continuación de
+/// una fila partida) y la altura a la que empieza cada línea.
+fn row_numbers(galley: &egui::Galley) -> (String, Vec<f32>) {
+    let mut numbers = String::new();
+    let mut tops = Vec::new();
+    let mut starts = true;
+    for (i, row) in galley.rows.iter().enumerate() {
+        if i > 0 {
+            numbers.push('\n');
+        }
+        if starts {
+            tops.push(row.rect().top());
+            numbers.push_str(&tops.len().to_string());
+        }
+        starts = row.ends_with_newline;
+    }
+    (numbers, tops)
+}
+
 /// La columna de números, con las líneas con problemas resaltadas.
 fn line_numbers(numbers: &str, marks: &[(usize, bool)], font: FontId) -> LayoutJob {
     let normal = TextFormat::simple(font.clone(), MUTED.get().gamma_multiply(0.6));
@@ -1794,9 +2221,14 @@ fn line_numbers(numbers: &str, marks: &[(usize, bool)], font: FontId) -> LayoutJ
         job.append(numbers, 0.0, normal);
         return job;
     }
-    for (i, number) in numbers.split_inclusive('\n').enumerate() {
-        // Si en la línea hay un error y un aviso, manda el error.
-        let mark = marks.iter().filter(|(l, _)| *l == i + 1).map(|m| m.1).min();
+    for number in numbers.split_inclusive('\n') {
+        // Si en la línea hay un error y un aviso, manda el error. Las filas en blanco no tienen número.
+        let line = number.trim().parse::<usize>().ok();
+        let mark = marks
+            .iter()
+            .filter(|(l, _)| Some(*l) == line)
+            .map(|m| m.1)
+            .min();
         let format = match mark {
             Some(warning) => {
                 let color = if warning { WARNING.get() } else { DANGER.get() };

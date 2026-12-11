@@ -147,7 +147,7 @@ impl App {
         match event {
             welcome::Event::OpenFolder => self.title_action(ctx, Action::OpenFolder),
             welcome::Event::OpenFile => self.title_action(ctx, Action::OpenFile),
-            welcome::Event::NewTerminal => self.title_action(ctx, Action::NewTerminal),
+            welcome::Event::ChatMode => self.title_action(ctx, Action::AgentMode),
             welcome::Event::OpenProject(dir) => self.title_action(ctx, Action::OpenRecent(dir)),
             welcome::Event::OpenAgent(agent) if self.tree.root().is_some() => {
                 let cwd = self.cwd();

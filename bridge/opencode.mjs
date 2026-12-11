@@ -129,7 +129,7 @@ export const judge = (mode, action) => decide(mode, action === 'edit' ? 'edit' :
 
 const textOf = (content) => (content ?? []).map((c) => c.text ?? c.name ?? '').join('\n').slice(0, 4000)
 
-function toolOf(id, name, input = {}) {
+export function toolOf(id, name, input = {}) {
   const file = input.filePath ?? input.file_path ?? input.path
   const summary = input.command ?? file ?? input.pattern ?? input.url ?? input.query ?? input.description ?? ''
   const body = typeof input.command === 'string' ? `$ ${input.command}` : JSON.stringify(input, null, 2).slice(0, 2000)

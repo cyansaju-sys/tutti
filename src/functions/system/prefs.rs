@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::RwLock;
 
 use serde_json::Value;
 
@@ -56,11 +57,107 @@ pub fn copilot_enabled() -> bool {
         .unwrap_or(false)
 }
 
-/// El «Modo agentes»: el chat junto al editor.
-pub fn agent_mode() -> bool {
-    storage::setting("editor_full")
+/// Cuándo se guardan solos los archivos con cambios.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AutoSave {
+    Off,
+    AfterDelay,
+    OnFocusChange,
+}
+
+impl AutoSave {
+    pub fn id(self) -> &'static str {
+        match self {
+            AutoSave::Off => "off",
+            AutoSave::AfterDelay => "afterDelay",
+            AutoSave::OnFocusChange => "onFocusChange",
+        }
+    }
+
+    pub fn parse(id: &str) -> Self {
+        match id {
+            "afterDelay" => AutoSave::AfterDelay,
+            "onFocusChange" => AutoSave::OnFocusChange,
+            _ => AutoSave::Off,
+        }
+    }
+}
+
+/// Lo que cambia el editor al dibujarse: se lee en cada fotograma, así que se guarda en memoria.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct EditorPrefs {
+    pub font_size: f32,
+    pub line_numbers: bool,
+    pub word_wrap: bool,
+    pub auto_save: AutoSave,
+    pub format_on_save: bool,
+}
+
+/// El tamaño de letra con el que parte el editor y los límites que se admiten.
+pub const FONT_SIZE: f32 = 12.5;
+pub const FONT_SIZE_RANGE: std::ops::RangeInclusive<f32> = 8.0..=32.0;
+
+static EDITOR: RwLock<Option<EditorPrefs>> = RwLock::new(None);
+
+fn flag(key: &str, default: bool) -> bool {
+    storage::setting(key)
         .and_then(|v| v.as_bool())
-        .unwrap_or(false)
+        .unwrap_or(default)
+}
+
+fn load_editor() -> EditorPrefs {
+    EditorPrefs {
+        font_size: storage::setting("editor_font_size")
+            .and_then(|v| v.as_f64())
+            .map_or(FONT_SIZE, |v| v as f32)
+            .clamp(*FONT_SIZE_RANGE.start(), *FONT_SIZE_RANGE.end()),
+        line_numbers: flag("editor_line_numbers", true),
+        word_wrap: flag("editor_word_wrap", false),
+        auto_save: AutoSave::parse(&text("editor_auto_save").unwrap_or_default()),
+        format_on_save: flag("editor_format_on_save", false),
+    }
+}
+
+/// Los ajustes del editor (leídos del disco la primera vez).
+pub fn editor_prefs() -> EditorPrefs {
+    if let Ok(cache) = EDITOR.read()
+        && let Some(prefs) = *cache
+    {
+        return prefs;
+    }
+    let prefs = load_editor();
+    if let Ok(mut cache) = EDITOR.write() {
+        *cache = Some(prefs);
+    }
+    prefs
+}
+
+/// Cambia los ajustes del editor y guarda solo los que se movieron.
+pub fn set_editor_prefs(new: EditorPrefs) {
+    let old = editor_prefs();
+    if let Ok(mut cache) = EDITOR.write() {
+        *cache = Some(new);
+    }
+    if new.font_size != old.font_size {
+        set("editor_font_size", f64::from(new.font_size));
+    }
+    if new.line_numbers != old.line_numbers {
+        set("editor_line_numbers", new.line_numbers);
+    }
+    if new.word_wrap != old.word_wrap {
+        set("editor_word_wrap", new.word_wrap);
+    }
+    if new.auto_save != old.auto_save {
+        set("editor_auto_save", new.auto_save.id());
+    }
+    if new.format_on_save != old.format_on_save {
+        set("editor_format_on_save", new.format_on_save);
+    }
+}
+
+/// La pizarra compartida entre agentes (`.tutti/notes.md` y sus herramientas MCP).
+pub fn agent_notes() -> bool {
+    flag("agent_notes", false)
 }
 
 pub fn editor_font() -> Option<String> {

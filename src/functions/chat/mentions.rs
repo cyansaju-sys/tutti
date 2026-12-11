@@ -104,6 +104,54 @@ impl Group {
     }
 }
 
+/// ¿Es de las carpetas de configuración de los agentes (`.tutti`, `.agents`)? «#file» y «#dir» no
+/// las listan.
+pub fn is_agent_config(name: &str) -> bool {
+    let first = name.split('/').next().unwrap_or_default();
+    matches!(first, ".tutti" | ".agents")
+}
+
+/// ¿Se puede crear desde la lista algo de este grupo que aún no existe?
+pub fn can_create(group: Group) -> bool {
+    matches!(group, Group::Specs | Group::Docs | Group::Steering)
+}
+
+/// El nombre con el que se crearía lo escrito en la lista de `group` (vacío si no sirve).
+pub fn new_name(group: Group, text: &str) -> String {
+    match group {
+        Group::Specs => tutti::spec_name(text),
+        Group::Steering => tutti::slug(text),
+        Group::Docs => match text.split_once('/') {
+            Some((category, rest)) if tutti::DOC_CATEGORIES.contains(&category) => {
+                let rest = tutti::slug(rest);
+                if rest.is_empty() {
+                    rest
+                } else {
+                    format!("{category}/{rest}")
+                }
+            }
+            _ => match tutti::slug(text) {
+                name if name.is_empty() => name,
+                name => format!("how-to/{name}"),
+            },
+        },
+        _ => String::new(),
+    }
+}
+
+/// Crea lo que `new_name` devolvió, vacío, en la carpeta `.tutti` del proyecto.
+pub fn create(project: &Path, group: Group, name: &str) -> Result<(), String> {
+    match group {
+        Group::Specs => tutti::create_spec(project, name).map(drop),
+        Group::Steering => tutti::create_steering(project, name).map(drop),
+        Group::Docs => {
+            let (category, rest) = name.split_once('/').unwrap_or(("how-to", name));
+            tutti::create_doc(project, category, rest).map(drop)
+        }
+        _ => Err(String::new()),
+    }
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Item {
     pub name: String,

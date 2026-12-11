@@ -31,7 +31,15 @@ const UNCOMMITTED: Color32 = Color32::from_rgb(0x8b, 0x92, 0xa8);
 
 pub(super) fn color(index: usize) -> Color32 {
     let (r, g, b) = COLORS[index % COLORS.len()];
-    Color32::from_rgb(r, g, b)
+    // Los tonos pastel se pierden sobre un fondo claro: allí se oscurecen.
+    let shade = |v: u8| {
+        if crate::ui::theme::is_light() {
+            (f32::from(v) * 0.68) as u8
+        } else {
+            v
+        }
+    };
+    Color32::from_rgb(shade(r), shade(g), shade(b))
 }
 
 /// Diálogo pendiente de una operación.

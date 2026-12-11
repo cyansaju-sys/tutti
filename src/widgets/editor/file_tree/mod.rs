@@ -27,6 +27,9 @@ macro_rules! icon {
     };
 }
 
+/// Cómo se pinta el icono de un botón de la cabecera.
+type Glyph = fn(&egui::Painter, Pos2, egui::Color32);
+
 const ROW_HEIGHT: f32 = 24.0;
 const INDENT: f32 = 12.0;
 /// Tamaño de los iconos de archivo y carpeta: el del texto del título.
@@ -428,7 +431,7 @@ impl FileTree {
 
         // Botones, de derecha a izquierda.
         let mut x = rect.right() - 8.0;
-        let actions: [(Action, &str, fn(&egui::Painter, Pos2, egui::Color32)); 5] = [
+        let actions: [(Action, &str, Glyph); 5] = [
             (Action::OpenFolder, t("fs.openOther"), icon_open_folder),
             (Action::Collapse, t("fs.collapse"), icon_collapse),
             (Action::Refresh, t("fs.refresh"), icon_refresh),

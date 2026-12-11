@@ -37,3 +37,12 @@ fn without_anything_staged_every_change_is_described() {
     assert!(staged.trim().is_empty());
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn the_session_id_looks_like_a_uuid_v4() {
+    let id = new_session_id();
+    let parts: Vec<usize> = id.split('-').map(str::len).collect();
+    assert_eq!(parts, [8, 4, 4, 4, 12]);
+    assert!(id.split('-').nth(2).unwrap().starts_with('4'));
+    assert_ne!(id, new_session_id());
+}

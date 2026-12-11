@@ -48,7 +48,7 @@ impl App {
                     self.footer.notify(error, text);
                 }
                 hook_run::Event::Agent { name, prompt } => {
-                    let sent = self.panes.type_into_current(&prompt, true);
+                    let sent = self.deliver(&prompt, true);
                     let key = if sent {
                         "m.hooks.sent"
                     } else {
@@ -176,10 +176,7 @@ impl App {
                     .notify(true, t("store.openProjectFirst").to_owned());
             }
             Action::Update => self.update_clicked(ctx),
-            Action::AgentMode => {
-                self.agent_mode = !self.agent_mode;
-                crate::functions::system::prefs::set("editor_full", self.agent_mode);
-            }
+            Action::AgentMode => self.agent_mode = !self.agent_mode,
         }
     }
 

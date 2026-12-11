@@ -27,8 +27,14 @@ pub struct Popup {
     moved: bool,
 }
 
-/// El color del icono de una clave, como en la app anterior.
-const PROPERTY: Color32 = Color32::from_rgb(0x75, 0xbe, 0xff);
+/// El color del icono de una clave, como en la app anterior; en claro, más oscuro para que se lea.
+fn property() -> Color32 {
+    if crate::ui::theme::is_light() {
+        Color32::from_rgb(0x1f, 0x5f, 0xd1)
+    } else {
+        Color32::from_rgb(0x75, 0xbe, 0xff)
+    }
+}
 const ROW_HEIGHT: f32 = 23.0;
 
 /// Una opción: su icono (de clave en JSON, de texto en el resto) y la palabra.
@@ -41,7 +47,7 @@ fn row(ui: &mut Ui, option: &str, json: bool, selected: bool) -> egui::Response 
     let (icon, tint) = if json {
         (
             egui::include_image!("../../../../assets/menu/cube.svg"),
-            PROPERTY,
+            property(),
         )
     } else {
         (

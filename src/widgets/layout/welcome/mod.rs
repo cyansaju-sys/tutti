@@ -32,7 +32,7 @@ const REFRESH: Duration = Duration::from_secs(15);
 pub enum Event {
     OpenFolder,
     OpenFile,
-    NewTerminal,
+    ChatMode,
     OpenProject(PathBuf),
     OpenAgent(Agent),
     MoreAgents,
@@ -237,9 +237,9 @@ fn actions(ui: &mut Ui, project: Option<&Path>, event: &mut Option<Event>) {
         ));
     }
     tiles.push((
-        egui::include_image!("../../../../assets/menu/terminal.svg"),
-        t("title.newTerminal"),
-        Event::NewTerminal,
+        egui::include_image!("../../../../assets/menu/chat.svg"),
+        t("ed.fullWidth.t"),
+        Event::ChatMode,
     ));
 
     ui.add_space(12.0);

@@ -32,7 +32,7 @@ El instalador no está firmado: si Windows muestra el aviso de SmartScreen, puls
 
 | Comando | Qué abre |
 | --- | --- |
-| `tutti` | El último proyecto |
+| `tutti` | El último proyecto (si ya hay otra ventana abierta, una ventana sin proyecto) |
 | `tutti .` | La carpeta actual como proyecto |
 | `tutti ruta/al/archivo` | Su repositorio (o su carpeta) con ese archivo en el editor |
 | `tutti --new-window` | Una ventana sin proyecto |
@@ -43,15 +43,15 @@ El instalador no está firmado: si Windows muestra el aviso de SmartScreen, puls
 
 ## Qué incluye
 
-### Modo agentes
+### Modo chat
 
-Un chat con **Tutti Code, Claude, Codex y Copilot** junto al editor. Empieza en Tutti Code:
+Un chat con **Tutti Code, Claude, Codex y Copilot** junto al editor. Se activa en el menú «Modo» de la barra de título y la app siempre arranca en modo normal. Empieza en Tutti Code:
 
 - Permisos, preguntas y planes; elección de modelo, esfuerzo y modo.
 - `@` y `#` añaden contexto del proyecto y se ven resaltados, y `/` abre los comandos del agente.
 - `/btw` hace una pregunta al margen a Claude sin interrumpir la respuesta ni guardarla en la conversación.
 - Imágenes adjuntas o pegadas.
-- Historial de conversaciones de Claude y Codex, para retomarlas.
+- Historial de conversaciones de Claude, Codex y OpenCode, para retomarlas.
 
 **Tutti Code** funciona con [OpenCode](https://opencode.ai): hace falta tener instalada su versión 2. Con `/connect` se conecta un proveedor desde el propio chat.
 

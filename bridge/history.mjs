@@ -1,8 +1,9 @@
-// Las sesiones de Claude Code y Codex hechas en un proyecto (o en sus subcarpetas). Solo lee.
+// Las sesiones de Claude Code, Codex y OpenCode hechas en un proyecto (o en sus subcarpetas). Solo lee.
 import { readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import { codexTitles } from './codex.mjs'
+import { opencodeSessions } from './opencode-history.mjs'
 import { eachLine, recent } from './usage.mjs'
 
 const LIMIT = 100
@@ -18,7 +19,7 @@ export function inProject(cwd, project) {
 const short = (text) => text.replace(/\s+/g, ' ').trim().slice(0, 90)
 
 /** Sin lo que Tutti pone delante del primer mensaje a Codex y Copilot. */
-export const withoutPrompt = (text) => (/^(Formatos de lo que se guarda|El terminal ya está en la carpeta)/.test(text) && text.includes('\n\n---\n\n') ? text.slice(text.indexOf('\n\n---\n\n') + 7) : text)
+export const withoutPrompt = (text) => (/^(Formatos de lo que se guarda|El terminal ya está en la carpeta|Guías del proyecto \(steering\)|Otras guías)/.test(text) && text.includes('\n\n---\n\n') ? text.slice(text.indexOf('\n\n---\n\n') + 7) : text)
 
 /** El texto que escribió el usuario, no lo que mete la herramienta (empieza por «<»). */
 function typed(content) {
@@ -116,6 +117,6 @@ export async function history({ project: given, codex: executable } = {}) {
   if (!given) return []
   // Sin la barra final: de la ruta sale el nombre de la carpeta de Claude.
   const project = resolve(given)
-  const found = (await Promise.all([claude(project), codex(project, executable)])).flat()
+  const found = (await Promise.all([claude(project), codex(project, executable), opencodeSessions((cwd) => inProject(cwd, project), short)])).flat()
   return found.sort((a, b) => b.end - a.end).slice(0, LIMIT)
 }

@@ -2,8 +2,10 @@
 
 pub mod complete;
 pub mod files;
+pub mod format;
 pub mod highlight;
 pub mod indent;
+pub mod lines;
 pub mod lsp;
 pub mod markdown;
 pub mod problems;

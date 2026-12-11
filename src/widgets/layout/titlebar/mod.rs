@@ -153,7 +153,7 @@ fn arrows(ui: &mut egui::Ui, right: f32, bar: Rect, state: &State) -> Option<Act
     action
 }
 
-/// Logo + menús «Archivo» y «Terminal».
+/// Menús «Archivo» y «Modo» (modo chat y terminales).
 fn left(ui: &mut egui::Ui, ctx: &egui::Context, bar: Rect, state: &State) -> Option<Action> {
     let mut action = None;
     let area = Rect::from_min_max(
@@ -168,21 +168,15 @@ fn left(ui: &mut egui::Ui, ctx: &egui::Context, bar: Rect, state: &State) -> Opt
     row.spacing_mut().item_spacing.x = 1.0;
     row.spacing_mut().button_padding = vec2(6.0, 2.0);
 
-    let color = if state.agent_mode {
-        theme::ACCENT.get()
-    } else {
-        MUTED.get()
-    };
-    let mode = egui::RichText::new(t("ed.fullWidth.t"))
-        .size(12.0)
-        .color(color);
-    if row.selectable_label(state.agent_mode, mode).clicked() {
-        action = Some(Action::AgentMode);
-    }
     menu::dropdown(&mut row, t("title.file.file"), 260.0, |ui| {
         file_menu(ui, ctx, state, &mut action);
     });
-    menu::dropdown(&mut row, t("title.terminal"), 220.0, |ui| {
+    // Donde estaba «Terminal»: el cambio de modo y, debajo, lo de las terminales.
+    menu::dropdown(&mut row, t("title.mode"), 240.0, |ui| {
+        if menu::checked_item(ui, t("ed.fullWidth.t"), "", state.agent_mode).clicked() {
+            action = Some(Action::AgentMode);
+        }
+        menu::separator(ui);
         if menu::item(ui, t("title.newTerminal"), None, true).clicked() {
             action = Some(Action::NewTerminal);
         }

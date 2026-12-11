@@ -202,6 +202,19 @@ fn visuals(ctx: &egui::Context) {
     };
     v.override_text_color = None;
     v.text_cursor.stroke = Stroke::new(1.5, ACCENT.get());
+    // Lo que egui pinta con su azul de fábrica: selección de texto, enlaces y avisos.
+    v.selection = egui::style::Selection {
+        bg_fill: palette::current().selection,
+        stroke: Stroke::new(1.0, ACCENT.get()),
+    };
+    v.hyperlink_color = ACCENT.get();
+    v.warn_fg_color = WARNING.get();
+    v.error_fg_color = DANGER.get();
+    if is_light() {
+        // Los campos y los fondos sutiles de egui son blanco puro en claro: aquí, los de la paleta.
+        v.extreme_bg_color = SURFACE.get();
+        v.faint_bg_color = overlay(8);
+    }
 
     let radius = CornerRadius::same(8);
     for w in [
