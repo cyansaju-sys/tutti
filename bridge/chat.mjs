@@ -587,6 +587,7 @@ export function codexHistory(lines) {
 }
 
 export async function chatHistory({ session, project, agent, file }) {
+  if (agent === 'opencode') return (await import('./opencode-history.mjs')).opencodeHistory(session, withoutPrompt)
   if (agent === 'codex') return codexHistory(readFileSync(file, 'utf8').split('\n'))
   const { getSessionMessages } = await import('@anthropic-ai/claude-agent-sdk')
   return historyOf(await getSessionMessages(session, { dir: project }))

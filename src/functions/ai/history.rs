@@ -1,4 +1,4 @@
-//! El historial de sesiones de Claude Code y Codex en el proyecto, que lee el puente. Los nombres
+//! El historial de sesiones de Claude Code, Codex y OpenCode en el proyecto, que lee el puente. Los nombres
 //! propios y las fijadas se guardan en `settings.json`, como en la app anterior.
 
 use std::path::{Path, PathBuf};
@@ -32,19 +32,19 @@ impl Session {
     }
 
     pub fn agent(&self) -> &'static str {
-        if self.command == "codex" {
-            "Codex"
-        } else {
-            "Claude Code"
+        match self.command.as_str() {
+            "codex" => "Codex",
+            "opencode" => "OpenCode",
+            _ => "Claude Code",
         }
     }
 
     /// Los argumentos con los que su CLI la retoma.
     pub fn resume_args(&self) -> Vec<String> {
-        let flag = if self.command == "codex" {
-            "resume"
-        } else {
-            "--resume"
+        let flag = match self.command.as_str() {
+            "codex" => "resume",
+            "opencode" => "--session",
+            _ => "--resume",
         };
         vec![flag.to_owned(), self.id.clone()]
     }
@@ -134,14 +134,40 @@ impl Marks {
     }
 }
 
-/// Manda a la papelera el registro de la sesión y, en Claude, su carpeta auxiliar.
+/// Borra la sesión: manda a la papelera su registro y, en Claude, su carpeta auxiliar. Las de OpenCode
+/// están dentro de su base de datos: se borran con su propia orden, nunca el archivo.
 pub fn delete(session: &Session) -> Result<(), String> {
+    if session.command == "opencode" {
+        return delete_opencode(session);
+    }
     files::trash(&session.file)?;
     let folder = session.file.with_extension("");
     if session.command == "claude" && folder.is_dir() {
         files::trash(&folder)?;
     }
     Ok(())
+}
+
+fn delete_opencode(session: &Session) -> Result<(), String> {
+    let program = crate::functions::system::prefs::resolve_executable("opencode")
+        .ok_or_else(|| t("m.us.noOpencode").to_owned())?;
+    let cwd = if session.cwd.is_dir() {
+        session.cwd.clone()
+    } else {
+        PathBuf::from(".")
+    };
+    let mut command = std::process::Command::new(program);
+    command
+        .args(["session", "delete", &session.id])
+        .current_dir(cwd);
+    let output = crate::functions::system::bundle::quiet(&mut command)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+    }
 }
 
 /// «ahora», «45m», «23h», «4d».

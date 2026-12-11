@@ -1,4 +1,4 @@
-//! La barrita flotante: Archivos, Cambios y terminal. Flota sobre el chat, el editor y la terminal,
+//! La barrita flotante: Archivos, Cambios, terminal y la salida al modo normal. Flota sobre el chat, el editor y la terminal,
 //! sin pasar a las barras laterales: se arrastra por el asa y se queda donde se suelte.
 
 use eframe::egui::{
@@ -18,6 +18,8 @@ pub enum Tool {
     Files,
     Changes,
     Terminal,
+    /// Salir del modo chat.
+    Normal,
 }
 
 /// Qué botones se ven marcados.
@@ -116,6 +118,10 @@ impl Toolbar {
                         let icon = egui::include_image!("../../../../assets/menu/terminal.svg");
                         if button(ui, icon, t("hub.terminal"), state.terminal) {
                             chosen = Some(Tool::Terminal);
+                        }
+                        let icon = egui::include_image!("../../../../assets/menu/code.svg");
+                        if button(ui, icon, t("hub.normalMode"), false) {
+                            chosen = Some(Tool::Normal);
                         }
                     });
             });

@@ -5,15 +5,14 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align2, FontId, Frame, ImageSource, Margin, Rect, RichText, ScrollArea, Sense, Ui, pos2,
-    vec2,
+    self, Align2, FontId, Frame, ImageSource, Margin, Rect, ScrollArea, Sense, Ui, pos2, vec2,
 };
 
 use super::customize::{Item, PINNED};
 use super::{ChatPanel, Event};
 use crate::functions::chat::{Agent, Chat};
 use crate::i18n::t;
-use crate::ui::theme::{ACCENT, ACCENT_BG, LINE, MUTED, TEXT, overlay};
+use crate::ui::theme::{ACCENT, ACCENT_BG, MUTED, TEXT, overlay};
 use crate::widgets::features::usage;
 
 const ROW: f32 = 26.0;
@@ -31,7 +30,7 @@ pub(super) fn row(
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
     let hot = selected || response.hovered();
     if hot {
-        ui.painter().rect_filled(rect, 6.0, ACCENT_BG.get());
+        ui.painter().rect_filled(rect, 8.0, ACCENT_BG.get());
     }
     let color = if hot { TEXT.get() } else { MUTED.get() };
     let at = Rect::from_center_size(pos2(rect.left() + 15.0, rect.center().y), vec2(14.0, 14.0));
@@ -58,14 +57,76 @@ pub(super) fn row(
     response
 }
 
-fn heading(ui: &mut Ui, text: &str) {
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        ui.add_space(8.0);
-        let text = RichText::new(text).size(11.0).strong().color(MUTED.get());
-        ui.label(text);
-    });
-    ui.add_space(2.0);
+/// La cabecera de un apartado: el nombre, un número en una píldora y una línea fina hasta el borde.
+fn heading(ui: &mut Ui, text: &str, count: Option<usize>) {
+    ui.add_space(4.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+    let y = rect.center().y;
+    let title = ui.painter().text(
+        pos2(rect.left() + 8.0, y),
+        Align2::LEFT_CENTER,
+        text,
+        FontId::proportional(11.5),
+        TEXT.get().gamma_multiply(0.75),
+    );
+    let mut left = title.right() + 8.0;
+    if let Some(count) = count.filter(|&n| n > 0) {
+        let number = ui.painter().layout_no_wrap(
+            count.to_string(),
+            FontId::proportional(10.0),
+            ACCENT.get(),
+        );
+        let pill = Rect::from_min_size(
+            pos2(left, y - 8.0),
+            vec2(number.size().x.max(6.0) + 10.0, 16.0),
+        );
+        ui.painter().rect_filled(pill, 8.0, ACCENT_BG.get());
+        ui.painter().galley(
+            pos2(
+                pill.center().x - number.size().x / 2.0,
+                y - number.size().y / 2.0,
+            ),
+            number,
+            ACCENT.get(),
+        );
+        left = pill.right() + 8.0;
+    }
+    let right = rect.right() - 8.0;
+    if right > left {
+        ui.painter().hline(left..=right, y, (1.0, overlay(14)));
+    }
+}
+
+/// «Nueva sesión»: un botón ancho, redondeado y con borde de acento.
+fn new_session_button(ui: &mut Ui, label: &str) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+    let hot = response.hovered();
+    let fill = if hot { ACCENT_BG.get() } else { overlay(6) };
+    ui.painter().rect(
+        rect,
+        15.0,
+        fill,
+        egui::Stroke::new(
+            1.0,
+            ACCENT.get().gamma_multiply(if hot { 0.9 } else { 0.5 }),
+        ),
+        egui::StrokeKind::Inside,
+    );
+    let color = if hot { ACCENT.get() } else { TEXT.get() };
+    let plus = pos2(rect.left() + 18.0, rect.center().y);
+    let stroke = egui::Stroke::new(1.4, color);
+    ui.painter()
+        .line_segment([plus + vec2(-4.5, 0.0), plus + vec2(4.5, 0.0)], stroke);
+    ui.painter()
+        .line_segment([plus + vec2(0.0, -4.5), plus + vec2(0.0, 4.5)], stroke);
+    ui.painter().text(
+        pos2(rect.left() + 32.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(12.0),
+        color,
+    );
+    response.clicked()
 }
 
 /// Una conversación abierta. Devuelve (traerla delante, cerrarla).
@@ -74,7 +135,15 @@ fn open_row(ui: &mut Ui, agent: Agent, title: &str, active: bool, busy: bool) ->
     let hot = ui.rect_contains_pointer(rect);
     if active || hot {
         let fill = if active { ACCENT_BG.get() } else { overlay(10) };
-        ui.painter().rect_filled(rect, 6.0, fill);
+        ui.painter().rect_filled(rect, 8.0, fill);
+    }
+    if active {
+        // Una barra de acento en el borde: la conversación de delante se distingue de un vistazo.
+        let bar = Rect::from_center_size(
+            pos2(rect.left() + 2.0, rect.center().y),
+            vec2(3.0, ROW - 12.0),
+        );
+        ui.painter().rect_filled(bar, 2.0, ACCENT.get());
     }
     let at = Rect::from_center_size(pos2(rect.left() + 15.0, rect.center().y), vec2(12.0, 12.0));
     if busy {
@@ -136,20 +205,21 @@ impl ChatPanel {
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
                 ui.spacing_mut().item_spacing.y = 1.0;
-                let add = egui::include_image!("../../../../assets/menu/add.svg");
-                if row(ui, add, t("hub.newSession"), None, false).clicked() {
+                if new_session_button(ui, t("hub.newSession")) {
                     self.new_session(chat, chat.conversation.agent);
                 }
+                ui.add_space(2.0);
                 let open: Vec<String> = chat
                     .tabs()
                     .iter()
                     .filter_map(|t| t.conversation.session.clone())
                     .collect();
                 let clearable = self.history.clearable(&open);
-                heading(ui, t("hub.chats"));
+                let chats = Some(chat.tabs().len());
+                heading(ui, t("hub.chats"), chats);
                 // Abajo quedan los apartados: la lista ocupa lo que sobra.
                 let button = if clearable { 32.0 } else { 0.0 };
-                let below = (PINNED.len() as f32 + 2.0) * (ROW + 1.0) + 36.0 + button;
+                let below = (PINNED.len() as f32 + 2.0) * (ROW + 1.0) + 52.0 + button;
                 let height = (ui.available_height() - below).max(ROW * 3.0);
                 ScrollArea::vertical()
                     .id_salt("chat-sessions")
@@ -157,11 +227,7 @@ impl ChatPanel {
                     .auto_shrink([false, false])
                     .show(ui, |ui| self.chats(ui, chat, &mut events));
                 self.history.clear_row(ui, &open);
-                let (line, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
-                ui.painter()
-                    .hline(line.x_range(), line.center().y, (1.0, LINE.get()));
-                heading(ui, t("hub.customize"));
+                heading(ui, t("hub.customize"), None);
                 for item in PINNED {
                     let count = self.counted.as_ref().and_then(|(_, _, c)| c.get(&item));
                     if row(ui, item.icon(), item.label(), count.copied(), false).clicked() {
@@ -173,6 +239,9 @@ impl ChatPanel {
                 if row(ui, more, t("hub.seeMore"), Some(rest), false).clicked() {
                     self.events.push(Event::Customize(Item::AgentsMd));
                 }
+                // Configuración queda abajo del todo, aparte de los apartados.
+                let rest = ui.available_height() - ROW;
+                ui.add_space(rest.max(10.0));
                 settings(ui);
             });
         self.history.dialogs(ui.ctx(), &mut events);

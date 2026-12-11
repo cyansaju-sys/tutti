@@ -63,3 +63,35 @@ fn marks_the_columns_of_a_terminal_row() {
         .collect();
     assert_eq!(marked, "@año.rs");
 }
+
+#[test]
+fn missing_specs_docs_and_steering_can_be_created_from_the_list() {
+    let dir = project("create");
+    assert!(can_create(Group::Specs) && !can_create(Group::Roles));
+    assert_eq!(
+        new_name(Group::Specs, "Login con Google"),
+        "login-con-google"
+    );
+    assert_eq!(new_name(Group::Docs, "guia rapida"), "how-to/guia-rapida");
+    assert_eq!(new_name(Group::Docs, "reference/cli"), "reference/cli");
+    assert_eq!(new_name(Group::Roles, "algo"), "");
+
+    create(&dir, Group::Specs, "pagos").unwrap();
+    create(&dir, Group::Docs, "reference/cli").unwrap();
+    create(&dir, Group::Steering, "estilo").unwrap();
+    assert!(dir.join(".tutti/specs/pagos/tasks.md").is_file());
+    assert!(dir.join(".tutti/docs/reference/cli.md").is_file());
+    assert!(dir.join(".tutti/steering/estilo.md").is_file());
+    // No pisa lo que ya existe.
+    assert!(create(&dir, Group::Steering, "estilo").is_err());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn agent_config_folders_are_recognised() {
+    assert!(is_agent_config(".tutti/"));
+    assert!(is_agent_config(".tutti/specs/login"));
+    assert!(is_agent_config(".agents/skills"));
+    assert!(!is_agent_config("src/.tutti"));
+    assert!(!is_agent_config(".tuttifoo"));
+}

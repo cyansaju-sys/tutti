@@ -187,8 +187,10 @@ enum Pending {
 impl Default for App {
     fn default() -> Self {
         let mut tree = FileTree::default();
-        // Se abre el proyecto que se dejó abierto la última vez, salvo en una ventana nueva.
-        let empty = std::env::args().any(|a| a == NEW_WINDOW);
+        // Se abre el proyecto que se dejó abierto la última vez, salvo en una ventana nueva: la que
+        // pide `--new-window` o la que arranca con otra ya abierta (otro lanzador, otra terminal).
+        let empty = std::env::args().any(|a| a == NEW_WINDOW)
+            || crate::functions::system::instance::another_running();
         // `tutti <ruta>` manda sobre el último proyecto. Las pruebas reciben sus propios argumentos.
         let asked = std::env::args()
             .nth(1)
@@ -231,7 +233,8 @@ impl Default for App {
             git_changes: 0,
             problems: Vec::new(),
             lsp: Lsp::default(),
-            agent_mode: crate::functions::system::prefs::agent_mode(),
+            // Siempre se arranca en modo normal.
+            agent_mode: false,
             chat: Chat::default(),
             chat_panel: ChatPanel::default(),
             chat_toolbar: chat_view::toolbar::Toolbar::default(),
@@ -524,12 +527,17 @@ impl App {
             self.editor.reload_clean();
         }
         if let Some(ask) = self.tutti.take_ask() {
-            let cwd = self.cwd();
-            if let Err(e) = self
-                .panes
-                .open_with_task(ui.ctx(), &cwd, &ask.agent, &ask.prompt)
-            {
-                self.footer.notify(true, e);
+            if self.chatting() {
+                // En modo agente la petición va al chat, sin abrir una terminal.
+                self.deliver(&ask.prompt, true);
+            } else {
+                let cwd = self.cwd();
+                if let Err(e) = self
+                    .panes
+                    .open_with_task(ui.ctx(), &cwd, &ask.agent, &ask.prompt)
+                {
+                    self.footer.notify(true, e);
+                }
             }
         }
         for event in self.usage.take_events() {

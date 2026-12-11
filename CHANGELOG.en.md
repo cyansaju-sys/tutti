@@ -2,6 +2,48 @@
 
 Each version has its own `## Name editions (x.y.z)` section (the name is optional) with sentences written for people who use the app. Tutti shows them once, the first time it opens after updating. This file is the English version of CHANGELOG.md.
 
+## Tutti Saxofón (1.7.0)
+
+### Chat mode
+
+- **New name and menu:** "Agent mode" is now "Chat mode" and is turned on from the "Mode" menu in the title bar. Tutti always starts in normal mode.
+- **Back to normal:** the chat floating toolbar has a button, next to the terminal one, to go back to normal mode.
+- **Everything reaches the chat:** files, selection, hook prompts and Tutti `ask` requests are sent to the chat when you are in chat mode.
+- **Message history:** ↑ and ↓ in the field bring back the messages you already sent.
+- **Fuller #:** it lists every group at the start and offers "Create" for specs, docs and steering that do not exist yet.
+- **Cleaner #file and #dir:** they no longer list `.tutti` or `.agents`.
+- **Suggestion list:** it is bigger and the selected row always stays visible while navigating.
+- **Sessions column:** new look, with Settings pinned at the very bottom and the "Resources" section renamed.
+
+### Editor
+
+- **Settings now work:** font size, line numbers, word wrap, auto-save and format on save can be changed in Settings → Editor, as can agent notes.
+- **Line shortcuts:** Tab and Shift+Tab, Alt+↑/↓ to move, Shift+Alt+↑/↓ to duplicate, Ctrl+Shift+K to delete, Ctrl+Enter to open a line and Ctrl+/ to comment.
+- **Brackets and quotes:** they close on their own and the matching one is highlighted.
+- **Page Up and Page Down:** they work, and scrolling with keyboard or mouse is smoother, with no bounce at the bottom.
+- **Line numbers:** they line up with wrapped lines and take less space.
+
+### Terminals
+
+- **Scrollbar:** it can be dragged, and the wheel is finer.
+- **Full-screen apps:** the wheel is sent as mouse or arrow keys, and Shift+Page Up / Page Down browses the history.
+
+### History
+
+- **OpenCode:** OpenCode sessions, from the terminal or from Tutti, show up in the history and can be resumed and deleted.
+
+### Git
+
+- **Commit message:** Claude reuses a single session per project instead of opening a new one each time.
+
+### Windows
+
+- **Empty new window:** if another window is already open, the new one starts without a project.
+
+### Light mode
+
+- **Better contrast:** selection, links, warnings, the git graph and autocomplete colors look better with the light theme.
+
 ## Tutti Saxofón (1.6.4)
 
 ### Chat

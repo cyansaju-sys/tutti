@@ -4,6 +4,7 @@ pub mod appearance;
 pub mod bundle;
 pub mod changelog;
 pub mod cli;
+pub mod instance;
 pub mod keybindings;
 pub mod navigation;
 pub mod prefs;

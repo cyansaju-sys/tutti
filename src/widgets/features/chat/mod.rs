@@ -18,6 +18,7 @@ use eframe::egui::{self, Frame, Id, Margin, RichText, ScrollArea, Ui, vec2};
 
 use crate::functions::ai::history::Session;
 use crate::functions::ai::usage::tokens;
+use crate::functions::chat::recall::Recall;
 use crate::functions::chat::{self, Agent, Chat, Role};
 use crate::i18n::{t, tv};
 use crate::ui::dialog::{self, Kind};
@@ -56,6 +57,8 @@ pub struct Place<'a> {
 #[derive(Default)]
 struct View {
     input: String,
+    /// Por dónde va quien recorre con ↑ y ↓ lo enviado antes.
+    recall: Recall,
     /// Mensajes desplegados.
     open: HashSet<u64>,
     draft: requests::Draft,

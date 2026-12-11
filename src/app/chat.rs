@@ -147,10 +147,10 @@ impl App {
     /// Abre en un panel de agente una sesión del historial, en la carpeta donde se hizo.
     pub(super) fn resume(&mut self, ctx: &egui::Context, session: &AgentSession, title: &str) {
         if self.chatting() {
-            let agent = if session.command == "codex" {
-                Agent::Codex
-            } else {
-                Agent::Claude
+            let agent = match session.command.as_str() {
+                "codex" => Agent::Codex,
+                "opencode" => Agent::OpenCode,
+                _ => Agent::Claude,
             };
             self.chat.resume(agent, &session.id, &session.file);
             return;
@@ -172,26 +172,48 @@ impl App {
         self.panes.open(ctx, &cwd, &agent);
     }
 
+    /// El agente que recibe lo que se manda: el del chat en modo agente; si no, el de la terminal
+    /// activa.
+    fn active_agent(&self) -> Option<String> {
+        if self.chatting() {
+            Some(self.chat.conversation.agent.command().to_owned())
+        } else {
+            self.panes.current_command().map(str::to_owned)
+        }
+    }
+
+    /// Manda `text` al agente activo: al chat en modo agente, o a la terminal que esté delante. Con
+    /// `submit` lo envía; si no, solo lo deja escrito. Devuelve `false` si no hay a quién dárselo.
+    pub(super) fn deliver(&mut self, text: &str, submit: bool) -> bool {
+        if self.chatting() {
+            if submit {
+                self.chat.send(text);
+            } else {
+                self.chat_panel.insert(&self.chat, text);
+            }
+            return true;
+        }
+        self.panes.type_into_current(text, submit)
+    }
+
+    /// Como `deliver`, pero avisa en el pie si no había agente.
+    fn deliver_or_warn(&mut self, text: Option<String>) {
+        if !text.is_some_and(|text| self.deliver(&text, false)) {
+            self.footer.notify(true, t("fs.noAgent").to_owned());
+        }
+    }
+
     /// Escribe en el agente activo las referencias a esos archivos.
     pub(super) fn send_files(&mut self, paths: &[std::path::PathBuf]) {
         let root = self.cwd();
-        if self.chatting() {
-            let command = self.chat.conversation.agent.command();
+        let text = self.active_agent().map(|command| {
             let refs: Vec<String> = paths
                 .iter()
-                .map(|p| agent_ref::reference(command, &root, p))
-                .collect();
-            self.chat_panel.insert(&self.chat, &(refs.join(" ") + " "));
-            return;
-        }
-        let sent = self.panes.current_command().map(|command| {
-            let refs: Vec<String> = paths
-                .iter()
-                .map(|p| agent_ref::reference(command, &root, p))
+                .map(|p| agent_ref::reference(&command, &root, p))
                 .collect();
             refs.join(" ") + " "
         });
-        self.send_to_agent(sent);
+        self.deliver_or_warn(text);
     }
 
     /// Ctrl+L: la selección (o la línea del cursor) al agente activo.
@@ -200,24 +222,10 @@ impl App {
             return;
         };
         let root = self.cwd();
-        if self.chatting() {
-            let command = self.chat.conversation.agent.command();
-            let text = agent_ref::selection(command, &root, &path, lines, &code);
-            self.chat_panel.insert(&self.chat, &text);
-            return;
-        }
         let text = self
-            .panes
-            .current_command()
-            .map(|command| agent_ref::selection(command, &root, &path, lines, &code));
-        self.send_to_agent(text);
-    }
-
-    pub(super) fn send_to_agent(&mut self, text: Option<String>) {
-        let sent = text.is_some_and(|text| self.panes.type_into_current(&text, false));
-        if !sent {
-            self.footer.notify(true, t("fs.noAgent").to_owned());
-        }
+            .active_agent()
+            .map(|command| agent_ref::selection(&command, &root, &path, lines, &code));
+        self.deliver_or_warn(text);
     }
 
     /// El diálogo de «Abrir un agente».

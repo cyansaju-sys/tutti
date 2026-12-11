@@ -51,6 +51,8 @@ pub struct Terminal {
     edge: bool,
     /// Esquinas redondeadas del fondo cuando va sin margen.
     pub corners: CornerRadius,
+    /// Lo que sobra del último desplazamiento: menos de una línea, se suma al siguiente.
+    scroll_rest: f32,
 }
 
 impl Terminal {
@@ -143,6 +145,7 @@ impl Terminal {
             title,
             shell: name,
             selection: None,
+            scroll_rest: 0.0,
             edge: false,
             corners: CornerRadius::ZERO,
         })
@@ -336,7 +339,8 @@ impl Terminal {
             self.handle_input(ui);
         }
         if response.hovered() {
-            self.handle_scroll(ui, cell_h);
+            let at = response.hover_pos().map(cell_at);
+            self.handle_scroll(ui, cell_h, at);
         }
 
         let Ok(mut guard) = self.session.parser.lock() else {
@@ -478,7 +482,7 @@ impl Terminal {
             let origin = at(cur_row, cur_col);
             if focused {
                 // Cursor de barra de 2 px que parpadea.
-                let blink = ui.input(|i| (i.time / 0.53) as u64 % 2 == 0);
+                let blink = ui.input(|i| ((i.time / 0.53) as u64).is_multiple_of(2));
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_millis(265));
                 if blink {
@@ -497,30 +501,131 @@ impl Terminal {
         }
         if scrolled {
             painter.text(
-                outer.right_top() + vec2(-12.0, 8.0),
+                outer.right_top() + vec2(-16.0, 8.0),
                 Align2::RIGHT_TOP,
                 "↑ historial",
                 FontId::proportional(11.0),
                 MUTED.get(),
             );
         }
+        let bar = Id::unique(("term-scrollbar", self.title.as_str()));
+        if Self::scrollbar(ui, outer, screen, bar, self.size.0, response.hovered()) {
+            self.selection = None;
+        }
     }
 
-    fn handle_scroll(&mut self, ui: &Ui, cell_h: f32) {
+    /// La barra vertical del historial: se ve el tramo que se está mirando y se arrastra.
+    /// Devuelve si se movió con el ratón (y entonces la selección ya no vale).
+    fn scrollbar(
+        ui: &Ui,
+        outer: Rect,
+        screen: &mut vt100::Screen,
+        id: Id,
+        rows: u16,
+        hovered: bool,
+    ) -> bool {
+        if screen.alternate_screen() {
+            return false;
+        }
+        let offset = screen.scrollback();
+        screen.set_scrollback(usize::MAX);
+        let max = screen.scrollback();
+        screen.set_scrollback(offset);
+        if max == 0 {
+            return false;
+        }
+        let track = Rect::from_min_max(
+            pos2(outer.right() - 9.0, outer.top() + 6.0),
+            pos2(outer.right() - 3.0, outer.bottom() - 6.0),
+        );
+        let hit = Rect::from_min_max(pos2(track.left() - 5.0, track.top()), track.right_bottom());
+        let bar = ui.interact(hit, id, Sense::click_and_drag());
+        let rows = f32::from(rows);
+        let thumb_h = (track.height() * rows / (rows + max as f32)).clamp(24.0, track.height());
+        let travel = (track.height() - thumb_h).max(1.0);
+        let mut offset = offset;
+        let mut moved = false;
+        if let Some(p) = bar.interact_pointer_pos()
+            && (bar.dragged() || bar.clicked())
+        {
+            let along = ((p.y - track.top() - thumb_h / 2.0) / travel).clamp(0.0, 1.0);
+            offset = ((1.0 - along) * max as f32).round() as usize;
+            screen.set_scrollback(offset);
+            moved = true;
+            ui.ctx().request_repaint();
+        }
+        let top = track.top() + travel * (1.0 - offset as f32 / max as f32);
+        let strength = if bar.dragged() || bar.hovered() {
+            0.7
+        } else if hovered || offset > 0 {
+            0.4
+        } else {
+            0.2
+        };
+        ui.painter().rect_filled(
+            Rect::from_min_size(pos2(track.left(), top), vec2(track.width(), thumb_h)),
+            3.0,
+            MUTED.get().gamma_multiply(strength),
+        );
+        moved
+    }
+
+    /// La rueda: por el historial; en una aplicación de pantalla completa, para ella (rueda del ratón
+    /// si lo pidió y, si no, flechas, como hacen las terminales).
+    fn handle_scroll(&mut self, ui: &Ui, cell_h: f32, at: Option<(u16, u16)>) {
         let delta = ui.input(|i| i.smooth_scroll_delta.y);
         if delta == 0.0 {
             return;
         }
+        // Un gesto suave da fracciones de línea: se acumulan en vez de perderse al redondear.
+        self.scroll_rest += delta;
+        let lines = (self.scroll_rest / cell_h).trunc();
+        if lines == 0.0 {
+            return;
+        }
+        self.scroll_rest -= lines * cell_h;
+        let lines = lines as i64;
+        let Ok(mut p) = self.session.parser.lock() else {
+            return;
+        };
+        let screen = p.screen_mut();
+        if !screen.alternate_screen() {
+            self.selection = None;
+            let now = screen.scrollback() as i64;
+            screen.set_scrollback((now + lines).max(0) as usize);
+            return;
+        }
+        let mode = screen.mouse_protocol_mode();
+        let encoding = screen.mouse_protocol_encoding();
+        let app_cursor = screen.application_cursor();
+        drop(p);
+        let up = lines > 0;
+        let mut bytes = Vec::new();
+        for _ in 0..lines.unsigned_abs().min(20) {
+            if mode != vt100::MouseProtocolMode::None {
+                let (row, col) = at.unwrap_or((0, 0));
+                let button = if up { 64 } else { 65 };
+                bytes.extend(wheel(button, col, row, encoding));
+            } else {
+                let prefix = if app_cursor { "\x1bO" } else { "\x1b[" };
+                bytes.extend(format!("{prefix}{}", if up { 'A' } else { 'B' }).bytes());
+            }
+        }
+        self.send(&bytes);
+    }
+
+    /// Mayús+Re Pág / Av Pág: una pantalla del historial.
+    fn scroll_page(&mut self, up: bool) {
+        let rows = i64::from(self.size.0.saturating_sub(1).max(1));
         if let Ok(mut p) = self.session.parser.lock() {
             let screen = p.screen_mut();
             if screen.alternate_screen() {
                 return;
             }
-            self.selection = None;
-            let lines = (delta / cell_h).round() as i64;
             let now = screen.scrollback() as i64;
-            screen.set_scrollback((now + lines).max(0) as usize);
+            screen.set_scrollback((now + if up { rows } else { -rows }).max(0) as usize);
         }
+        self.selection = None;
     }
 
     fn handle_input(&mut self, ui: &Ui) {
@@ -570,6 +675,17 @@ impl Terminal {
                         }
                         continue;
                     }
+                    if modifiers.shift && matches!(key, Key::PageUp | Key::PageDown) {
+                        let alt = self
+                            .session
+                            .parser
+                            .lock()
+                            .is_ok_and(|p| p.screen().alternate_screen());
+                        if !alt {
+                            self.scroll_page(key == Key::PageUp);
+                            continue;
+                        }
+                    }
                     if let Some(bytes) = key_bytes(key, modifiers, app_cursor) {
                         self.send(&bytes);
                     }
@@ -587,6 +703,17 @@ impl Drop for Terminal {
         }
         let _ = self.child.kill();
     }
+}
+
+/// El aviso de la rueda del ratón (`button` 64 arriba, 65 abajo) en la celda `col`, `row`.
+fn wheel(button: u8, col: u16, row: u16, encoding: vt100::MouseProtocolEncoding) -> Vec<u8> {
+    let (x, y) = (u32::from(col) + 1, u32::from(row) + 1);
+    if encoding == vt100::MouseProtocolEncoding::Sgr {
+        return format!("\x1b[<{button};{x};{y}M").into_bytes();
+    }
+    // El formato antiguo guarda cada número en un byte: no pasa de la columna 223.
+    let byte = |n: u32| (32 + n).min(255) as u8;
+    vec![0x1b, b'[', b'M', 32 + button, byte(x), byte(y)]
 }
 
 /// De las esquinas de `outer`, las que `rect` cubre: así un fondo de color no las vuelve rectas.
@@ -612,10 +739,10 @@ fn key_bytes(key: Key, m: Modifiers, app_cursor: bool) -> Option<Vec<u8>> {
         Some(format!("{prefix}{c}").into_bytes())
     };
     if m.ctrl && !m.alt {
-        if let Some(letter) = key.name().chars().next().filter(|_| key.name().len() == 1) {
-            if letter.is_ascii_alphabetic() {
-                return Some(vec![letter.to_ascii_uppercase() as u8 - b'A' + 1]);
-            }
+        if let Some(letter) = key.name().chars().next().filter(|_| key.name().len() == 1)
+            && letter.is_ascii_alphabetic()
+        {
+            return Some(vec![letter.to_ascii_uppercase() as u8 - b'A' + 1]);
         }
         match key {
             Key::Space => return Some(vec![0]),
@@ -853,14 +980,14 @@ impl Terminals {
         while i < self.items.len() {
             if self.items[i].exited() {
                 let mut t = self.items.remove(i);
-                if let Ok(status) = t.child.wait() {
-                    if !status.success() {
-                        self.error = Some(format!(
-                            "«{}» terminó con código {}",
-                            t.shell,
-                            status.exit_code()
-                        ));
-                    }
+                if let Ok(status) = t.child.wait()
+                    && !status.success()
+                {
+                    self.error = Some(format!(
+                        "«{}» terminó con código {}",
+                        t.shell,
+                        status.exit_code()
+                    ));
                 }
             } else {
                 i += 1;
@@ -1161,3 +1288,7 @@ fn terminal_icon(painter: &egui::Painter, c: Pos2, color: Color32) {
     painter.line_segment([c + vec2(-1.0, 0.0), c + vec2(-3.5, 2.0)], s);
     painter.line_segment([c + vec2(0.5, 2.0), c + vec2(3.0, 2.0)], s);
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/widgets/editor/terminal/mod.rs"]
+mod tests;

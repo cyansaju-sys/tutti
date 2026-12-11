@@ -1,12 +1,13 @@
 //! Ajustes del editor, a la manera de la pantalla de configuración de un IDE: buscador,
-//! apartados a la izquierda y la lista a la derecha. Como en la app anterior, no todo se aplica:
-//! lo que es solo vista sale apagado.
+//! apartados a la izquierda y la lista a la derecha. Todo se aplica salvo las ligaduras de fuente,
+//! que el motor de texto no admite: esas salen apagadas.
 
 use eframe::egui::{
     self, Align2, FontId, Margin, RichText, ScrollArea, Sense, Stroke, Ui, UiBuilder, pos2, vec2,
 };
 
-use crate::functions::{system::prefs, system::storage};
+use crate::functions::system::prefs::{self, AutoSave, EditorPrefs};
+use crate::functions::system::storage;
 use crate::i18n::t;
 use crate::ui::theme::{self, ACCENT, LINE, MUTED, TEXT, overlay};
 use crate::ui::{dialog, input};
@@ -28,8 +29,6 @@ enum Id {
 }
 
 enum Control {
-    /// Un valor que se enseña pero no se puede cambiar.
-    Fixed(&'static str),
     Check(bool),
     /// Lista de opciones; la primera es la de partida.
     Select(&'static [&'static str]),
@@ -58,7 +57,7 @@ const SETTINGS: [Setting; 11] = [
         group: 1,
         title: "ed.fontSize.t",
         help: "ed.fontSize.h",
-        control: Control::Fixed("14"),
+        control: Control::Text,
     },
     Setting {
         id: Id::FontFamily,
@@ -140,6 +139,9 @@ pub struct Editor {
     steering: String,
     md_preview: bool,
     chat_suggestions: bool,
+    editor: EditorPrefs,
+    font_size: String,
+    agent_notes: bool,
 }
 
 impl Editor {
@@ -154,6 +156,9 @@ impl Editor {
             steering: steering.to_string(),
             md_preview: prefs::md_preview(),
             chat_suggestions: prefs::chat_suggestions(),
+            editor: prefs::editor_prefs(),
+            font_size: prefs::editor_prefs().font_size.to_string(),
+            agent_notes: prefs::agent_notes(),
         }
     }
 
@@ -231,10 +236,7 @@ impl Editor {
     }
 
     fn setting(&mut self, ui: &mut Ui, setting: &Setting) {
-        let applies = matches!(
-            setting.id,
-            Id::FontFamily | Id::MdPreview | Id::ChatSuggestions | Id::SteeringMax
-        );
+        let applies = setting.id != Id::Ligatures;
         let shown = egui::Frame::NONE
             .inner_margin(Margin::symmetric(10, 6))
             .show(ui, |ui| {
@@ -258,35 +260,34 @@ impl Editor {
                 }
                 ui.add_enabled_ui(applies, |ui| match setting.control {
                     Control::Check(preset) => {
-                        // Los que se guardan, con su clave; el resto solo se muestra.
-                        let saved = match setting.id {
-                            Id::MdPreview => Some((&mut self.md_preview, "editor_md_preview")),
-                            Id::ChatSuggestions => {
-                                Some((&mut self.chat_suggestions, "chat_suggestions"))
-                            }
-                            _ => None,
+                        let mut value = match setting.id {
+                            Id::MdPreview => self.md_preview,
+                            Id::ChatSuggestions => self.chat_suggestions,
+                            Id::LineNumbers => self.editor.line_numbers,
+                            Id::FormatOnSave => self.editor.format_on_save,
+                            Id::AgentNotes => self.agent_notes,
+                            _ => preset,
                         };
-                        let mut value = saved.as_ref().map_or(preset, |(v, _)| **v);
                         ui.horizontal_top(|ui| {
-                            if ui.add(egui::Checkbox::without_text(&mut value)).changed()
-                                && let Some((field, key)) = saved
-                            {
-                                *field = value;
-                                prefs::set(key, value);
+                            if ui.add(egui::Checkbox::without_text(&mut value)).changed() {
+                                self.set_check(setting.id, value);
                             }
                             ui.add(egui::Label::new(help).wrap());
                         });
                     }
-                    Control::Fixed(value) => {
-                        ui.add(egui::Label::new(help).wrap());
-                        let mut value = value.to_owned();
-                        ui.add(input::single(&mut value, "").desired_width(360.0));
-                    }
                     Control::Select(values) => {
                         ui.add(egui::Label::new(help).wrap());
                         let options: Vec<_> = values.iter().map(|v| (*v, *v, "")).collect();
-                        // Aún no se puede cambiar: ninguno de estos ajustes se aplica aquí.
-                        menu::select(ui, &options, values[0], 360.0, SelectStyle::Compact);
+                        let current = match setting.id {
+                            Id::WordWrap if self.editor.word_wrap => "on",
+                            Id::AutoSave => self.editor.auto_save.id(),
+                            _ => values[0],
+                        };
+                        let (_, chosen) =
+                            menu::select(ui, &options, current, 360.0, SelectStyle::Compact);
+                        if let Some(chosen) = chosen {
+                            self.set_select(setting.id, &chosen);
+                        }
                     }
                     Control::Text => {
                         ui.add(egui::Label::new(help).wrap());
@@ -296,7 +297,7 @@ impl Editor {
                 .response
             });
         if !applies {
-            shown.inner.on_disabled_hover_text(t("ed.viewOnly"));
+            shown.inner.on_disabled_hover_text(t("ed.noLigatures"));
         }
         // La barra de acento al pasar el ratón.
         let rect = shown.response.rect;
@@ -309,8 +310,47 @@ impl Editor {
         }
     }
 
+    fn set_check(&mut self, id: Id, value: bool) {
+        match id {
+            Id::MdPreview => {
+                self.md_preview = value;
+                prefs::set("editor_md_preview", value);
+            }
+            Id::ChatSuggestions => {
+                self.chat_suggestions = value;
+                prefs::set("chat_suggestions", value);
+            }
+            Id::AgentNotes => {
+                self.agent_notes = value;
+                prefs::set("agent_notes", value);
+            }
+            Id::LineNumbers => self.editor.line_numbers = value,
+            Id::FormatOnSave => self.editor.format_on_save = value,
+            _ => return,
+        }
+        prefs::set_editor_prefs(self.editor);
+    }
+
+    fn set_select(&mut self, id: Id, value: &str) {
+        match id {
+            Id::WordWrap => self.editor.word_wrap = value == "on",
+            Id::AutoSave => self.editor.auto_save = AutoSave::parse(value),
+            _ => return,
+        }
+        prefs::set_editor_prefs(self.editor);
+    }
+
     fn text(&mut self, ui: &mut Ui, id: Id) {
-        if id == Id::FontFamily {
+        if id == Id::FontSize {
+            let field = ui.add(input::single(&mut self.font_size, "").desired_width(360.0));
+            if field.changed()
+                && let Ok(size) = self.font_size.trim().replace(',', ".").parse::<f32>()
+                && prefs::FONT_SIZE_RANGE.contains(&size)
+            {
+                self.editor.font_size = size;
+                prefs::set_editor_prefs(self.editor);
+            }
+        } else if id == Id::FontFamily {
             let field = ui.add(input::single(&mut self.font, "").desired_width(360.0));
             // La fuente se busca al terminar de escribir, no en cada letra.
             if field.lost_focus() {

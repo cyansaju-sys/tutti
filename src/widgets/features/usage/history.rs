@@ -247,14 +247,16 @@ impl History {
             return;
         };
         if answer == Answer::Accept {
+            let mut deleted = Vec::new();
             for session in sessions.iter() {
-                if let Err(e) = history::delete(session) {
-                    events.push(Event::Error(tv("us.deleteFailed", &[("message", &e)])));
+                match history::delete(session) {
+                    Ok(()) => deleted.push(session.key()),
+                    Err(e) => events.push(Event::Error(tv("us.deleteFailed", &[("message", &e)]))),
                 }
             }
             // Fuera ya de la lista, y se vuelve a leer.
             if let Some(Ok(list)) = &mut self.sessions {
-                list.retain(|s| s.file.exists());
+                list.retain(|s| !deleted.contains(&s.key()));
             }
             self.asked = None;
         }
@@ -317,10 +319,10 @@ fn row(ui: &mut Ui, session: &Session, marks: &Marks, now: u64, icon: bool) -> O
         let color = if pinned { ACCENT.get() } else { MUTED.get() };
         let at = Rect::from_center_size(pos2(rect.left() + 15.0, y), vec2(12.0, 12.0));
         // El mismo que llevan las abiertas de ese agente.
-        let source = if session.command == "codex" {
-            egui::include_image!("../../../../assets/menu/code.svg")
-        } else {
-            egui::include_image!("../../../../assets/menu/chat.svg")
+        let source = match session.command.as_str() {
+            "codex" => egui::include_image!("../../../../assets/menu/code.svg"),
+            "opencode" => egui::include_image!("../../../../assets/menu/terminal.svg"),
+            _ => egui::include_image!("../../../../assets/menu/chat.svg"),
         };
         egui::Image::new(source).tint(color).paint_at(ui, at);
         x = rect.left() + 29.0;

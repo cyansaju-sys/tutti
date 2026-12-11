@@ -40,12 +40,14 @@ fn effort_names_are_capitalized() {
 }
 
 #[test]
-fn only_groups_with_something_are_listed() {
+fn hash_lists_every_group_and_slash_only_those_with_something() {
     let dir = std::env::temp_dir().join(format!("tutti-groups-{}", std::process::id()));
     std::fs::create_dir_all(dir.join(".tutti/specs/login")).unwrap();
     let all = [Group::Specs, Group::Powers, Group::Hooks];
-    let found = available(&dir, &mut List::default(), '#', &all);
-    assert!(found.contains(&Group::Specs));
-    assert!(!found.contains(&Group::Hooks));
+    let hash = available(&dir, &mut List::default(), '#', &all);
+    assert_eq!(hash, all);
+    let slash = available(&dir, &mut List::default(), '/', &all);
+    assert!(slash.contains(&Group::Specs));
+    assert!(!slash.contains(&Group::Hooks));
     let _ = std::fs::remove_dir_all(dir);
 }

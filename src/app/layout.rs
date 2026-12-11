@@ -3,7 +3,7 @@
 use super::*;
 
 impl App {
-    /// La barrita flotante del «Modo agentes», que se mueve dentro de `area`.
+    /// La barrita flotante del modo chat, que se mueve dentro de `area`.
     pub(super) fn toolbar(&mut self, ctx: &egui::Context, area: Rect) {
         if !self.chatting() {
             return;
@@ -30,6 +30,7 @@ impl App {
                 let cwd = self.cwd();
                 self.terminals.toggle(ctx, &cwd);
             }
+            Some(Tool::Normal) => self.agent_mode = false,
             None => {}
         }
     }

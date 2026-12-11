@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use super::run;
 use crate::functions::ai::agents::{self, Agent};
 use crate::functions::mcp;
+use crate::functions::system::storage;
 use crate::i18n::{t, tv};
 
 /// Con esto basta para resumir el cambio.
@@ -102,17 +103,97 @@ pub fn from_rules(files: &[(char, String)]) -> Option<String> {
     Some(format!("{kind}: {verb} {what}"))
 }
 
-/// Lanza el agente y espera su respuesta; `None` si falla, tarda demasiado o se cancela.
-fn ask(
+/// Un identificador aleatorio con forma de UUID v4, el que pide Claude para una sesión.
+fn new_session_id() -> String {
+    let mut b = [0u8; 16];
+    if getrandom::fill(&mut b).is_err() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        b = now.to_le_bytes();
+    }
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let hex: Vec<String> = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        hex[0..4].concat(),
+        hex[4..6].concat(),
+        hex[6..8].concat(),
+        hex[8..10].concat(),
+        hex[10..16].concat()
+    )
+}
+
+/// La sesión de Claude donde se redactan todos los mensajes de commit de este proyecto, para que no
+/// salga un chat nuevo en el historial cada vez: su id y si ya se creó.
+fn commit_session(root: &Path) -> (String, bool) {
+    let key = format!("commit-session:{}", root.display());
+    match storage::get(&key) {
+        Some(saved) => match saved.strip_suffix(":started") {
+            Some(id) => (id.to_owned(), true),
+            None => (saved, false),
+        },
+        None => {
+            let id = new_session_id();
+            storage::set(&key, &id);
+            (id, false)
+        }
+    }
+}
+
+fn remember_session(root: &Path, id: &str, started: bool) {
+    let key = format!("commit-session:{}", root.display());
+    storage::set(
+        &key,
+        &if started {
+            format!("{id}:started")
+        } else {
+            id.to_owned()
+        },
+    );
+}
+
+/// Pide a Claude el mensaje en la sesión de commits: la crea la primera vez y después la reanuda.
+/// Si la sesión ya no existe, empieza otra.
+fn ask_in_session(
     agent: &Agent,
     flag: &str,
     prompt: &str,
     root: &Path,
     cancel: &AtomicBool,
 ) -> Option<String> {
+    let (id, started) = commit_session(root);
+    let args = |started: bool, id: &str| {
+        let option = if started { "--resume" } else { "--session-id" };
+        vec![option.to_owned(), id.to_owned()]
+    };
+    let mut answer = ask(agent, flag, prompt, &args(started, &id), root, cancel);
+    if answer.is_none() && started && !cancel.load(Ordering::Relaxed) {
+        let fresh = new_session_id();
+        answer = ask(agent, flag, prompt, &args(false, &fresh), root, cancel);
+        if answer.is_some() {
+            remember_session(root, &fresh, true);
+        }
+    } else if answer.is_some() && !started {
+        remember_session(root, &id, true);
+    }
+    answer
+}
+
+/// Lanza el agente y espera su respuesta; `None` si falla, tarda demasiado o se cancela.
+fn ask(
+    agent: &Agent,
+    flag: &str,
+    prompt: &str,
+    extra: &[String],
+    root: &Path,
+    cancel: &AtomicBool,
+) -> Option<String> {
     let mut child = crate::functions::system::bundle::quiet(&mut Command::new(&agent.path))
         .arg(flag)
         .arg(prompt)
+        .args(extra)
         .current_dir(root)
         .env("PATH", mcp::extended_path())
         .stdin(Stdio::null())
@@ -188,7 +269,11 @@ pub fn suggest(root: &Path, cancel: &AtomicBool) -> Result<(String, String), Str
         ) else {
             continue;
         };
-        let answer = ask(agent, flag, &prompt, root, cancel);
+        let answer = if command == "claude" {
+            ask_in_session(agent, flag, &prompt, root, cancel)
+        } else {
+            ask(agent, flag, &prompt, &[], root, cancel)
+        };
         if cancel.load(Ordering::Relaxed) {
             return Err(String::new());
         }
