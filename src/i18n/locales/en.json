@@ -254,6 +254,7 @@
   "chat.groupDir": "Project folders",
   "chat.linesSelected": "{n} lines selected",
   "chat.dropSelection": "Remove the selection",
+  "chat.linesSelected": "{n} lines selected",
   "chat.imageRejected": "Only PNG, JPEG, GIF or WebP up to 5 MB (5 images max)",
   "chat.mcp.connected": "Connected",
   "chat.mcp.failed": "Failed",

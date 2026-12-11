@@ -669,6 +669,37 @@ impl FileEditor {
         Some((doc.path.clone(), (first, last), code))
     }
 
+    /// El archivo de texto activo.
+    pub fn active_file(&self) -> Option<&Path> {
+        let doc = self.docs.get(self.active)?;
+        if !matches!(doc.content, Content::Text) || doc.is_virtual() {
+            return None;
+        }
+        Some(&doc.path)
+    }
+
+    /// Las líneas (primera y última, desde 1) que abarca la selección del archivo activo y la selección misma (para
+    /// reconocerla). `None` si no hay nada seleccionado.
+    pub fn selected_lines(&self) -> Option<((usize, usize), (usize, usize))> {
+        let doc = self.docs.get(self.active)?;
+        let (from, to) = doc.selection;
+        if from == to || !matches!(doc.content, Content::Text) || doc.is_virtual() {
+            return None;
+        }
+        let (a, b) = (
+            byte_at(&doc.text, from.min(to)),
+            byte_at(&doc.text, from.max(to)),
+        );
+        let end = if doc.text[..b].ends_with('\n') && b > a {
+            b - 1
+        } else {
+            b
+        };
+        let first = doc.text[..a].matches('\n').count() + 1;
+        let last = first + doc.text[a..end].matches('\n').count();
+        Some(((first, last), (from, to)))
+    }
+
     /// El archivo en el que se está escribiendo, su texto y el cursor en bytes.
     pub fn caret(&self) -> Option<(&Path, &str, usize)> {
         let doc = self.docs.get(self.active)?;

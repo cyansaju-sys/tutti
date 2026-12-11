@@ -254,6 +254,7 @@
   "chat.groupDir": "Carpetas del proyecto",
   "chat.linesSelected": "{n} líneas seleccionadas",
   "chat.dropSelection": "Quitar la selección",
+  "chat.linesSelected": "{n} líneas seleccionadas",
   "chat.imageRejected": "Solo PNG, JPEG, GIF o WebP de hasta 5 MB (máximo 5 imágenes)",
   "chat.mcp.connected": "Conectado",
   "chat.mcp.failed": "Falló",

@@ -83,6 +83,8 @@ impl App {
             project,
             branch: branch.as_deref(),
             compact: !self.sessions_shown,
+            file: self.editor.active_file(),
+            selected: self.editor.selected_lines(),
         };
         card(ui, SURFACE.get(), |ui| {
             self.chat_panel.show(ui, &mut self.chat, &place);

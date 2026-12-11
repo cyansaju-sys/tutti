@@ -124,6 +124,8 @@ pub struct Message {
     pub task: Option<Task>,
     /// Solo mensajes del usuario: las imágenes enviadas, con su tamaño («238×44»).
     pub images: Vec<(std::path::PathBuf, String)>,
+    /// Solo mensajes del usuario: la selección del editor que iba con él (archivo y líneas).
+    pub snippet: Option<(std::path::PathBuf, (usize, usize))>,
     /// Cuándo se escribió (segundos Unix); vacío en los que vienen del historial.
     pub sent: Option<u64>,
 }
@@ -293,6 +295,7 @@ impl Conversation {
             sub: None,
             task: None,
             images: Vec::new(),
+            snippet: None,
             sent: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .ok()

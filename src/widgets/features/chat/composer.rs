@@ -368,10 +368,11 @@ impl ChatPanel {
         &mut self,
         ui: &mut Ui,
         chat: &mut Chat,
-        project: &Path,
+        place: &super::Place,
         view: &mut View,
         mut focus: bool,
     ) {
+        let project = place.project;
         let id = composer_id(chat.id);
         self.inputs.push(id);
         self.queue(ui, chat);
@@ -496,6 +497,7 @@ impl ChatPanel {
             .inner_margin(Margin::symmetric(8, 6))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                view.snippet = open_file(ui, place, &mut view.dropped);
                 attached(ui, chat, &mut view.sizes);
                 let hint = match &chat.conversation.suggestion {
                     _ if running => t("chat.queuePlaceholder").to_owned(),
@@ -764,7 +766,10 @@ impl ChatPanel {
             // Respondiendo, las imágenes no se pueden dejar en espera.
             _ if chat.conversation.running && !chat.attached.is_empty() => return,
             "" if chat.attached.is_empty() => return,
-            _ => chat.send(text),
+            _ => {
+                chat.snippet = view.snippet.take();
+                chat.send(text);
+            }
         }
         view.input.clear();
         view.recall.reset();
@@ -868,6 +873,58 @@ impl ChatPanel {
             chat.unqueue(i);
         }
     }
+}
+
+/// El archivo abierto en el editor, como las imágenes: icono y nombre.
+fn open_file(
+    ui: &mut Ui,
+    place: &super::Place,
+    dropped: &mut Option<(usize, usize)>,
+) -> Option<(PathBuf, (usize, usize))> {
+    let path = place.file?;
+    // Con líneas seleccionadas, el chip dice cuántas; la × lo oculta hasta otra selección.
+    let selected = place.selected.filter(|(_, range)| *dropped != Some(*range));
+    if selected.is_none() {
+        *dropped = None;
+    }
+    Frame::NONE
+        .fill(overlay(13))
+        .stroke(Stroke::new(1.0, LINE.get()))
+        .corner_radius(6.0)
+        .inner_margin(Margin::symmetric(6, 1))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.add(
+                    egui::Image::new(egui::include_image!("../../../../assets/menu/code.svg"))
+                        .tint(MUTED.get())
+                        .fit_to_exact_size(vec2(12.0, 12.0)),
+                );
+                if let Some(((first, last), range)) = selected {
+                    let lines = last - first + 1;
+                    let text = tv("chat.linesSelected", &[("n", &lines.to_string())]);
+                    ui.label(RichText::new(text).size(11.0).color(TEXT.get()));
+                    let close =
+                        egui::Button::new(RichText::new("×").color(MUTED.get())).frame(false);
+                    if ui
+                        .add(close)
+                        .on_hover_text(t("chat.dropSelection"))
+                        .clicked()
+                    {
+                        *dropped = Some(range);
+                    }
+                } else {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    ui.label(RichText::new(name).size(11.0).color(TEXT.get()));
+                }
+            })
+            .response
+            .on_hover_text(path.display().to_string());
+        });
+    ui.add_space(4.0);
+    divider(ui);
+    ui.add_space(4.0);
+    selected.map(|(lines, _)| (path.to_owned(), lines))
 }
 
 /// Las imágenes que irán con el mensaje: miniatura, nombre y tamaño.
