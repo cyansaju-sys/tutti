@@ -1298,7 +1298,8 @@ impl FileEditor {
         };
         let (text_area, map_area) = area.split_left_right_at_x(area.right() - map_width);
 
-        let mut scroll = ScrollArea::both()
+        // Con ajuste de línea no hay desplazamiento horizontal: el texto se parte al ancho.
+        let mut scroll = ScrollArea::new([!wrap, true])
             .auto_shrink([false, false])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .id_salt(("file-editor", &salt));
