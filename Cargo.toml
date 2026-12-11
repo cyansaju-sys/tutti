@@ -1,6 +1,6 @@
 [package]
 name = "tutti"
-version = "1.7.0"
+version = "1.6.5"
 edition = "2024"
 description = "Tutti"
 license = "MIT"
@@ -34,6 +34,10 @@ cpal = "0.18.2"
 # Para terminar lo que corre en las terminales. Ya venía con `portable-pty`.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# La hora local en Windows.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_System_Time"] }
 
 [profile.release]
 lto = true

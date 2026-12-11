@@ -10,6 +10,7 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:      # a mano desde Actions, eligiendo el tag, si GitHub no arranca solo
 
 permissions:
   contents: write      # crear la release y subir los archivos
