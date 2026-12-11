@@ -139,7 +139,7 @@ pub fn new_name(group: Group, text: &str) -> String {
     }
 }
 
-/// Crea lo que `new_name` devolvió, vacío, en la carpeta `.tutti` del proyecto.
+/// Crea lo que `new_name` devolvió, vacío, en la carpeta de Tutti del proyecto.
 pub fn create(project: &Path, group: Group, name: &str) -> Result<(), String> {
     match group {
         Group::Specs => tutti::create_spec(project, name).map(drop),
@@ -298,10 +298,13 @@ pub fn items(project: &Path, group: Group) -> Vec<Item> {
                 item(one_word(&h.name), detail)
             })
             .collect(),
-        Group::Steering => steering::load(project, steering::global_dir().as_deref())
-            .into_iter()
-            .map(|s| item(s.base, s.description))
-            .collect(),
+        Group::Steering => steering::load(
+            &tutti::tutti_dir(project),
+            steering::global_dir().as_deref(),
+        )
+        .into_iter()
+        .map(|s| item(stem(&s.base).to_owned(), s.description))
+        .collect(),
         Group::Powers => powers::installed(Some(project))
             .into_iter()
             .map(|(p, _)| item(p.name, p.description))
@@ -354,6 +357,31 @@ fn diff(project: &Path, name: &str) -> Option<String> {
         text.push_str("\n… (recortado; ejecuta git diff para ver el resto)");
     }
     Some(text)
+}
+
+/// El nombre de un steering sin la extensión: es el que lleva la mención.
+fn stem(base: &str) -> &str {
+    base.strip_suffix(".md")
+        .or_else(|| base.strip_suffix(".MD"))
+        .unwrap_or(base)
+}
+
+/// Como `describe`, pero una spec, un doc o un steering que aún no existe se crea (vacío) al enviar,
+/// no al elegirlo en la lista: así no queda un archivo suelto si se cambia de idea, y el agente
+/// sabe que ya está creado y no hace otro.
+fn describe_or_create(project: &Path, kind: &str, name: &str) -> Option<String> {
+    if let Some(line) = describe(project, kind, name) {
+        return Some(line);
+    }
+    let group = Group::parse(kind).filter(|g| can_create(*g))?;
+    if new_name(group, name) != name {
+        return None;
+    }
+    create(project, group, name).ok()?;
+    let line = describe(project, kind, name)?;
+    Some(format!(
+        "{line} Acaba de crearse vacío: escribe ahí su contenido y no crees otro archivo con otro nombre, aunque este tenga una errata."
+    ))
 }
 
 /// Una indicación por mención, o `None` si no existe lo que nombra.
@@ -417,9 +445,12 @@ fn describe(project: &Path, kind: &str, name: &str) -> Option<String> {
             )
         }
         "steering" => {
-            let doc = steering::load(project, steering::global_dir().as_deref())
-                .into_iter()
-                .find(|s| s.base == name)?;
+            let doc = steering::load(
+                &tutti::tutti_dir(project),
+                steering::global_dir().as_deref(),
+            )
+            .into_iter()
+            .find(|s| stem(&s.base) == name)?;
             format!(
                 "Steering «{name}»: lee {} y sigue sus indicaciones.",
                 rel(&doc.file)
@@ -490,7 +521,7 @@ pub fn expand(project: &Path, text: &str) -> String {
         // Un nombre con «..» podría salirse de la carpeta.
         .filter(|(_, name)| !name.is_empty() && !name.contains(".."))
         .filter(|mention| seen.insert(*mention))
-        .filter_map(|(kind, name)| describe(project, kind, name))
+        .filter_map(|(kind, name)| describe_or_create(project, kind, name))
         .map(|line| format!("- {line}"))
         .collect();
     if lines.is_empty() {
