@@ -697,6 +697,7 @@ impl Graph {
                 label,
                 before: before.unwrap_or_default(),
                 after: after.unwrap_or_default(),
+                source: None,
             });
         }
     }

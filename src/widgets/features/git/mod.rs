@@ -2,6 +2,7 @@
 //! lateral y lo que las demás vistas (grafo, ramas, pie, editor) le piden.
 
 pub mod diff;
+pub mod file_log;
 pub mod graph;
 mod mini_graph;
 pub mod picker;
@@ -18,10 +19,11 @@ use eframe::egui::{
     TextEdit, Ui, pos2, vec2,
 };
 
-use crate::functions::git::{self, Blame, File, Mark, Status, message};
+use crate::functions::git::history::Commit as LogCommit;
+use crate::functions::git::{self, Blame, File, HunkAction, Mark, Status, message};
 use crate::functions::system::storage;
 use crate::i18n::{t, tv};
-use crate::ui::dialog::{Answer, Confirm};
+use crate::ui::dialog::{self, Answer, Confirm, Kind as ButtonKind};
 use crate::ui::glyphs::chevron;
 use crate::ui::icons;
 use crate::ui::theme::{
@@ -60,6 +62,8 @@ pub enum Event {
         label: String,
         before: String,
         after: String,
+        /// Para preparar, quitar o descartar bloques; `None` si solo se mira.
+        source: Option<git::diff::Source>,
     },
     OpenProject(PathBuf),
     /// Un agente que trabaje en otro árbol de trabajo, sin cambiar de proyecto.
@@ -67,6 +71,12 @@ pub enum Event {
         dir: PathBuf,
         label: String,
         agent: crate::functions::ai::agents::Agent,
+    },
+    /// Los commits que tocaron un archivo.
+    OpenFileLog {
+        top: PathBuf,
+        path: String,
+        commits: Vec<LogCommit>,
     },
     ShowBranches,
     ShowCommits,
@@ -108,6 +118,12 @@ pub struct Git {
     /// Rama de la que ya se consultó el remoto al abrir el apartado.
     fetched: Option<String>,
     discarding: Option<Discard>,
+    /// Comparación que se vuelve a abrir cuando acaba de aplicarse un bloque.
+    reopen: Option<(String, bool)>,
+    /// Pregunta abierta desde el historial de un archivo (nombre o confirmación).
+    log_ask: Option<LogAsk>,
+    /// Historial de un archivo que se está leyendo.
+    reading_log: Option<FileLog>,
     graph: mini_graph::MiniGraph,
     /// Alto del grafo, si se ha arrastrado su borde.
     graph_height: Option<f32>,
@@ -115,6 +131,23 @@ pub struct Git {
 
 /// El mensaje y quién lo escribió (o por qué no se pudo), y la señal para cancelarlo.
 type Writing = (Receiver<Result<(String, String), String>>, Arc<AtomicBool>);
+
+/// Lo que se pregunta antes de operar sobre un commit del historial de un archivo.
+enum LogAsk {
+    Name {
+        tag: bool,
+        commit: LogCommit,
+        name: String,
+    },
+    Confirm {
+        op: git::history::Operation,
+        commit: LogCommit,
+        question: Confirm,
+    },
+}
+
+/// Archivo (relativo a la raíz de git) y su historial en camino.
+type FileLog = (String, Receiver<Vec<LogCommit>>);
 
 /// Cambios que se van a descartar, a la espera de que se confirme.
 struct Discard {
@@ -203,6 +236,27 @@ impl Git {
             self.task = None;
             self.events.push(Event::FilesChanged);
             self.invalidate();
+            if let Some((path, staged)) = self.reopen.take() {
+                let file = File {
+                    path,
+                    index: None,
+                    work: None,
+                    code: 'M',
+                };
+                self.open_diff(&file, staged);
+            }
+        }
+        if let Some((path, reading)) = &self.reading_log
+            && let Ok(commits) = reading.try_recv()
+        {
+            if let Some(top) = self.top() {
+                self.events.push(Event::OpenFileLog {
+                    top,
+                    path: path.clone(),
+                    commits,
+                });
+            }
+            self.reading_log = None;
         }
         if let Some(reading) = &self.reading
             && let Ok(status) = reading.try_recv()
@@ -354,11 +408,207 @@ impl Git {
                 .map(|b| String::from_utf8_lossy(&b).into_owned());
             (t("git.diffUnstaged"), before, after)
         };
+        // Un archivo nuevo o borrado no tiene bloques que repartir.
+        let source = match (&before, &after) {
+            (Some(b), Some(a)) => Some(git::diff::Source {
+                top: top.clone(),
+                path: file.path.clone(),
+                staged,
+                before: b.clone(),
+                after: a.clone(),
+            }),
+            _ => None,
+        };
         self.events.push(Event::OpenDiff {
             path,
             label: label.into(),
             before: before.unwrap_or_default(),
             after: after.unwrap_or_default(),
+            source,
+        });
+    }
+
+    /// Prepara, quita o descarta un bloque de una comparación y la vuelve a abrir con lo que queda.
+    pub fn hunk(
+        &mut self,
+        ctx: &egui::Context,
+        source: git::diff::Source,
+        index: usize,
+        action: HunkAction,
+    ) {
+        if self.task.is_some() {
+            return;
+        }
+        let label = match action {
+            HunkAction::Stage => t("git.hunkStaging"),
+            HunkAction::Unstage => t("git.hunkUnstaging"),
+            HunkAction::Discard => t("git.hunkDiscarding"),
+        };
+        let (path, staged) = (source.path.clone(), source.staged);
+        self.run(ctx, label, None, move |top| {
+            git::apply_hunk(
+                top,
+                &source.path,
+                &source.before,
+                &source.after,
+                index,
+                action,
+            )
+        });
+        if self.task.is_some() {
+            self.reopen = Some((path, staged));
+        }
+    }
+
+    /// Lee en segundo plano los commits que tocaron un archivo y abre su lista.
+    pub fn file_history(&mut self, ctx: &egui::Context, file: PathBuf) {
+        let Some(top) = self.top() else {
+            return self.notice(t("git.openProject"));
+        };
+        let Ok(rel) = file.strip_prefix(&top) else {
+            return;
+        };
+        let rel = rel.to_string_lossy().into_owned();
+        let path = rel.clone();
+        self.reading_log = Some((
+            path,
+            background(ctx, move || git::history::file_log(&top, &rel)),
+        ));
+    }
+
+    /// Atiende lo pedido en la lista de un archivo: ver el diff, copiar, operar o refrescar.
+    pub fn log_action(
+        &mut self,
+        ctx: &egui::Context,
+        request: crate::widgets::editor::file_editor::LogRequest,
+    ) {
+        use file_log::Action;
+        let crate::widgets::editor::file_editor::LogRequest {
+            top,
+            path,
+            commit,
+            action,
+        } = request;
+        match action {
+            Action::Open => self.open_commit_file(&top, &path, &commit),
+            Action::CopyHash => ctx.copy_text(commit.hash.clone()),
+            Action::Refresh => self.file_history(ctx, top.join(path)),
+            Action::Tag | Action::Branch => {
+                self.log_ask = Some(LogAsk::Name {
+                    tag: action == Action::Tag,
+                    commit,
+                    name: String::new(),
+                });
+            }
+            Action::Soft | Action::Hard => {
+                let hard = action == Action::Hard;
+                let key = if hard { "fl.hardAsk" } else { "fl.softAsk" };
+                let message = tv(
+                    key,
+                    &[("hash", commit.short()), ("subject", &commit.subject)],
+                );
+                let mut question = Confirm::new(message, t("gg.accept"));
+                if hard {
+                    question = question.danger();
+                }
+                let op = if hard {
+                    git::history::Operation::ResetHard
+                } else {
+                    git::history::Operation::ResetSoft
+                };
+                self.log_ask = Some(LogAsk::Confirm {
+                    op,
+                    commit,
+                    question,
+                });
+            }
+        }
+    }
+
+    /// Los cuadros de nombre y de confirmación que abre la lista de un archivo.
+    fn log_dialogs(&mut self, ctx: &egui::Context) {
+        let mut chosen = None;
+        let mut close = false;
+        match &mut self.log_ask {
+            None => return,
+            Some(LogAsk::Confirm {
+                op,
+                commit,
+                question,
+            }) => match question.show(ctx) {
+                Some(Answer::Accept) => chosen = Some((op.clone(), commit.clone())),
+                Some(_) => close = true,
+                None => {}
+            },
+            Some(LogAsk::Name { tag, commit, name }) => {
+                let title = if *tag {
+                    t("fl.tagTitle")
+                } else {
+                    t("gg.createBranchTitle")
+                };
+                let closed = dialog::show(ctx, "file-log-name", 400.0, Some(title), |ui| {
+                    dialog::text(
+                        ui,
+                        tv(
+                            "gg.atCommit",
+                            &[("hash", commit.short()), ("subject", &commit.subject)],
+                        ),
+                    );
+                    let hint = if *tag {
+                        t("gg.namePlaceholderTag")
+                    } else {
+                        t("gg.namePlaceholderBranch")
+                    };
+                    let input = dialog::field(ui, name, hint);
+                    let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if ui.memory(|m| m.focused().is_none()) {
+                        input.request_focus();
+                    }
+                    let valid = git::branches::valid_name(name);
+                    dialog::actions(ui, |ui| {
+                        let create = dialog::button(ui, t("gg.create"), ButtonKind::Primary, valid)
+                            .clicked();
+                        if (create || enter) && valid {
+                            let op = if *tag {
+                                git::history::Operation::Tag(name.clone())
+                            } else {
+                                git::history::Operation::Branch(name.clone())
+                            };
+                            chosen = Some((op, commit.clone()));
+                        }
+                        if dialog::button(ui, t("dlg.cancel"), ButtonKind::Ghost, true).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                close |= closed;
+            }
+        }
+        if chosen.is_some() || close {
+            self.log_ask = None;
+        }
+        if let Some((op, commit)) = chosen {
+            self.run(ctx, t("git.running"), Some(t("git.opDone")), move |top| {
+                git::history::operate(top, &op, &commit)
+            });
+        }
+    }
+
+    /// Abre lo que cambió un commit en un archivo, como hace el grafo.
+    pub fn open_commit_file(&mut self, top: &Path, path: &str, commit: &LogCommit) {
+        let parent = commit.parents.first();
+        let before = parent.and_then(|p| git::show(top, p, path));
+        let after = git::show(top, &commit.hash, path);
+        let label = match parent {
+            Some(p) => format!("{} → {}", p.get(..7).unwrap_or(p), commit.short()),
+            None => tv("gg.initial", &[("hash", commit.short())]),
+        };
+        self.events.push(Event::OpenDiff {
+            path: top.join(path),
+            label,
+            before: before.unwrap_or_default(),
+            after: after.unwrap_or_default(),
+            source: None,
         });
     }
 
@@ -398,6 +648,7 @@ impl Git {
 
     /// Las preguntas pendientes; se llama cada fotograma, se vea o no el apartado.
     pub fn dialogs(&mut self, ctx: &egui::Context) {
+        self.log_dialogs(ctx);
         let Some(discard) = &mut self.discarding else {
             return;
         };

@@ -30,6 +30,16 @@ impl App {
     }
 
     pub(super) fn git_events(&mut self, ctx: &egui::Context) {
+        if let Some(path) = self.editor.take_history_request() {
+            self.git.file_history(ctx, path);
+        }
+        if let Some(request) = self.editor.take_log_request() {
+            self.git.log_action(ctx, request);
+        }
+        if let Some(request) = self.editor.take_hunk() {
+            self.git
+                .hunk(ctx, request.source, request.index, request.action);
+        }
         for event in self.git.take_events() {
             match event {
                 Event::Notice { error, text } => self.footer.notify(error, text),
@@ -43,7 +53,8 @@ impl App {
                     label,
                     before,
                     after,
-                } => self.editor.open_diff(path, label, &before, &after),
+                    source,
+                } => self.editor.open_diff(path, label, &before, &after, source),
                 Event::OpenProject(folder) => {
                     self.after_discard(ctx, Pending::OpenProject(folder));
                 }
@@ -54,6 +65,9 @@ impl App {
                 } => {
                     agent.name = format!("{} · {label}", agent.name);
                     self.panes.open(ctx, &dir, &agent);
+                }
+                Event::OpenFileLog { top, path, commits } => {
+                    self.editor.open_file_log(top, path, commits);
                 }
                 Event::ShowBranches => self.picker = Picker::new(&self.git),
                 Event::ShowCommits => self.editor.open_graph(),

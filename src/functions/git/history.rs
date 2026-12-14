@@ -14,6 +14,8 @@ pub struct Commit {
     pub time: i64,
     pub refs: Vec<String>,
     pub subject: String,
+    /// Fecha y hora locales ya formateadas; vacía si no se pidió.
+    pub date: String,
 }
 
 impl Commit {
@@ -44,9 +46,31 @@ pub fn log(root: &Path) -> Vec<Commit> {
         ],
     )
     .unwrap_or_default();
+    parse(&out)
+}
+
+/// Commits que tocaron un archivo (ruta relativa a la raíz), de lo más nuevo a lo más viejo.
+pub fn file_log(root: &Path, path: &str) -> Vec<Commit> {
+    let limit = format!("-n{LIMIT}");
+    let out = run(
+        root,
+        &[
+            "log",
+            &limit,
+            "--date=format-local:%-d/%-m/%Y, %H:%M:%S",
+            "--format=%H%x1f%P%x1f%an%x1f%at%x1f%D%x1f%s%x1f%ad",
+            "--",
+            path,
+        ],
+    )
+    .unwrap_or_default();
+    parse(&out)
+}
+
+fn parse(out: &str) -> Vec<Commit> {
     out.lines()
         .filter_map(|line| {
-            let mut f = line.splitn(6, '\x1f');
+            let mut f = line.splitn(7, '\x1f');
             Some(Commit {
                 hash: f.next()?.to_owned(),
                 parents: f.next()?.split_whitespace().map(str::to_owned).collect(),
@@ -59,6 +83,7 @@ pub fn log(root: &Path) -> Vec<Commit> {
                     .map(str::to_owned)
                     .collect(),
                 subject: f.next()?.to_owned(),
+                date: f.next().unwrap_or_default().to_owned(),
             })
         })
         .collect()

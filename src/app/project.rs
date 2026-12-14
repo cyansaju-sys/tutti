@@ -113,6 +113,7 @@ impl App {
                 TreeEvent::Removed(path) => self.editor.drop_paths(&path),
                 TreeEvent::Changed => self.git.invalidate(),
                 TreeEvent::SendToAgent(paths) => self.send_files(&paths),
+                TreeEvent::History(path) => self.git.file_history(ctx, path),
                 TreeEvent::Error(text) => self.footer.notify(true, text),
             }
         }

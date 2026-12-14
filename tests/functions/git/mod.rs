@@ -87,3 +87,41 @@ fn marks_from_hunk_headers() {
     assert_eq!((marks[&5], marks[&6]), (Mark::Added, Mark::Added));
     assert_eq!(marks[&10], Mark::Deleted);
 }
+
+/// Preparar, quitar y descartar un solo bloque con `git apply`.
+#[test]
+fn applies_single_hunks() {
+    let root = std::env::temp_dir().join(format!("tutti-hunk-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let git = |args: &[&str]| run(&root, args).unwrap();
+    git(&["init", "-q"]);
+    git(&["config", "user.email", "t@t"]);
+    git(&["config", "user.name", "t"]);
+    let base = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+    std::fs::write(root.join("f.txt"), base).unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "base"]);
+    let edited = "uno\n2\n3\n4\n5\n6\n7\n8\nnueve\n";
+    std::fs::write(root.join("f.txt"), edited).unwrap();
+
+    // Prepara solo el primer bloque.
+    apply_hunk(&root, "f.txt", base, edited, 0, HunkAction::Stage).unwrap();
+    assert_eq!(
+        show(&root, "", "f.txt").unwrap(),
+        "uno\n2\n3\n4\n5\n6\n7\n8\n9\n"
+    );
+
+    // Lo quita otra vez.
+    let staged = show(&root, "", "f.txt").unwrap();
+    apply_hunk(&root, "f.txt", base, &staged, 0, HunkAction::Unstage).unwrap();
+    assert_eq!(show(&root, "", "f.txt").unwrap(), base);
+
+    // Descarta el último bloque del disco; el primero se queda.
+    apply_hunk(&root, "f.txt", base, edited, 1, HunkAction::Discard).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.join("f.txt")).unwrap(),
+        "uno\n2\n3\n4\n5\n6\n7\n8\n9\n"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

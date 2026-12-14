@@ -60,6 +60,8 @@ pub enum TreeEvent {
     },
     Removed(PathBuf),
     SendToAgent(Vec<PathBuf>),
+    /// Pidió ver los commits que tocaron un archivo.
+    History(PathBuf),
     /// Algo cambió en el disco desde aquí.
     Changed,
     Error(String),
@@ -121,6 +123,7 @@ enum Command {
     Rename(PathBuf, bool),
     Delete(Vec<PathBuf>),
     Send(Vec<PathBuf>),
+    History(PathBuf),
 }
 
 /// Lo que espera a que se confirme.
@@ -973,6 +976,9 @@ impl FileTree {
             if item(ui, icon!("link"), t("fs.copyRelative")) {
                 command = Some(Command::CopyText(relative(&entry.path)));
             }
+            if !entry.is_dir && item(ui, icon!("schedule"), t("fs.history")) {
+                command = Some(Command::History(entry.path.clone()));
+            }
             menu::separator(ui);
             if item(ui, icon!("rename"), t("fs.rename")) {
                 command = Some(Command::Rename(entry.path.clone(), entry.is_dir));
@@ -1215,6 +1221,7 @@ impl FileTree {
             }
             Command::Delete(paths) => self.ask_delete(&files::outermost(&paths)),
             Command::Send(paths) => self.events.push(TreeEvent::SendToAgent(paths)),
+            Command::History(path) => self.events.push(TreeEvent::History(path)),
         }
         ctx.request_repaint();
     }
