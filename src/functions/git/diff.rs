@@ -133,6 +133,90 @@ pub fn rows(before: &str, after: &str) -> Vec<Row> {
     out
 }
 
+/// De dónde sale una comparación de un archivo, para poder actuar sobre sus bloques.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Source {
+    /// Raíz del repositorio y ruta relativa del archivo.
+    pub top: std::path::PathBuf,
+    pub path: String,
+    /// Lo preparado contra HEAD (si no, el disco contra lo preparado).
+    pub staged: bool,
+    pub before: String,
+    pub after: String,
+}
+
+/// Un bloque de cambios: líneas (desde 0) que se quitan de lo anterior y se ponen en lo nuevo.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hunk {
+    pub old_start: usize,
+    pub old_len: usize,
+    pub new_start: usize,
+    pub new_len: usize,
+}
+
+/// Los bloques, en el mismo orden que los tramos de filas `Change` de `rows`.
+pub fn hunks(before: &str, after: &str) -> Vec<Hunk> {
+    let a: Vec<&str> = before.lines().collect();
+    let b: Vec<&str> = after.lines().collect();
+    let ops = operations(&a, &b);
+    let mut out = Vec::new();
+    let (mut i, mut j, mut k) = (0, 0, 0);
+    while k < ops.len() {
+        if ops[k] == Op::Same {
+            i += 1;
+            j += 1;
+            k += 1;
+            continue;
+        }
+        let (old_start, new_start) = (i, j);
+        while k < ops.len() && ops[k] != Op::Same {
+            if ops[k] == Op::Del {
+                i += 1;
+            } else {
+                j += 1;
+            }
+            k += 1;
+        }
+        out.push(Hunk {
+            old_start,
+            old_len: i - old_start,
+            new_start,
+            new_len: j - new_start,
+        });
+    }
+    out
+}
+
+/// Parche sin contexto (`git apply --unidiff-zero`) que lleva `before` a `after` solo en ese bloque.
+pub fn patch(path: &str, before: &str, after: &str, hunk: Hunk) -> String {
+    // Con los finales de línea originales, para que el parche encaje también con CRLF.
+    let old: Vec<&str> = before.split_inclusive('\n').collect();
+    let new: Vec<&str> = after.split_inclusive('\n').collect();
+    // Sin líneas, git espera la posición de la anterior; con líneas, la primera (desde 1).
+    let start = |at: usize, len: usize| if len == 0 { at } else { at + 1 };
+    let mut out = format!(
+        "--- a/{path}\n+++ b/{path}\n@@ -{},{} +{},{} @@\n",
+        start(hunk.old_start, hunk.old_len),
+        hunk.old_len,
+        start(hunk.new_start, hunk.new_len),
+        hunk.new_len,
+    );
+    let mut push = |sign: char, line: &str| {
+        out.push(sign);
+        out.push_str(line);
+        if !line.ends_with('\n') {
+            out.push_str("\n\\ No newline at end of file\n");
+        }
+    };
+    for line in &old[hunk.old_start..hunk.old_start + hunk.old_len] {
+        push('-', line);
+    }
+    for line in &new[hunk.new_start..hunk.new_start + hunk.new_len] {
+        push('+', line);
+    }
+    out
+}
+
 #[cfg(test)]
 #[path = "../../../tests/functions/git/diff.rs"]
 mod tests;

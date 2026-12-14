@@ -35,7 +35,14 @@ fn enter_queues_while_answering_and_escape_stops() {
             let mut view = panel.views.remove(&chat.id).unwrap_or_default();
             let focus = std::mem::take(&mut panel.focus);
             panel.inputs.clear();
-            panel.composer(ui, chat, Path::new("/p"), &mut view, focus);
+            let place = Place {
+                project: Path::new("/p"),
+                branch: None,
+                compact: false,
+                file: Some(Path::new("/p/a.rs")),
+                selected: None,
+            };
+            panel.composer(ui, chat, &place, &mut view, focus);
             panel.views.insert(chat.id, view);
         });
         output.textures_delta.clear();
@@ -79,6 +86,8 @@ fn the_whole_panel_draws_with_its_lists() {
         project: &dir,
         branch: Some("main"),
         compact: false,
+        file: None,
+        selected: None,
     };
     let frame = |panel: &mut ChatPanel, chat: &mut Chat, events: Vec<egui::Event>| {
         let input = egui::RawInput {
@@ -131,6 +140,8 @@ fn the_side_question_panel_draws_wide_and_narrow() {
         project: Path::new("/p"),
         branch: None,
         compact: false,
+        file: None,
+        selected: None,
     };
     for width in [900.0, 400.0] {
         for _ in 0..3 {

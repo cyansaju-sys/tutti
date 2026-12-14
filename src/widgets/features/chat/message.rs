@@ -117,6 +117,39 @@ fn user(ui: &mut Ui, message: &Message) {
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            if let Some((path, (first, last))) = &message.snippet {
+                // La selección del editor, como ficha encima del texto.
+                Frame::NONE
+                    .fill(overlay(13))
+                    .stroke(Stroke::new(1.0, LINE.get()))
+                    .corner_radius(6.0)
+                    .inner_margin(Margin::symmetric(6, 1))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            ui.add(
+                                egui::Image::new(egui::include_image!(
+                                    "../../../../assets/menu/code.svg"
+                                ))
+                                .tint(MUTED.get())
+                                .fit_to_exact_size(egui::vec2(12.0, 12.0)),
+                            );
+                            let name = path.file_name().unwrap_or_default().to_string_lossy();
+                            ui.label(RichText::new(name).size(11.0).color(TEXT.get()));
+                            let lines = if first == last {
+                                format!("{first}")
+                            } else {
+                                format!("{first}-{last}")
+                            };
+                            ui.label(RichText::new(lines).size(10.5).color(MUTED.get()));
+                        })
+                        .response
+                        .on_hover_text(path.display().to_string());
+                    });
+                if !message.text.is_empty() || !message.images.is_empty() {
+                    ui.add_space(4.0);
+                }
+            }
             if !message.images.is_empty() {
                 // Las imágenes, como fichas encima del texto.
                 ui.horizontal_wrapped(|ui| {

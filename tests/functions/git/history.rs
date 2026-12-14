@@ -47,3 +47,32 @@ fn operations_reject_bad_input() {
         (3, 1, 'D')
     );
 }
+
+#[test]
+fn file_log_lists_only_commits_that_touched_the_file() {
+    let root = std::env::temp_dir().join(format!("tutti-filelog-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let git = |args: &[&str]| run(&root, args).unwrap();
+    git(&["init", "-q"]);
+    git(&["config", "user.email", "t@t"]);
+    git(&["config", "user.name", "t"]);
+    for (file, text, message) in [
+        ("a.txt", "1", "uno"),
+        ("b.txt", "1", "otro"),
+        ("a.txt", "2", "dos"),
+    ] {
+        std::fs::write(root.join(file), text).unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", message]);
+    }
+    let subjects: Vec<String> = file_log(&root, "a.txt")
+        .into_iter()
+        .map(|c| c.subject)
+        .collect();
+    assert_eq!(subjects, ["dos", "uno"]);
+    // Trae la fecha local ya formateada («día/mes/año, hora»).
+    let date = &file_log(&root, "a.txt")[0].date;
+    assert!(date.contains('/') && date.contains(':'), "{date}");
+    let _ = std::fs::remove_dir_all(&root);
+}

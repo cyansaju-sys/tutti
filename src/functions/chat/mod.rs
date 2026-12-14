@@ -20,7 +20,10 @@ use client::Client;
 pub use conversation::{Agent, Conversation, MODES, Mode, Role};
 
 use crate::functions::editor::lsp::Wake;
-use crate::functions::{ai::agents, system::prefs, system::storage};
+use crate::functions::{
+    ai::{agent_ref, agents},
+    system::{prefs, storage},
+};
 use crate::i18n::{t, tv};
 
 /// Las herramientas permitidas «siempre» en cada proyecto, con la clave de la app anterior.
@@ -71,6 +74,8 @@ pub struct Tab {
     pub mode: Mode,
     /// Imágenes que irán con el próximo mensaje.
     pub attached: Vec<PathBuf>,
+    /// La selección del editor que irá con el próximo mensaje: archivo y líneas.
+    pub snippet: Option<(PathBuf, (usize, usize))>,
     /// Los mensajes escritos mientras respondía.
     queue: Vec<String>,
     /// El hilo de preguntas al margen («/btw») y si su panel está abierto.
@@ -508,11 +513,24 @@ impl Chat {
         if text.is_empty() && self.attached.is_empty() {
             return;
         }
+        let agent = self.conversation.agent;
+        let snippet = self.snippet.take();
+        // El agente recibe «ruta:líneas» tras el texto; la burbuja solo lo muestra aparte.
+        let reference = snippet
+            .as_ref()
+            .map(|(path, lines)| agent_ref::selection(agent.command(), &project, path, *lines, ""));
         if self.conversation.running {
-            self.queue.push(text.to_owned());
+            let queued = match &reference {
+                Some(reference) => format!("{text}\n\n{}", reference.trim_end()),
+                None => text.to_owned(),
+            };
+            self.queue.push(queued);
             return;
         }
-        let agent = self.conversation.agent;
+        let to_agent = match &reference {
+            Some(reference) => format!("{text}\n\n{}", reference.trim_end()),
+            None => text.to_owned(),
+        };
         let images = std::mem::take(&mut self.attached);
         let sent: Vec<_> = images
             .iter()
@@ -523,7 +541,9 @@ impl Chat {
             })
             .collect();
         self.conversation.suggestion = None;
-        self.conversation.add(Role::User, text).images = sent;
+        let message = self.conversation.add(Role::User, text);
+        message.images = sent;
+        message.snippet = snippet;
         self.conversation.save_times();
         let Some(executable) = executable(agent) else {
             let missing = tv("m.ag.notFound", &[("command", agent.command())]);
@@ -538,7 +558,7 @@ impl Chat {
             "agent": agent.command(),
             "executable": executable,
             "project": project,
-            "text": mentions::expand(&project, text),
+            "text": mentions::expand(&project, &to_agent),
             "session": self.conversation.session,
             "mode": self.mode.id(),
             "model": self.model().map(|m| m.value.clone()),

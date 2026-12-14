@@ -19,7 +19,8 @@ use crate::functions::editor::lines::{self, Edit};
 use crate::functions::editor::problems::Problem;
 use crate::functions::git::conflicts::{self, Choice};
 use crate::functions::git::diff::{self as git_diff, Row};
-use crate::functions::git::{Mark, ago};
+use crate::functions::git::history::Commit;
+use crate::functions::git::{HunkAction, Mark, ago};
 use crate::functions::system::prefs;
 use crate::functions::system::session::Session;
 use crate::i18n::{t, tv};
@@ -64,12 +65,37 @@ const RAINBOW: [(u8, u8, u8); 4] = [
 ];
 const RAINBOW_ALPHA: f32 = 0.45;
 
+/// Una acción pedida sobre un commit del historial de un archivo.
+pub struct LogRequest {
+    pub top: PathBuf,
+    pub path: String,
+    pub commit: Commit,
+    pub action: git_widgets::file_log::Action,
+}
+
+/// Preparar, quitar o descartar el bloque `index` de una comparación.
+pub struct HunkRequest {
+    pub source: git_diff::Source,
+    pub index: usize,
+    pub action: HunkAction,
+}
+
 enum Content {
     Text,
     /// Comparación de dos versiones (solo se lee).
     Diff {
         label: String,
         rows: Vec<Row>,
+        /// De dónde sale, si se puede actuar sobre sus bloques.
+        source: Option<git_diff::Source>,
+    },
+    /// Los commits que tocaron un archivo.
+    FileLog {
+        top: PathBuf,
+        path: String,
+        commits: Vec<Commit>,
+        /// Lo escrito en el filtro.
+        query: String,
     },
     /// El grafo de commits: lo dibuja la aplicación.
     Graph,
@@ -280,7 +306,7 @@ impl Doc {
     fn is_virtual(&self) -> bool {
         matches!(
             self.content,
-            Content::Diff { .. } | Content::Graph | Content::News
+            Content::Diff { .. } | Content::FileLog { .. } | Content::Graph | Content::News
         )
     }
 
@@ -354,6 +380,8 @@ impl Doc {
 pub struct FileEditor {
     /// El editor ocupa todo el hueco: el chat se esconde.
     pub maximized: bool,
+    /// Hay un chat de agente al lado: solo entonces tiene sentido agrandar el editor.
+    pub agent_mode: bool,
     docs: Vec<Doc>,
     active: usize,
     /// La pestaña extra (la del formulario de creación de Tutti) está en primer plano.
@@ -362,6 +390,12 @@ pub struct FileEditor {
     opened: bool,
     /// El cuadro de buscar en el archivo (Ctrl+F), si está abierto.
     find: Option<Find>,
+    /// Archivo cuyo historial se pidió desde la barra; lo recoge la aplicación.
+    history_request: Option<PathBuf>,
+    /// Lo que se pidió en un historial de archivo; lo recoge la aplicación.
+    log_request: Option<LogRequest>,
+    /// Bloque de una comparación sobre el que se pidió actuar; lo recoge la aplicación.
+    hunk: Option<HunkRequest>,
     /// Archivo con cambios que se quiere cerrar, y la pregunta.
     closing: Option<(PathBuf, Confirm)>,
     /// Archivo que se quiere devolver a lo guardado en disco, y la pregunta.
@@ -669,6 +703,37 @@ impl FileEditor {
         Some((doc.path.clone(), (first, last), code))
     }
 
+    /// El archivo de texto activo.
+    pub fn active_file(&self) -> Option<&Path> {
+        let doc = self.docs.get(self.active)?;
+        if !matches!(doc.content, Content::Text) || doc.is_virtual() {
+            return None;
+        }
+        Some(&doc.path)
+    }
+
+    /// Las líneas (primera y última, desde 1) que abarca la selección del archivo activo y la selección misma (para
+    /// reconocerla). `None` si no hay nada seleccionado.
+    pub fn selected_lines(&self) -> Option<((usize, usize), (usize, usize))> {
+        let doc = self.docs.get(self.active)?;
+        let (from, to) = doc.selection;
+        if from == to || !matches!(doc.content, Content::Text) || doc.is_virtual() {
+            return None;
+        }
+        let (a, b) = (
+            byte_at(&doc.text, from.min(to)),
+            byte_at(&doc.text, from.max(to)),
+        );
+        let end = if doc.text[..b].ends_with('\n') && b > a {
+            b - 1
+        } else {
+            b
+        };
+        let first = doc.text[..a].matches('\n').count() + 1;
+        let last = first + doc.text[a..end].matches('\n').count();
+        Some(((first, last), (from, to)))
+    }
+
     /// El archivo en el que se está escribiendo, su texto y el cursor en bytes.
     pub fn caret(&self) -> Option<(&Path, &str, usize)> {
         let doc = self.docs.get(self.active)?;
@@ -766,7 +831,14 @@ impl FileEditor {
         }
     }
 
-    pub fn open_diff(&mut self, path: PathBuf, label: String, before: &str, after: &str) {
+    pub fn open_diff(
+        &mut self,
+        path: PathBuf,
+        label: String,
+        before: &str,
+        after: &str,
+        source: Option<git_diff::Source>,
+    ) {
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -774,8 +846,39 @@ impl FileEditor {
         let content = Content::Diff {
             rows: git_diff::rows(before, after),
             label: label.clone(),
+            source,
         };
         self.open_virtual(Doc::virtual_tab(path, format!("{name} ({label})"), content));
+    }
+
+    /// El bloque que se pidió preparar, quitar o descartar, si lo hubo.
+    pub fn take_hunk(&mut self) -> Option<HunkRequest> {
+        self.hunk.take()
+    }
+
+    pub fn open_file_log(&mut self, top: PathBuf, path: String, commits: Vec<Commit>) {
+        let name = Path::new(&path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let title = format!("{name} ({})", t("git.fileLog"));
+        let content = Content::FileLog {
+            top: top.clone(),
+            path: path.clone(),
+            commits,
+            query: String::new(),
+        };
+        self.open_virtual(Doc::virtual_tab(top.join(path), title, content));
+    }
+
+    /// El archivo del que se pidió el historial con el reloj, si se pidió.
+    pub fn take_history_request(&mut self) -> Option<PathBuf> {
+        self.history_request.take()
+    }
+
+    /// La acción pedida en un historial de archivo, si la hubo.
+    pub fn take_log_request(&mut self) -> Option<LogRequest> {
+        self.log_request.take()
     }
 
     pub fn open_graph(&mut self) {
@@ -916,8 +1019,43 @@ impl FileEditor {
             return shown;
         }
         Self::crumbs(ui, doc, root);
-        if let Content::Diff { label, rows } = &doc.content {
-            git_widgets::diff::show(ui, rows, label);
+        if let Content::FileLog {
+            top,
+            path,
+            commits,
+            query,
+        } = &mut doc.content
+        {
+            if let Some((n, action)) = git_widgets::file_log::show(ui, commits, query) {
+                self.log_request = commits.get(n).map(|commit| LogRequest {
+                    top: top.clone(),
+                    path: path.clone(),
+                    commit: commit.clone(),
+                    action,
+                });
+            }
+            return shown;
+        }
+        if let Content::Diff {
+            label,
+            rows,
+            source,
+        } = &doc.content
+        {
+            let actions: &[HunkAction] = match source {
+                Some(s) if s.staged => &[HunkAction::Unstage],
+                Some(_) => &[HunkAction::Stage, HunkAction::Discard],
+                None => &[],
+            };
+            if let Some((index, action)) = git_widgets::diff::show(ui, rows, label, actions)
+                && let Some(source) = source
+            {
+                self.hunk = Some(HunkRequest {
+                    source: source.clone(),
+                    index,
+                    action,
+                });
+            }
             return shown;
         }
 
@@ -989,6 +1127,29 @@ impl FileEditor {
     /// Fila de pestañas, con el aspecto de `ui::tab`.
     /// Devuelve `true` si se cerró la pestaña extra.
     /// El botón de agrandar (o devolver al tamaño de antes) al final de la fila de pestañas.
+    /// El reloj: abre el historial del archivo que se está viendo. `slot` cuenta desde la derecha.
+    fn history_button(&mut self, ui: &mut Ui, row: Rect, slot: f32, path: &Path) {
+        let rect = Rect::from_center_size(
+            pos2(row.right() - 18.0 - slot, row.bottom() - tab::HEIGHT / 2.0),
+            vec2(22.0, 22.0),
+        );
+        let response = ui.interact(rect, Id::unique("editor-history"), Sense::click());
+        let color = if response.hovered() {
+            ui.painter().rect_filled(rect, 6.0, overlay(18));
+            TEXT.get()
+        } else {
+            MUTED.get()
+        };
+        let (p, c) = (ui.painter(), rect.center());
+        let stroke = Stroke::new(1.2, color);
+        p.circle_stroke(c, 6.0, stroke);
+        p.line_segment([c, c + vec2(0.0, -3.5)], stroke);
+        p.line_segment([c, c + vec2(2.8, 1.5)], stroke);
+        if response.on_hover_text(t("fs.history")).clicked() {
+            self.history_request = Some(path.to_path_buf());
+        }
+    }
+
     fn maximize_button(&mut self, ui: &mut Ui, row: Rect) {
         let rect = Rect::from_center_size(
             pos2(row.right() - 18.0, row.bottom() - tab::HEIGHT / 2.0),
@@ -1001,28 +1162,7 @@ impl FileEditor {
         } else {
             MUTED.get()
         };
-        let stroke = Stroke::new(1.2, color);
-        let c = rect.center();
-        let p = ui.painter();
-        let square = |at: egui::Vec2| {
-            p.rect_stroke(
-                Rect::from_center_size(c + at, vec2(7.0, 7.0)),
-                1.0,
-                stroke,
-                egui::StrokeKind::Inside,
-            );
-        };
-        if self.maximized {
-            square(vec2(1.5, -1.5));
-            square(vec2(-1.5, 1.5));
-        } else {
-            p.rect_stroke(
-                Rect::from_center_size(c, vec2(9.0, 9.0)),
-                1.0,
-                stroke,
-                egui::StrokeKind::Inside,
-            );
-        }
+        crate::ui::glyphs::expand(ui.painter(), rect.center(), self.maximized, color);
         let tip = t(if self.maximized {
             "ed.restore"
         } else {
@@ -1070,12 +1210,24 @@ impl FileEditor {
         let mut close = None;
         let mut select = None;
         tab::bar(ui.painter(), row, tab::CARD_TOP);
+        // El reloj solo sale con un archivo de texto delante; el de agrandar, en modo agente.
+        let file = self
+            .text_path()
+            .filter(|_| extra.is_none() || !self.extra_active)
+            .map(Path::to_path_buf);
+        let slots = usize::from(self.agent_mode) + usize::from(file.is_some());
         // Pegadas a la línea de abajo.
         let inner = Rect::from_min_max(
             pos2(row.left(), row.bottom() - tab::HEIGHT),
-            pos2(row.right() - 34.0, row.bottom()),
+            pos2(row.right() - 34.0 * slots as f32, row.bottom()),
         );
-        self.maximize_button(ui, row);
+        if self.agent_mode {
+            self.maximize_button(ui, row);
+        }
+        if let Some(path) = file {
+            let slot = if self.agent_mode { 28.0 } else { 0.0 };
+            self.history_button(ui, row, slot, &path);
+        }
         let mut tabs_ui = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(inner)
@@ -1298,7 +1450,8 @@ impl FileEditor {
         };
         let (text_area, map_area) = area.split_left_right_at_x(area.right() - map_width);
 
-        let mut scroll = ScrollArea::both()
+        // Con ajuste de línea no hay desplazamiento horizontal: el texto se parte al ancho.
+        let mut scroll = ScrollArea::new([!wrap, true])
             .auto_shrink([false, false])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .id_salt(("file-editor", &salt));

@@ -615,11 +615,12 @@ impl App {
         if self.terminals.open {
             let cwd = self.cwd();
             let height = ui.available_height();
-            // Maximizado usa otro id: así el tamaño que tenía el panel se conserva al restaurarlo.
+            // Maximizado ocupa todo el hueco y usa otro id: así el tamaño que tenía el panel se conserva
+            // al restaurarlo.
             let panel = if self.terminals.maximized {
                 egui::Panel::bottom("terminal-max")
                     .resizable(false)
-                    .exact_size((height - 40.0).max(90.0))
+                    .exact_size(height.max(90.0))
             } else {
                 egui::Panel::bottom("terminal")
                     .resizable(true)
@@ -656,6 +657,7 @@ impl App {
                     self.editor.show_extra(); // acaba de abrirse: se pone delante
                 }
                 self.form_tab = title.is_some();
+                self.editor.agent_mode = self.chat_project().is_some();
                 let opened = self.editor.take_opened();
                 if let Some(project) = self.chat_project() {
                     let alone = !self.panes.any() && self.editor.is_empty() && title.is_none();

@@ -25,6 +25,20 @@ pub fn chevron(painter: &egui::Painter, c: Pos2, open: bool, color: egui::Color3
     painter.line_segment([b, d], stroke);
 }
 
+/// Agrandar (esquinas hacia fuera) o devolver al tamaño de antes (esquinas hacia dentro).
+pub fn expand(painter: &egui::Painter, c: Pos2, restore: bool, color: egui::Color32) {
+    let stroke = Stroke::new(1.3, color);
+    // Distancia del centro a cada esquina y largo de cada brazo.
+    let (reach, arm) = if restore { (2.0, 3.0) } else { (5.0, 3.5) };
+    for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        let corner = pos2(c.x + sx * reach, c.y + sy * reach);
+        // Hacia fuera los brazos entran hacia el centro; hacia dentro, salen de él.
+        let out = if restore { 1.0 } else { -1.0 };
+        painter.line_segment([corner, pos2(corner.x + sx * arm * out, corner.y)], stroke);
+        painter.line_segment([corner, pos2(corner.x, corner.y + sy * arm * out)], stroke);
+    }
+}
+
 /// Los iconos de los botones se dibujaron para 16 px; se escalan al tamaño de los de las filas.
 const ICON_SCALE: f32 = ICON / 16.0;
 

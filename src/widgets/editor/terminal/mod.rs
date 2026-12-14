@@ -293,8 +293,26 @@ impl Terminal {
             if response.drag_started_by(egui::PointerButton::Primary) {
                 self.selection = Some((cell_at(p), cell_at(p)));
             } else if response.dragged_by(egui::PointerButton::Primary) {
+                // Al arrastrar fuera del área, el historial avanza para seguir seleccionando.
+                let beyond = if p.y > area.bottom() {
+                    -(p.y - area.bottom())
+                } else if p.y < area.top() {
+                    area.top() - p.y
+                } else {
+                    0.0
+                };
+                let shift = if beyond == 0.0 {
+                    0
+                } else {
+                    self.drag_scroll(beyond, cell_h)
+                };
                 if let Some((anchor, _)) = self.selection {
-                    self.selection = Some((anchor, cell_at(p)));
+                    // El contenido se desplazó: el ancla lo acompaña para seguir en el mismo texto.
+                    let row = (i64::from(anchor.0) + shift).clamp(0, i64::from(rows) - 1) as u16;
+                    self.selection = Some(((row, anchor.1), cell_at(p)));
+                }
+                if beyond != 0.0 {
+                    ui.ctx().request_repaint();
                 }
             } else if response.clicked_by(egui::PointerButton::Primary) {
                 self.selection = None;
@@ -338,9 +356,23 @@ impl Terminal {
             });
             self.handle_input(ui);
         }
+        let mut hover_link: Option<(u16, usize, usize)> = None;
         if response.hovered() {
             let at = response.hover_pos().map(cell_at);
             self.handle_scroll(ui, cell_h, at);
+            // El enlace bajo el puntero se subraya; con Ctrl+clic se abre.
+            if let Some((row, col)) = at
+                && let Some((url, first, last)) = self.link_at(row, col)
+            {
+                hover_link = Some((row, first, last));
+                if ui.input(|i| i.modifiers.command) {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    if response.clicked_by(egui::PointerButton::Primary) {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                        self.selection = None;
+                    }
+                }
+            }
         }
 
         let Ok(mut guard) = self.session.parser.lock() else {
@@ -499,6 +531,16 @@ impl Terminal {
                 );
             }
         }
+        // Enlace bajo el puntero: subrayado de toda su extensión.
+        if let Some((row, first, last)) = hover_link {
+            let start = at(row, first as u16);
+            let end = at(row, last as u16 + 1);
+            painter.hline(
+                start.x..=end.x,
+                start.y + cell_h - 1.0,
+                Stroke::new(1.0, ACCENT.get()),
+            );
+        }
         if scrolled {
             painter.text(
                 outer.right_top() + vec2(-16.0, 8.0),
@@ -612,6 +654,62 @@ impl Terminal {
             }
         }
         self.send(&bytes);
+    }
+
+    /// Enlace `http(s)://` que cubre la celda indicada de la pantalla visible.
+    fn link_at(&self, row: u16, col: u16) -> Option<(String, usize, usize)> {
+        let guard = self.session.parser.lock().ok()?;
+        let screen = guard.screen();
+        let cells: Vec<char> = (0..self.size.1)
+            .map(|c| {
+                screen
+                    .cell(row, c)
+                    .and_then(|cell| cell.contents().chars().next())
+                    .filter(|ch| !ch.is_whitespace())
+                    .unwrap_or(' ')
+            })
+            .collect();
+        let col = usize::from(col);
+        if cells.get(col).is_none_or(|c| *c == ' ') {
+            return None;
+        }
+        let mut from = col;
+        while from > 0 && cells[from - 1] != ' ' {
+            from -= 1;
+        }
+        let mut to = col;
+        while to + 1 < cells.len() && cells[to + 1] != ' ' {
+            to += 1;
+        }
+        let token: String = cells[from..=to].iter().collect();
+        // Último inicio de enlace que queda a la izquierda (o justo en) la celda.
+        let start = ["https://", "http://"]
+            .iter()
+            .flat_map(|p| token.match_indices(p).map(|(i, _)| i))
+            .filter(|i| token[..*i].chars().count() <= col - from)
+            .max()?;
+        let url =
+            token[start..].trim_end_matches(['.', ',', ';', ':', ')', ']', '}', '\'', '"', '>']);
+        let first = from + token[..start].chars().count();
+        let last = first + url.chars().count() - 1;
+        (url.len() > "https://".len() && col <= last).then(|| (url.to_owned(), first, last))
+    }
+
+    /// Desplaza el historial mientras se arrastra la selección fuera del área (`beyond` > 0 hacia
+    /// arriba). Devuelve cuántas filas se movió el contenido en pantalla (positivo = hacia abajo).
+    fn drag_scroll(&mut self, beyond: f32, cell_h: f32) -> i64 {
+        let step = ((beyond.abs() / cell_h).ceil() as i64).clamp(1, 4);
+        let lines = if beyond > 0.0 { step } else { -step };
+        let Ok(mut p) = self.session.parser.lock() else {
+            return 0;
+        };
+        let screen = p.screen_mut();
+        if screen.alternate_screen() {
+            return 0;
+        }
+        let before = screen.scrollback() as i64;
+        screen.set_scrollback((before + lines).max(0) as usize);
+        screen.scrollback() as i64 - before
     }
 
     /// Mayús+Re Pág / Av Pág: una pantalla del historial.
@@ -1156,30 +1254,7 @@ impl Terminals {
             } else {
                 "Maximizar panel"
             },
-            &|p, c, col| {
-                let s = Stroke::new(1.2, col);
-                if maximized {
-                    p.rect_stroke(
-                        Rect::from_center_size(c + vec2(1.0, -1.0), vec2(7.0, 7.0)),
-                        1.0,
-                        s,
-                        egui::StrokeKind::Inside,
-                    );
-                    p.rect_stroke(
-                        Rect::from_center_size(c + vec2(-1.5, 1.5), vec2(7.0, 7.0)),
-                        1.0,
-                        s,
-                        egui::StrokeKind::Inside,
-                    );
-                } else {
-                    p.rect_stroke(
-                        Rect::from_center_size(c, vec2(9.0, 9.0)),
-                        1.0,
-                        s,
-                        egui::StrokeKind::Inside,
-                    );
-                }
-            },
+            &|p, c, col| crate::ui::glyphs::expand(p, c, maximized, col),
         ) {
             self.maximized = !self.maximized;
         }

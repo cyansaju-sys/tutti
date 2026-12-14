@@ -51,6 +51,10 @@ pub struct Place<'a> {
     pub branch: Option<&'a str>,
     /// La columna de chats no cabe: la cabecera ofrece empezar otro.
     pub compact: bool,
+    /// El archivo abierto en el editor: va con el chat como contexto.
+    pub file: Option<&'a Path>,
+    /// Líneas seleccionadas en el editor y la selección, para poder descartarla.
+    pub selected: Option<((usize, usize), (usize, usize))>,
 }
 
 /// Lo de la interfaz que es propio de cada conversación.
@@ -67,6 +71,10 @@ struct View {
     models: Option<picker::Pick>,
     /// El tamaño de cada imagen adjunta.
     sizes: HashMap<PathBuf, String>,
+    /// La selección del editor que se quitó del chat con la ×.
+    dropped: Option<(usize, usize)>,
+    /// La selección que va con el próximo mensaje: archivo y líneas.
+    snippet: Option<(PathBuf, (usize, usize))>,
     /// Lo escrito en la pregunta al margen.
     aside: String,
     /// La imagen pegada que se está guardando.
@@ -181,7 +189,7 @@ impl ChatPanel {
                 .show(ui, |ui| {
                     narrow(ui, |ui| {
                         requests::show(ui, chat, &mut view.draft, place.project);
-                        self.composer(ui, chat, place.project, &mut view, focus);
+                        self.composer(ui, chat, place, &mut view, focus);
                     });
                 });
             let revision = chat.conversation.revision();
@@ -225,7 +233,7 @@ impl ChatPanel {
                 narrow(ui, |ui| {
                     chips(ui, chat, place);
                     ui.add_space(6.0);
-                    self.composer(ui, chat, place.project, view, focus);
+                    self.composer(ui, chat, place, view, focus);
                 });
             });
         // El saludo, justo en el centro del espacio que queda (unos 50 px de alto).

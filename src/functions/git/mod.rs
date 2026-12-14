@@ -255,6 +255,38 @@ pub fn commit(root: &Path, message: &str, amend: bool) -> Result<(), String> {
     run(root, &["commit", "-m", message]).map(drop)
 }
 
+/// Qué hacer con un bloque de cambios.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HunkAction {
+    /// Pasa el bloque del disco a lo preparado.
+    Stage,
+    /// Saca el bloque de lo preparado.
+    Unstage,
+    /// Deshace el bloque en el disco.
+    Discard,
+}
+
+/// Aplica un solo bloque de la comparación `before` → `after` de un archivo.
+pub fn apply_hunk(
+    root: &Path,
+    path: &str,
+    before: &str,
+    after: &str,
+    index: usize,
+    action: HunkAction,
+) -> Result<(), String> {
+    let hunk = *diff::hunks(before, after)
+        .get(index)
+        .ok_or_else(|| t("git.hunkGone").to_owned())?;
+    let patch = diff::patch(path, before, after, hunk);
+    let args: &[&str] = match action {
+        HunkAction::Stage => &["apply", "--cached", "--unidiff-zero", "-"],
+        HunkAction::Unstage => &["apply", "--cached", "--reverse", "--unidiff-zero", "-"],
+        HunkAction::Discard => &["apply", "--reverse", "--unidiff-zero", "-"],
+    };
+    run_with(root, args, Some(patch.as_bytes())).map(drop)
+}
+
 /// Cancela la operación con conflictos que haya a medias.
 pub fn abort_operation(root: &Path) -> Result<(), String> {
     let has = |name: &str| run(root, &["rev-parse", "-q", "--verify", name]).is_ok();
