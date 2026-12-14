@@ -1,6 +1,6 @@
 [package]
 name = "tutti"
-version = "1.6.5"
+version = "1.6.6"
 edition = "2024"
 description = "Tutti"
 license = "MIT"

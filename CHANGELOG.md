@@ -2,6 +2,23 @@
 
 Cada versión lleva su sección `## Nombre edicion (x.y.z)` (el nombre es opcional) con frases pensadas para quien usa la app. Tutti las muestra una vez, la primera vez que se abre tras actualizar.
 
+## Tutti Saxofón (1.6.6)
+
+### Terminales
+
+- **Seleccionar bajando:** al arrastrar para seleccionar y sacar el ratón por abajo o por arriba, el historial se desplaza solo.
+- **Enlaces:** al pasar el ratón sobre un enlace `http` o `https` se subraya, y con Ctrl+clic se abre en el navegador.
+- **Maximizado de verdad:** el panel de terminales maximizado ocupa todo el hueco, sin dejar un trozo del editor.
+
+### Git
+
+- **Preparar por bloques:** en la comparación de un archivo, cada bloque de cambios tiene sus botones: Preparar y Descartar si está sin preparar, Quitar si ya está preparado.
+- **Historial de un archivo:** nuevo reloj en la barra del editor (y «Historial del archivo» en el menú del explorador) con los commits que tocaron el archivo, un filtro por mensaje, autor o hash, y por commit los botones Suave, Duro, Etiqueta y Rama. Un clic en la fila abre lo que cambió.
+
+### Editor
+
+- **Botón de agrandar:** solo aparece en modo chat, y tanto él como el del panel de terminales usan un icono de cuatro esquinas para distinguirlos de los de la ventana.
+
 ## Tutti Saxofón (1.6.5)
 
 ### Modo chat
