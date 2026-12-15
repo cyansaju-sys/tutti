@@ -22,11 +22,14 @@ use crate::i18n::t;
 use crate::ui::palette;
 use crate::ui::tab;
 use crate::ui::theme;
-use crate::ui::theme::{ACCENT, DANGER, MUTED, TERMINAL, TERMINAL_BAR, TEXT, overlay};
+use crate::ui::theme::{ACCENT, BG, DANGER, MUTED, TERMINAL, TERMINAL_BAR, TEXT, overlay};
 
 const FONT_SIZE: f32 = 12.0;
 const SCROLLBACK: usize = 5000;
 const HEADER_HEIGHT: f32 = tab::BAR;
+/// Hueco y esquinas de los paneles de la vista dividida.
+const SPLIT_GAP: f32 = 2.0;
+const SPLIT_RADIUS: f32 = 0.0;
 const LIST_WIDTH: f32 = 150.0;
 const LIST_MIN_WIDTH: f32 = 100.0;
 const ROW_HEIGHT: f32 = tab::HEIGHT + 4.0;
@@ -260,11 +263,11 @@ impl Terminal {
 
         // Se reserva todo el espacio: así el panel recuerda la altura a la que se estira.
         let (outer, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
-        // Márgenes como en la app anterior: px-2, pt-1.5, pb-3.
+        // El mismo margen (8 px) en los cuatro lados.
         let area = if self.edge {
             outer
         } else {
-            Rect::from_min_max(outer.min + vec2(8.0, 6.0), outer.max - vec2(8.0, 12.0))
+            Rect::from_min_max(outer.min + vec2(8.0, 8.0), outer.max - vec2(8.0, 8.0))
         };
         let cols = (area.width() / cell_w).floor().max(2.0) as u16;
         let rows = (area.height() / cell_h).floor().max(1.0) as u16;
@@ -365,6 +368,18 @@ impl Terminal {
                 && let Some((url, first, last)) = self.link_at(row, col)
             {
                 hover_link = Some((row, first, last));
+                egui::Tooltip::for_widget(&response)
+                    .at_pointer()
+                    .gap(12.0)
+                    .width(320.0)
+                    .show(|ui| {
+                        ui.label(&url);
+                        ui.label(
+                            egui::RichText::new(t("term.openLink"))
+                                .size(10.0)
+                                .color(MUTED.get()),
+                        );
+                    });
                 if ui.input(|i| i.modifiers.command) {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     if response.clicked_by(egui::PointerButton::Primary) {
@@ -1006,6 +1021,10 @@ pub struct Terminals {
     error: Option<String>,
     /// Se está viendo la pestaña «Problemas» en vez de la terminal.
     show_problems: bool,
+    /// Título de la terminal que se ve a la izquierda de la activa (vista dividida).
+    split: Option<String>,
+    /// Qué parte del ancho ocupa la terminal de la izquierda al dividir; se cambia arrastrando el borde.
+    split_ratio: Option<f32>,
 }
 
 impl Terminals {
@@ -1026,6 +1045,31 @@ impl Terminals {
         }
     }
 
+    /// El lugar de la terminal que va dividida junto a la activa, si sigue abierta.
+    fn second(&self) -> Option<usize> {
+        let title = self.split.as_ref()?;
+        self.items
+            .iter()
+            .position(|t| &t.title == title)
+            .filter(|&at| at != self.active)
+    }
+
+    /// Abre otra terminal junto a la activa: las dos se ven a la vez.
+    pub fn split(&mut self, ctx: &egui::Context, cwd: &Path) {
+        let previous = self.active;
+        let title = self.items.get(previous).map(|t| t.title.clone());
+        let before = self.items.len();
+        self.add(ctx, cwd);
+        if self.items.len() > before {
+            self.split = title;
+            // La nueva va justo detrás de la que se divide: en la lista se ven unidas.
+            let at = (previous + 1).min(before);
+            let new = self.items.remove(before);
+            self.items.insert(at, new);
+            self.active = at;
+        }
+    }
+
     /// Muestra u oculta el panel; las sesiones siguen vivas mientras está oculto.
     pub fn toggle(&mut self, ctx: &egui::Context, cwd: &Path) {
         if self.open && !self.show_problems {
@@ -1041,6 +1085,7 @@ impl Terminals {
     /// Cierra todas las sesiones (al soltarlas se mata su proceso) y el panel.
     pub fn close_all(&mut self) {
         self.items.clear();
+        self.split = None;
         self.active = 0;
         self.open = false;
     }
@@ -1067,8 +1112,9 @@ impl Terminals {
             && !self.show_problems
             && self
                 .items
-                .get(self.active)
-                .is_some_and(|t| ctx.memory(|m| m.has_focus(t.id())))
+                .iter()
+                .enumerate()
+                .any(|(at, t)| (at == self.active || Some(at) == self.second()) && t.focused(ctx))
     }
 
     /// Devuelve el archivo del problema pulsado.
@@ -1122,6 +1168,8 @@ impl Terminals {
         if list_width > 0.0 {
             let list = Rect::from_min_max(pos2(term_rect.right(), body.top()), body.max);
             self.list(ui, list);
+            // Una sombra suave separa las terminales de su lista.
+            edge_shadow(ui.painter(), term_rect.right(), body.y_range());
         }
 
         if let Some(error) = &self.error {
@@ -1133,8 +1181,48 @@ impl Terminals {
                 DANGER.get(),
             );
         }
-        if let Some(t) = self.items.get_mut(self.active) {
-            ui.scope_builder(UiBuilder::new().max_rect(term_rect), |ui| t.ui(ui));
+        match self.second() {
+            Some(left) => {
+                // Dos tarjetas lado a lado, con un hueco entre ellas, como el resto de paneles.
+                let ratio = self.split_ratio.unwrap_or(0.5).clamp(0.15, 0.85);
+                let half = ((term_rect.width() - SPLIT_GAP) * ratio).floor();
+                let first = Rect::from_min_size(term_rect.min, vec2(half, term_rect.height()));
+                let second = Rect::from_min_max(
+                    pos2(first.right() + SPLIT_GAP, term_rect.top()),
+                    term_rect.max,
+                );
+                ui.painter().rect_filled(term_rect, 0.0, BG.get());
+                for card in [first, second] {
+                    ui.painter().rect_filled(card, SPLIT_RADIUS, TERMINAL.get());
+                }
+                if let Ok([a, b]) = self.items.get_disjoint_mut([left, self.active]) {
+                    ui.scope_builder(UiBuilder::new().max_rect(first), |ui| a.ui(ui));
+                    ui.scope_builder(UiBuilder::new().max_rect(second), |ui| b.ui(ui));
+                }
+                // El hueco entre las dos se arrastra para repartir el ancho.
+                let grip = Rect::from_center_size(
+                    pos2(first.right() + SPLIT_GAP / 2.0, term_rect.center().y),
+                    vec2(SPLIT_GAP + 4.0, term_rect.height()),
+                );
+                let drag = ui.interact(grip, Id::unique("term-split-resize"), Sense::drag());
+                if drag.hovered() || drag.dragged() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                }
+                if let Some(pointer) = drag.interact_pointer_pos() {
+                    let ratio = (pointer.x - term_rect.left()) / term_rect.width();
+                    self.split_ratio = Some(ratio.clamp(0.15, 0.85));
+                }
+                if let Ok([a, b]) = self.items.get_disjoint_mut([left, self.active]) {
+                    ui.scope_builder(UiBuilder::new().max_rect(first), |ui| a.ui(ui));
+                    ui.scope_builder(UiBuilder::new().max_rect(second), |ui| b.ui(ui));
+                }
+            }
+            None => {
+                self.split = None;
+                if let Some(t) = self.items.get_mut(self.active) {
+                    ui.scope_builder(UiBuilder::new().max_rect(term_rect), |ui| t.ui(ui));
+                }
+            }
         }
 
         // Va al final para quedar por encima de la terminal y de la lista.
@@ -1241,6 +1329,7 @@ impl Terminals {
             },
         ) {
             self.items.clear(); // al soltarse, cada sesión mata su shell
+            self.split = None;
             self.error = None;
             self.maximized = false;
             self.open = false;
@@ -1266,6 +1355,18 @@ impl Terminals {
         }) {
             self.add(ui.ctx(), cwd);
         }
+        if button(ui, "split", t("term.split"), &|p, c, col| {
+            let s = Stroke::new(1.2, col);
+            p.rect_stroke(
+                Rect::from_center_size(c, vec2(12.0, 10.0)),
+                1.5,
+                s,
+                egui::StrokeKind::Inside,
+            );
+            p.vline(c.x, (c.y - 5.0)..=(c.y + 5.0), s);
+        }) {
+            self.split(ui.ctx(), cwd);
+        }
         if let Some(t) = self.items.get(self.active) {
             let label = ui
                 .painter()
@@ -1289,6 +1390,12 @@ impl Terminals {
     fn list(&mut self, ui: &mut Ui, rect: Rect) {
         let mut select = None;
         let mut close = None;
+        let second = self.second();
+        // De las dos divididas, la del teclado es la marcada.
+        let current = match second {
+            Some(other) if self.items[other].focused(ui.ctx()) => other,
+            _ => self.active,
+        };
         for (i, t) in self.items.iter().enumerate() {
             let row = Rect::from_min_size(
                 pos2(rect.left() + 1.0, rect.top() + 4.0 + i as f32 * ROW_HEIGHT),
@@ -1296,7 +1403,8 @@ impl Terminals {
             );
             let response = ui.interact(row, Id::unique(("term-row", i)), Sense::click());
             let pill = row.shrink2(vec2(6.0, 2.0));
-            tab::list_row(ui.painter(), pill, i == self.active, response.hovered());
+            let shown = i == self.active || Some(i) == second;
+            tab::list_row(ui.painter(), pill, i == current, response.hovered());
             terminal_icon(
                 ui.painter(),
                 pos2(row.left() + 20.0, row.center().y),
@@ -1307,11 +1415,7 @@ impl Terminals {
                 Align2::LEFT_CENTER,
                 &t.shell,
                 FontId::proportional(12.0),
-                if i == self.active {
-                    TEXT.get()
-                } else {
-                    MUTED.get()
-                },
+                if shown { TEXT.get() } else { MUTED.get() },
             );
             let x_rect =
                 Rect::from_center_size(pos2(row.right() - 20.0, row.center().y), vec2(16.0, 16.0));
@@ -1338,6 +1442,10 @@ impl Terminals {
             }
         }
         if let Some(i) = select {
+            // Elegir la que estaba a la izquierda las intercambia; otra ocupa el lugar de la activa.
+            if second == Some(i) {
+                self.split = self.items.get(self.active).map(|t| t.title.clone());
+            }
             self.active = i;
             self.items[i].focus_next = true;
         }
@@ -1348,6 +1456,26 @@ impl Terminals {
             }
         }
     }
+}
+
+/// Una sombra de 10 px que nace en `x` y se desvanece hacia la derecha, para separar dos zonas.
+fn edge_shadow(painter: &egui::Painter, x: f32, y: egui::Rangef) {
+    const WIDTH: f32 = 10.0;
+    let (dark, clear) = (Color32::from_black_alpha(38), Color32::TRANSPARENT);
+    let mut mesh = egui::Mesh::default();
+    let corner = |pos: Pos2, color: Color32| egui::epaint::Vertex {
+        pos,
+        uv: egui::epaint::WHITE_UV,
+        color,
+    };
+    mesh.vertices = vec![
+        corner(pos2(x, y.min), dark),
+        corner(pos2(x + WIDTH, y.min), clear),
+        corner(pos2(x + WIDTH, y.max), clear),
+        corner(pos2(x, y.max), dark),
+    ];
+    mesh.indices = vec![0, 1, 2, 0, 2, 3];
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// Icono de terminal: ventanita con «>_».

@@ -123,6 +123,24 @@ pub struct Sidebar {
     order: Vec<Tab>,
     /// El icono que se está arrastrando.
     dragged: Option<Tab>,
+    /// Archivos con cambios, para el número sobre el icono de git.
+    pub git_changes: usize,
+}
+
+/// El globo con un número en la esquina de un icono; a partir de 100 pone «99+».
+fn badge(ui: &Ui, center: egui::Pos2, count: usize) {
+    let text = if count > 99 {
+        "99+".to_owned()
+    } else {
+        count.to_string()
+    };
+    let font = egui::FontId::proportional(9.5);
+    let galley = ui.painter().layout_no_wrap(text, font, BG.get());
+    let size = vec2((galley.size().x + 8.0).max(15.0), 15.0);
+    let rect = Rect::from_center_size(center, size);
+    ui.painter().rect_filled(rect, 7.5, ACCENT.get());
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, BG.get());
 }
 
 impl Default for Sidebar {
@@ -135,6 +153,7 @@ impl Default for Sidebar {
             open: true,
             order: ordered(&saved),
             dragged: None,
+            git_changes: 0,
         }
     }
 }
@@ -178,6 +197,9 @@ impl Sidebar {
             Image::new(tab.icon())
                 .tint(tint.gamma_multiply(dim))
                 .paint_at(ui, icon);
+            if tab == Tab::Git && self.git_changes > 0 {
+                badge(ui, button.right_top() + vec2(-3.0, 5.0), self.git_changes);
+            }
             // Mientras se arrastra, sin globos de ayuda que tapen el destino.
             let response = if self.dragged.is_none() {
                 response.on_hover_text(tab.tooltip())
@@ -260,7 +282,15 @@ impl Sidebar {
                         egui::Color32::TRANSPARENT
                     })
                     .corner_radius(6.0);
-                if ui.add(button).clicked() {
+                let response = ui.add(button);
+                if tab == Tab::Git && self.git_changes > 0 {
+                    badge(
+                        ui,
+                        response.rect.right_top() + vec2(-2.0, 2.0),
+                        self.git_changes,
+                    );
+                }
+                if response.clicked() {
                     self.tab = tab;
                 }
             }
