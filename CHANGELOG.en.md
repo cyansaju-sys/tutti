@@ -2,6 +2,22 @@
 
 Each version has its own `## Name editions (x.y.z)` section (the name is optional) with sentences written for people who use the app. Tutti shows them once, the first time it opens after updating. This file is the English version of CHANGELOG.md.
 
+## Tutti Saxofón (1.6.7)
+
+### Chat mode
+
+- **Mods:** scripts in the mods folders can react when a message is sent and when the reply finishes, and can change the message before it goes out.
+- **Conversation usage:** a new command shows what has been spent: cost, input and output tokens and the percentage read from the cache.
+
+### Terminals
+
+- **Split view:** the new "Split terminal" button opens another terminal next to the active one so you see both at once; drag the edge between them to share the width.
+- **Link hint:** hovering a link shows its address and "Ctrl+click to open".
+
+### Git
+
+- **Changes counter:** the sidebar shows a badge with how many changes the repository has.
+
 ## Tutti Saxofón (1.6.6)
 
 ### Terminals
