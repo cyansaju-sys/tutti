@@ -420,6 +420,7 @@ impl App {
                         rect.left()
                     };
                     let bar = Rect::from_min_size(pos2(left, rect.top()), size);
+                    self.sidebar.git_changes = self.git_changes;
                     if !chatting {
                         ui.scope_builder(UiBuilder::new().max_rect(bar), |ui| {
                             let settings = &mut self.settings;

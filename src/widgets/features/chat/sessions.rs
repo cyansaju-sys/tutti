@@ -98,7 +98,7 @@ fn heading(ui: &mut Ui, text: &str, count: Option<usize>) {
 }
 
 /// «Nueva sesión»: un botón ancho, redondeado y con borde de acento.
-fn new_session_button(ui: &mut Ui, label: &str) -> bool {
+fn new_session_button(ui: &mut Ui, label: &str) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
     let hot = response.hovered();
     let fill = if hot { ACCENT_BG.get() } else { overlay(6) };
@@ -126,7 +126,7 @@ fn new_session_button(ui: &mut Ui, label: &str) -> bool {
         FontId::proportional(12.0),
         color,
     );
-    response.clicked()
+    response
 }
 
 /// Una conversación abierta. Devuelve (traerla delante, cerrarla).
@@ -205,8 +205,16 @@ impl ChatPanel {
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
                 ui.spacing_mut().item_spacing.y = 1.0;
-                if new_session_button(ui, t("hub.newSession")) {
-                    self.new_session(chat, chat.conversation.agent);
+                let new = new_session_button(ui, t("hub.newSession"));
+                // Al pulsarlo se elige con qué agente empieza la sesión.
+                let mut picked = None;
+                egui::Popup::menu(&new)
+                    .gap(4.0)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+                    .info(egui::UiStackInfo::new(egui::UiKind::Menu))
+                    .show(|ui| picked = super::agent_list(ui, chat.conversation.agent));
+                if let Some(agent) = picked {
+                    self.new_session(chat, agent);
                 }
                 ui.add_space(2.0);
                 let open: Vec<String> = chat

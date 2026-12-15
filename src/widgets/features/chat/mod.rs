@@ -231,8 +231,8 @@ impl ChatPanel {
             .frame(Frame::NONE.inner_margin(Margin::symmetric(12, 10)))
             .show(ui, |ui| {
                 narrow(ui, |ui| {
-                    chips(ui, chat, place);
-                    ui.add_space(6.0);
+                    chips(ui, place);
+                    ui.add_space(1.0);
                     self.composer(ui, chat, place, view, focus);
                 });
             });
@@ -282,81 +282,11 @@ impl ChatPanel {
     }
 }
 
-/// Encima de la caja vacía: el agente (un clic lo cambia) y dónde va a trabajar.
-fn chips(ui: &mut Ui, chat: &mut Chat, place: &Place) {
+/// Encima de la caja vacía: dónde va a trabajar. El agente se elige al crear la sesión.
+fn chips(ui: &mut Ui, place: &Place) {
     ui.horizontal(|ui| {
-        let agent = chat.conversation.agent;
-        let mut picked = None;
-        let chip = Frame::NONE
-            .fill(overlay(13))
-            .corner_radius(12.0)
-            .inner_margin(Margin::symmetric(8, 4))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    logo(ui, agent);
-                    let name = RichText::new(agent.name()).size(11.5).color(TEXT.get());
-                    ui.add(egui::Label::new(name).selectable(false));
-                    ui.add(
-                        egui::Image::new(egui::include_image!(
-                            "../../../../assets/menu/expand_more.svg"
-                        ))
-                        .tint(MUTED.get())
-                        .fit_to_exact_size(vec2(13.0, 13.0)),
-                    );
-                });
-            });
-        let chip = chip.response.interact(egui::Sense::click());
-        let tip = match agent {
-            Agent::OpenCode => format!("{} · {}", t("oc.powered"), t("chat.switchAgent")),
-            _ => t("chat.switchAgent").to_owned(),
-        };
-        let chip = chip.on_hover_text(tip);
-        // Una lista con todos: el logo, el nombre y la marca en el de ahora.
-        egui::Popup::menu(&chip)
-            .gap(4.0)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
-            .info(egui::UiStackInfo::new(egui::UiKind::Menu))
-            .show(|ui| {
-                ui.set_width(160.0);
-                for option in chat::conversation::AGENTS {
-                    let (rect, response) = ui.allocate_exact_size(
-                        vec2(ui.available_width(), 28.0),
-                        egui::Sense::click(),
-                    );
-                    if response.hovered() {
-                        ui.painter().rect_filled(rect, 6.0, overlay(18));
-                    }
-                    let mut inner = ui.new_child(
-                        egui::UiBuilder::new()
-                            .max_rect(rect.shrink2(vec2(8.0, 0.0)))
-                            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                    );
-                    inner.spacing_mut().item_spacing.x = 8.0;
-                    logo(&mut inner, option);
-                    let name = RichText::new(option.name()).size(12.0).color(TEXT.get());
-                    inner.add(egui::Label::new(name).selectable(false));
-                    if option == agent {
-                        inner.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.add(
-                                egui::Image::new(egui::include_image!(
-                                    "../../../../assets/menu/check.svg"
-                                ))
-                                .tint(ACCENT.get())
-                                .fit_to_exact_size(vec2(14.0, 14.0)),
-                            );
-                        });
-                    }
-                    if response.clicked() && option != agent {
-                        picked = Some(option);
-                    }
-                }
-            });
-        if let Some(option) = picked {
-            // Aún sin mensajes: se cambia sin abrir otra.
-            chat.new_session(option);
-        }
-        ui.add_space(6.0);
+        ui.spacing_mut().item_spacing.x = 3.0;
+        ui.add_space(4.0);
         small_icon(
             ui,
             egui::include_image!("../../../../assets/menu/folder.svg"),
@@ -385,6 +315,41 @@ fn logo(ui: &mut Ui, agent: Agent) {
         return;
     }
     icon::paint(ui, rect, agent.name(), agent.command());
+}
+
+/// La lista de agentes: el logo, el nombre y la marca en el `current`. Devuelve el que se pulsa.
+pub(super) fn agent_list(ui: &mut Ui, current: Agent) -> Option<Agent> {
+    ui.set_width(160.0);
+    let mut picked = None;
+    for option in chat::conversation::AGENTS {
+        let (rect, response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 28.0), egui::Sense::click());
+        if response.hovered() {
+            ui.painter().rect_filled(rect, 6.0, overlay(18));
+        }
+        let mut inner = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect.shrink2(vec2(8.0, 0.0)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        inner.spacing_mut().item_spacing.x = 8.0;
+        logo(&mut inner, option);
+        let name = RichText::new(option.name()).size(12.0).color(TEXT.get());
+        inner.add(egui::Label::new(name).selectable(false));
+        if option == current {
+            inner.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add(
+                    egui::Image::new(egui::include_image!("../../../../assets/menu/check.svg"))
+                        .tint(ACCENT.get())
+                        .fit_to_exact_size(vec2(14.0, 14.0)),
+                );
+            });
+        }
+        if response.clicked() {
+            picked = Some(option);
+        }
+    }
+    picked
 }
 
 fn small_icon(ui: &mut Ui, source: egui::ImageSource<'_>) {

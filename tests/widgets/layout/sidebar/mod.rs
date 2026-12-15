@@ -19,6 +19,7 @@ fn dragging_an_icon_moves_it_without_selecting_it() {
         open: true,
         order: Tab::ALL.to_vec(),
         dragged: None,
+        git_changes: 3,
     };
     let mut frame = |events: Vec<Event>| {
         let input = RawInput {

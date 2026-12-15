@@ -2,6 +2,22 @@
 
 Cada versión lleva su sección `## Nombre edicion (x.y.z)` (el nombre es opcional) con frases pensadas para quien usa la app. Tutti las muestra una vez, la primera vez que se abre tras actualizar.
 
+## Tutti Saxofón (1.6.7)
+
+### Modo chat
+
+- **Mods:** unos scripts en las carpetas de mods pueden reaccionar al enviar un mensaje y al terminar la respuesta, y modificar el mensaje antes de enviarlo.
+- **Uso de la conversación:** nuevo comando que muestra lo gastado: coste, tokens de entrada y salida y porcentaje leído de la caché.
+
+### Terminales
+
+- **Vista dividida:** el nuevo botón «Dividir terminal» abre otra terminal junto a la activa y se ven las dos a la vez; el borde entre ellas se arrastra para repartir el ancho.
+- **Aviso en los enlaces:** al pasar el ratón por un enlace aparece su dirección y «Ctrl+clic para abrir».
+
+### Git
+
+- **Contador de cambios:** la barra lateral muestra con una insignia cuántos cambios tiene el repositorio.
+
 ## Tutti Saxofón (1.6.6)
 
 ### Terminales

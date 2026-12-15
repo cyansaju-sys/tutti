@@ -2,9 +2,11 @@
 
 mod aside;
 pub(crate) mod client;
+pub mod commands;
 pub mod conversation;
 pub mod images;
 pub mod mentions;
+pub mod mods;
 pub mod recall;
 pub mod times;
 
@@ -19,6 +21,7 @@ pub use aside::{Aside, question as aside_question};
 use client::Client;
 pub use conversation::{Agent, Conversation, MODES, Mode, Role};
 
+use crate::functions::ai::usage::tokens;
 use crate::functions::editor::lsp::Wake;
 use crate::functions::{
     ai::{agent_ref, agents},
@@ -55,6 +58,23 @@ pub struct Slash {
     pub hint: String,
 }
 
+/// Qué se hace con lo que conteste un script.
+enum Then {
+    /// Un comando «/»: su nota y/o el mensaje para el agente.
+    Command,
+    /// Los mods de `send`: lo que iba a salir, para enviarlo (reescrito) o descartarlo.
+    PreSend { text: String, images: Vec<PathBuf> },
+    /// Los mods de `done`: una nota y/o un mensaje de seguimiento.
+    Done,
+}
+
+/// Un script en marcha, con la conversación que lo lanzó.
+struct Running {
+    tab: u64,
+    receive: std::sync::mpsc::Receiver<commands::Outcome>,
+    then: Then,
+}
+
 enum Waiting {
     Models(Agent),
     Commands(Agent),
@@ -83,6 +103,8 @@ pub struct Tab {
     pub aside_open: bool,
     /// La vuelta en curso: lo de otras ya no interesa.
     run: u64,
+    /// La vuelta en curso la lanzó un mod de «done»: no los vuelve a lanzar.
+    chained: bool,
 }
 
 impl Tab {
@@ -119,6 +141,8 @@ pub struct Chat {
     commands: HashMap<Agent, Vec<Slash>>,
     asked_commands: Vec<Agent>,
     pending: HashMap<u64, Waiting>,
+    /// Scripts de comandos «/» en marcha, con la conversación que los lanzó.
+    scripts: Vec<Running>,
     /// El agente pudo cambiar archivos desde la última vez que se preguntó.
     touched: bool,
 }
@@ -138,6 +162,7 @@ impl Default for Chat {
             commands: HashMap::new(),
             asked_commands: Vec::new(),
             pending: HashMap::new(),
+            scripts: Vec::new(),
             touched: false,
         }
     }
@@ -195,6 +220,15 @@ fn codex_commands() -> Vec<Slash> {
         },
     })
     .collect()
+}
+
+/// «/usage»: lo gasta la conversación, para todos los agentes. Lo resuelve Tutti.
+fn usage_command() -> Slash {
+    Slash {
+        name: "usage".to_owned(),
+        description: t("chat.usageDesc").to_owned(),
+        hint: String::new(),
+    }
 }
 
 fn btw_command() -> Slash {
@@ -316,6 +350,7 @@ impl Chat {
                 None => self.bridge_died(),
             }
         }
+        self.finish_scripts();
         let waiting: Vec<u64> = self
             .tabs
             .iter()
@@ -326,6 +361,96 @@ impl Chat {
             self.with(id, |chat| {
                 let text = std::mem::take(&mut chat.queue).join("\n\n");
                 chat.send(&text);
+            });
+        }
+    }
+
+    /// Recoge lo que contestaron los scripts (comandos y mods): notas en el chat y mensajes al agente.
+    fn finish_scripts(&mut self) {
+        let mut done = Vec::new();
+        let mut at = 0;
+        while at < self.scripts.len() {
+            match self.scripts[at].receive.try_recv() {
+                Err(std::sync::mpsc::TryRecvError::Empty) => at += 1,
+                Ok(outcome) => {
+                    let run = self.scripts.remove(at);
+                    done.push((run.tab, run.then, outcome));
+                }
+                Err(_) => {
+                    self.scripts.remove(at);
+                }
+            }
+        }
+        for (id, then, outcome) in done {
+            self.with(id, |chat| chat.after_script(then, outcome));
+        }
+    }
+
+    fn after_script(&mut self, then: Then, outcome: commands::Outcome) {
+        if !matches!(then, Then::Done) {
+            self.conversation.running = false;
+        }
+        if let Some(error) = outcome.error {
+            let text = tv("chat.scriptFailed", &[("error", &error)]);
+            self.conversation.add(Role::Error, text);
+        }
+        if let Some(message) = outcome.message {
+            self.conversation.add(Role::Assistant, message);
+        }
+        match then {
+            Then::Command => {
+                if let Some(text) = outcome.send {
+                    self.deliver(&text, false);
+                }
+            }
+            Then::PreSend { text, images } => match outcome.block {
+                Some(reason) => {
+                    self.conversation.add(Role::Error, reason);
+                }
+                None => self.dispatch(outcome.text.unwrap_or(text), images),
+            },
+            Then::Done => {
+                if let Some(text) = outcome.send {
+                    // Lo que responda a este seguimiento no vuelve a lanzar los mods.
+                    self.chained = true;
+                    self.deliver(&text, false);
+                }
+            }
+        }
+    }
+
+    /// Lanza los mods de `done` con lo último que contestó el agente.
+    fn run_done_mods(&mut self, id: u64) {
+        let (Some(project), Some(tab)) = (
+            self.project.clone(),
+            self.tabs.iter_mut().find(|t| t.id == id),
+        ) else {
+            return;
+        };
+        if std::mem::take(&mut tab.chained) {
+            return;
+        }
+        let reply = tab
+            .conversation
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == Role::Assistant)
+            .map(|m| m.text.clone())
+            .unwrap_or_default();
+        let context = mods::Context {
+            project: &project,
+            agent: tab.conversation.agent.command(),
+            mode: tab.mode.id(),
+            session: tab.conversation.session.as_deref(),
+            text: "",
+            reply: &reply,
+        };
+        if let Some(receive) = mods::run(mods::Event::Done, &context, self.wake.clone()) {
+            self.scripts.push(Running {
+                tab: id,
+                receive,
+                then: Then::Done,
             });
         }
     }
@@ -354,6 +479,7 @@ impl Chat {
                 return;
             };
             tab.conversation.apply(event);
+            let finished = (event["kind"] == "done").then_some(tab.id);
             // Se conectó un proveedor: sus modelos se vuelven a pedir.
             if event["kind"] == "reload" {
                 let agent = tab.conversation.agent;
@@ -361,6 +487,9 @@ impl Chat {
             }
             if matches!(event["kind"].as_str(), Some("toolResult" | "done")) {
                 self.touched = true;
+            }
+            if let Some(id) = finished {
+                self.run_done_mods(id);
             }
             return;
         }
@@ -385,11 +514,18 @@ impl Chat {
                     Agent::Copilot => Vec::new(),
                     Agent::OpenCode => opencode_commands(),
                 };
+                list.push(usage_command());
+                // Los propios del proyecto valen para todos; no pisan a los del agente.
+                if let Some(project) = &self.project {
+                    list.extend(commands::list(project));
+                }
                 list.extend(
-                    result
-                        .map(slash)
-                        .filter(|c| agent != Agent::Claude || c.name != "btw"),
+                    result.map(slash).filter(|c| {
+                        c.name != "usage" && (agent != Agent::Claude || c.name != "btw")
+                    }),
                 );
+                let mut seen = std::collections::HashSet::new();
+                list.retain(|c| seen.insert(c.name.clone()));
                 self.commands.insert(agent, list);
             }
             Waiting::History(id) => {
@@ -506,6 +642,12 @@ impl Chat {
 
     /// Envía el mensaje; si está respondiendo, espera su turno.
     pub fn send(&mut self, text: &str) {
+        self.deliver(text, true);
+    }
+
+    /// `show`: el texto es lo que escribió quien usa el chat y sale como su mensaje; si no, es lo que
+    /// devolvió un script de comando y solo lo recibe el agente.
+    fn deliver(&mut self, text: &str, show: bool) {
         let text = text.trim();
         let Some(project) = self.project.clone() else {
             return;
@@ -531,6 +673,19 @@ impl Chat {
             Some(reference) => format!("{text}\n\n{}", reference.trim_end()),
             None => text.to_owned(),
         };
+        if show && let Some(script) = commands::script(&project, text) {
+            self.conversation.suggestion = None;
+            self.conversation.add(Role::User, text);
+            self.conversation.save_times();
+            self.conversation.running = true;
+            let receive = script.run(&project, agent.command(), self.wake.clone());
+            self.scripts.push(Running {
+                tab: self.id,
+                receive,
+                then: Then::Command,
+            });
+            return;
+        }
         let images = std::mem::take(&mut self.attached);
         let sent: Vec<_> = images
             .iter()
@@ -541,10 +696,49 @@ impl Chat {
             })
             .collect();
         self.conversation.suggestion = None;
-        let message = self.conversation.add(Role::User, text);
-        message.images = sent;
-        message.snippet = snippet;
-        self.conversation.save_times();
+        if show {
+            let message = self.conversation.add(Role::User, text);
+            message.images = sent;
+            message.snippet = snippet;
+            self.conversation.save_times();
+        }
+        let to_agent = if show {
+            commands::expand(&project, &to_agent).unwrap_or(to_agent)
+        } else {
+            to_agent
+        };
+        // Los mods de «send» pueden reescribir o frenar lo que escribió el usuario.
+        if show {
+            let context = mods::Context {
+                project: &project,
+                agent: agent.command(),
+                mode: self.mode.id(),
+                session: self.conversation.session.as_deref(),
+                text: &to_agent,
+                reply: "",
+            };
+            if let Some(receive) = mods::run(mods::Event::Send, &context, self.wake.clone()) {
+                self.conversation.running = true;
+                self.scripts.push(Running {
+                    tab: self.id,
+                    receive,
+                    then: Then::PreSend {
+                        text: to_agent,
+                        images,
+                    },
+                });
+                return;
+            }
+        }
+        self.dispatch(to_agent, images);
+    }
+
+    /// Manda el mensaje al agente; las menciones se resuelven aquí.
+    fn dispatch(&mut self, text: String, images: Vec<PathBuf>) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let agent = self.conversation.agent;
         let Some(executable) = executable(agent) else {
             let missing = tv("m.ag.notFound", &[("command", agent.command())]);
             self.conversation.add(Role::Error, missing);
@@ -558,7 +752,7 @@ impl Chat {
             "agent": agent.command(),
             "executable": executable,
             "project": project,
-            "text": mentions::expand(&project, &to_agent),
+            "text": mentions::expand(&project, &text),
             "session": self.conversation.session,
             "mode": self.mode.id(),
             "model": self.model().map(|m| m.value.clone()),
@@ -708,6 +902,7 @@ impl Chat {
 
     /// Cierra todas: al cambiar de proyecto.
     fn reset(&mut self) {
+        self.scripts.clear();
         let ids: Vec<u64> = self.tabs.iter().map(|t| t.id).collect();
         for id in ids {
             self.with(id, |chat| {
@@ -719,6 +914,33 @@ impl Chat {
         self.tabs.clear();
         self.current = 0;
         self.push(agent, mode);
+    }
+
+    /// «/usage»: añade a la conversación lo que lleva gastado.
+    pub fn show_usage(&mut self) {
+        let spent = self.conversation.spent;
+        let total = spent.input + spent.output + spent.cache_read + spent.cache_write;
+        let text = if total == 0 {
+            t("chat.usageNone").to_owned()
+        } else {
+            let read = spent.input + spent.cache_read + spent.cache_write;
+            let cache = (spent.cache_read * 100).checked_div(read).unwrap_or(0);
+            let cost = if spent.cost > 0.0 {
+                format!("${:.2}", spent.cost)
+            } else {
+                "—".to_owned()
+            };
+            tv(
+                "chat.usageReport",
+                &[
+                    ("cost", &cost),
+                    ("input", &tokens(spent.input)),
+                    ("output", &tokens(spent.output)),
+                    ("cache", &cache.to_string()),
+                ],
+            )
+        };
+        self.conversation.add(Role::Assistant, text);
     }
 
     /// Vacía la conversación de delante.

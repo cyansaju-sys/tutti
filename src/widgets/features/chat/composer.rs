@@ -761,6 +761,7 @@ impl ChatPanel {
             "/models" if chat.conversation.agent == Agent::OpenCode => {
                 view.models = Some(picker::Pick::default());
             }
+            "/usage" => chat.show_usage(),
             "/clear" => chat.clear(),
             "/new" => chat.new_session(chat.conversation.agent),
             // Respondiendo, las imágenes no se pueden dejar en espera.
