@@ -18,6 +18,10 @@ Each version has its own `## Name editions (x.y.z)` section (the name is optiona
 
 - **Changes counter:** the sidebar shows a badge with how many changes the repository has.
 
+### Installation
+
+- **Installer without limits:** the Linux `install.sh` no longer queries the GitHub API, so it does not fail with a 403 error when your connection has made too many requests.
+
 ## Tutti Saxofón (1.6.6)
 
 ### Terminals

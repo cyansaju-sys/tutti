@@ -57,12 +57,13 @@ command -v curl >/dev/null 2>&1 || fail "falta curl"
 if [ -n "${TUTTI_ASSET_URL:-}" ]; then            # solo para pruebas del instalador
   URL="$TUTTI_ASSET_URL"; TAG="${VERSION:-prueba}"; ICON_URL="${TUTTI_ICON_URL:-}"; LAUNCHER_URL="${TUTTI_LAUNCHER_URL:-}"
 else
-  API="https://api.github.com/repos/$REPO/releases/latest"
-  [ -n "$VERSION" ] && API="https://api.github.com/repos/$REPO/releases/tags/v$VERSION"
-  JSON="$(curl -fsSL -H 'Accept: application/vnd.github+json' "$API")" || fail "no se encontró esa release en GitHub (${VERSION:-la última})"
-  TAG="$(printf '%s' "$JSON" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)"
-  URL="$(printf '%s' "$JSON" | sed -n 's/.*"browser_download_url": *"\([^"]*\.AppImage\)".*/\1/p' | head -n 1)"
-  [ -n "$URL" ] || fail "la release $TAG no trae un AppImage"
+  # Sin la API de GitHub (limita por IP y devuelve 403): el tag sale de la redirección de /releases/latest.
+  if [ -n "$VERSION" ]; then TAG="v$VERSION"; else
+    TAG="$(curl -fsSIL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest")" || fail "no se encontró esa release en GitHub (la última)"
+    TAG="${TAG##*/}"
+  fi
+  [ -n "$TAG" ] || fail "no se encontró esa release en GitHub (${VERSION:-la última})"
+  URL="https://github.com/$REPO/releases/download/$TAG/Tutti-${TAG#v}-x86_64.AppImage"
   ICON_URL="https://raw.githubusercontent.com/$REPO/$TAG/resources/icon.png"
   LAUNCHER_URL="https://raw.githubusercontent.com/$REPO/$TAG/resources/bin/tutti"
 fi

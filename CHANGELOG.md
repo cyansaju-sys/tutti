@@ -18,6 +18,10 @@ Cada versión lleva su sección `## Nombre edicion (x.y.z)` (el nombre es opcion
 
 - **Contador de cambios:** la barra lateral muestra con una insignia cuántos cambios tiene el repositorio.
 
+### Instalación
+
+- **Instalador sin límites:** el `install.sh` de Linux ya no consulta la API de GitHub, así que no falla con el error 403 cuando tu conexión ha hecho demasiadas peticiones.
+
 ## Tutti Saxofón (1.6.6)
 
 ### Terminales
