@@ -2,6 +2,23 @@
 
 Each version has its own `## Name editions (x.y.z)` section (the name is optional) with sentences written for people who use the app. Tutti shows them once, the first time it opens after updating. This file is the English version of CHANGELOG.md.
 
+## Tutti Saxofón (1.6.6)
+
+### Terminals
+
+- **Select while scrolling:** when you drag to select and move the pointer past the bottom or the top, the history scrolls by itself.
+- **Links:** hovering an `http` or `https` link underlines it, and Ctrl+click opens it in the browser.
+- **Truly maximized:** the maximized terminal panel fills the whole space, with no piece of the editor left.
+
+### Git
+
+- **Stage by hunk:** in a file comparison, each block of changes has its own buttons: Stage and Discard when it is unstaged, Unstage when it is already staged.
+- **File history:** a new clock in the editor bar (and "File history" in the explorer menu) lists the commits that touched the file, with a filter by message, author or hash, and Soft, Hard, Tag and Branch buttons on each commit. Clicking the row opens what it changed.
+
+### Editor
+
+- **Maximize button:** it only shows in chat mode, and both it and the terminal panel one use a four-corner icon so they are not mistaken for the window ones.
+
 ## Tutti Saxofón (1.6.5)
 
 ### Chat mode

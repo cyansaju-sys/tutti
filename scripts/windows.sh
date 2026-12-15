@@ -35,7 +35,14 @@ if [ ! -f "$CACHE/$NODE/node.exe" ]; then
   curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/$NODE.zip" -o "$CACHE/$NODE.zip"
   curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/SHASUMS256.txt" -o "$CACHE/SHASUMS256.txt"
   (cd "$CACHE" && tr -d '\r' < SHASUMS256.txt | grep " $NODE.zip\$" | sha256sum -c -)
-  unzip -q -o "$CACHE/$NODE.zip" -d "$CACHE"
+  # Git Bash no trae `unzip`: `tar` de Windows (bsdtar) o PowerShell lo sustituyen.
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q -o "$CACHE/$NODE.zip" -d "$CACHE"
+  elif command -v powershell.exe >/dev/null 2>&1; then
+    powershell.exe -NoProfile -Command "Expand-Archive -Force -LiteralPath '$(cygpath -w "$CACHE/$NODE.zip")' -DestinationPath '$(cygpath -w "$CACHE")'"
+  else
+    "$(cygpath -u "${SYSTEMROOT:-C:\\Windows}")/System32/tar.exe" -xf "$(cygpath -w "$CACHE/$NODE.zip")" -C "$(cygpath -w "$CACHE")"
+  fi
 fi
 
 say "Montando la carpeta de la app"
