@@ -2,6 +2,15 @@
 
 Cada versión lleva su sección `## Nombre edicion (x.y.z)` (el nombre es opcional) con frases pensadas para quien usa la app. Tutti las muestra una vez, la primera vez que se abre tras actualizar.
 
+## Tutti Saxofón (1.6.8)
+
+### Modo chat
+
+- **Barra de subagentes:** cuando se usan subagentes, aparece encima de la caja de texto una barra plegable con lo que hace cada uno; al pulsar uno se despliega su detalle en la conversación.
+- **Nueva sesión en un clic:** el botón empieza la sesión con el agente actual; la flecha de al lado permite elegir otro.
+- **Indicador de trabajo:** tres puntos animados sustituyen al círculo que giraba.
+- **Lista de chats más limpia:** la conversación activa ya no lleva la barra de color en el borde.
+
 ## Tutti Saxofón (1.6.7)
 
 ### Modo chat
