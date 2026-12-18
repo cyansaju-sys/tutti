@@ -7,6 +7,7 @@ mod message;
 mod picker;
 mod requests;
 mod sessions;
+mod subagents;
 pub mod toolbar;
 
 use std::collections::{HashMap, HashSet};
@@ -22,6 +23,7 @@ use crate::functions::chat::recall::Recall;
 use crate::functions::chat::{self, Agent, Chat, Role};
 use crate::i18n::{t, tv};
 use crate::ui::dialog::{self, Kind};
+use crate::ui::glyphs::typing_dots;
 use crate::ui::theme::{ACCENT, MUTED, TEXT, overlay};
 use crate::widgets::features::agents::icon;
 use crate::widgets::features::usage::history::History;
@@ -65,6 +67,8 @@ struct View {
     recall: Recall,
     /// Mensajes desplegados.
     open: HashSet<u64>,
+    /// La barra de subagentes está plegada.
+    subagents_closed: bool,
     draft: requests::Draft,
     list: composer::List,
     /// El buscador de modelos de «/models», si está abierto.
@@ -188,6 +192,12 @@ impl ChatPanel {
                 .frame(Frame::NONE.inner_margin(Margin::symmetric(12, 10)))
                 .show(ui, |ui| {
                     narrow(ui, |ui| {
+                        subagents::show(
+                            ui,
+                            &chat.conversation,
+                            &mut view.subagents_closed,
+                            &mut view.open,
+                        );
                         requests::show(ui, chat, &mut view.draft, place.project);
                         self.composer(ui, chat, place, &mut view, focus);
                     });
@@ -271,7 +281,8 @@ impl ChatPanel {
             .is_some_and(|m| m.live && m.role == Role::Assistant);
         if conversation.running && !writing {
             ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(12.0).color(ACCENT.get()));
+                let (at, _) = ui.allocate_exact_size(vec2(14.0, 14.0), egui::Sense::hover());
+                typing_dots(ui, at.center(), ACCENT.get());
                 ui.label(
                     RichText::new(t("chat.thinking"))
                         .size(11.0)

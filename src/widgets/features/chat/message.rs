@@ -191,17 +191,22 @@ fn user(ui: &mut Ui, message: &Message) {
 }
 
 /// La herramienta que lanza un subagente.
-fn is_subagent(message: &Message) -> bool {
+pub(super) fn is_subagent(message: &Message) -> bool {
     matches!(message.text.as_str(), "Agent" | "Task")
 }
 
-fn subagent_status(message: &Message) -> String {
-    let status = match &message.task {
+/// En qué está un subagente: `running`, `completed`, `failed` o `stopped`.
+pub(super) fn subagent_state(message: &Message) -> &str {
+    match &message.task {
         Some(task) => task.status.as_str(),
         None if message.result.is_none() => "running",
         None if message.failed => "failed",
         None => "completed",
-    };
+    }
+}
+
+fn subagent_status(message: &Message) -> String {
+    let status = subagent_state(message);
     let word = t(match status {
         "running" => "chat.subRunning",
         "completed" => "chat.subDone",

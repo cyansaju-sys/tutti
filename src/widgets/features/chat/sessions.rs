@@ -5,13 +5,14 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align2, FontId, Frame, ImageSource, Margin, Rect, ScrollArea, Sense, Ui, pos2, vec2,
+    self, Align2, FontId, Frame, Id, ImageSource, Margin, Rect, ScrollArea, Sense, Ui, pos2, vec2,
 };
 
 use super::customize::{Item, PINNED};
 use super::{ChatPanel, Event};
 use crate::functions::chat::{Agent, Chat};
 use crate::i18n::t;
+use crate::ui::glyphs::{chevron, typing_dots};
 use crate::ui::theme::{ACCENT, ACCENT_BG, MUTED, TEXT, overlay};
 use crate::widgets::features::usage;
 
@@ -97,36 +98,70 @@ fn heading(ui: &mut Ui, text: &str, count: Option<usize>) {
     }
 }
 
-/// «Nueva sesión»: un botón ancho, redondeado y con borde de acento.
-fn new_session_button(ui: &mut Ui, label: &str) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
-    let hot = response.hovered();
-    let fill = if hot { ACCENT_BG.get() } else { overlay(6) };
-    ui.painter().rect(
+/// «Nueva sesión»: un botón ancho, redondeado y con borde de acento, partido en dos como el de
+/// commit. Devuelve (la parte principal, la flecha que despliega los agentes).
+fn new_session_button(ui: &mut Ui, label: &str) -> (egui::Response, egui::Response) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
+    let (main, more) = rect.split_left_right_at_x(rect.right() - 30.0);
+    let main_response = ui.interact(main, Id::unique("chat-new-main"), Sense::click());
+    let more_response = ui.interact(more, Id::unique("chat-new-more"), Sense::click());
+    let hot = main_response.hovered() || more_response.hovered();
+    let painter = ui.painter();
+    painter.rect_filled(rect, 15.0, overlay(6));
+    // Cada mitad se resalta por su cuenta; por donde se tocan, el resalte va recto.
+    let left = egui::CornerRadius {
+        nw: 15,
+        sw: 15,
+        ne: 0,
+        se: 0,
+    };
+    let right = egui::CornerRadius {
+        nw: 0,
+        sw: 0,
+        ne: 15,
+        se: 15,
+    };
+    if main_response.hovered() {
+        painter.rect_filled(main, left, ACCENT_BG.get());
+    }
+    if more_response.hovered() {
+        painter.rect_filled(more, right, ACCENT_BG.get());
+    }
+    let edge = ACCENT.get().gamma_multiply(if hot { 0.9 } else { 0.5 });
+    painter.rect_stroke(
         rect,
         15.0,
-        fill,
-        egui::Stroke::new(
-            1.0,
-            ACCENT.get().gamma_multiply(if hot { 0.9 } else { 0.5 }),
-        ),
+        egui::Stroke::new(1.0, edge),
         egui::StrokeKind::Inside,
     );
-    let color = if hot { ACCENT.get() } else { TEXT.get() };
-    let plus = pos2(rect.left() + 18.0, rect.center().y);
+    painter.vline(
+        more.left(),
+        more.y_range().shrink(6.0),
+        egui::Stroke::new(1.0, edge),
+    );
+    let color = if main_response.hovered() {
+        ACCENT.get()
+    } else {
+        TEXT.get()
+    };
+    let plus = pos2(main.left() + 18.0, main.center().y);
     let stroke = egui::Stroke::new(1.4, color);
-    ui.painter()
-        .line_segment([plus + vec2(-4.5, 0.0), plus + vec2(4.5, 0.0)], stroke);
-    ui.painter()
-        .line_segment([plus + vec2(0.0, -4.5), plus + vec2(0.0, 4.5)], stroke);
-    ui.painter().text(
-        pos2(rect.left() + 32.0, rect.center().y),
+    painter.line_segment([plus + vec2(-4.5, 0.0), plus + vec2(4.5, 0.0)], stroke);
+    painter.line_segment([plus + vec2(0.0, -4.5), plus + vec2(0.0, 4.5)], stroke);
+    painter.text(
+        pos2(main.left() + 32.0, main.center().y),
         Align2::LEFT_CENTER,
         label,
         FontId::proportional(12.0),
         color,
     );
-    response
+    let arrow = if more_response.hovered() {
+        ACCENT.get()
+    } else {
+        MUTED.get()
+    };
+    chevron(painter, more.center() - vec2(2.0, 0.0), true, arrow);
+    (main_response, more_response)
 }
 
 /// Una conversación abierta. Devuelve (traerla delante, cerrarla).
@@ -137,17 +172,9 @@ fn open_row(ui: &mut Ui, agent: Agent, title: &str, active: bool, busy: bool) ->
         let fill = if active { ACCENT_BG.get() } else { overlay(10) };
         ui.painter().rect_filled(rect, 8.0, fill);
     }
-    if active {
-        // Una barra de acento en el borde: la conversación de delante se distingue de un vistazo.
-        let bar = Rect::from_center_size(
-            pos2(rect.left() + 2.0, rect.center().y),
-            vec2(3.0, ROW - 12.0),
-        );
-        ui.painter().rect_filled(bar, 2.0, ACCENT.get());
-    }
     let at = Rect::from_center_size(pos2(rect.left() + 15.0, rect.center().y), vec2(12.0, 12.0));
     if busy {
-        ui.put(at, egui::Spinner::new().size(11.0).color(ACCENT.get()));
+        typing_dots(ui, at.center(), ACCENT.get());
     } else {
         let icon = match agent {
             Agent::Claude => egui::include_image!("../../../../assets/menu/chat.svg"),
@@ -205,10 +232,11 @@ impl ChatPanel {
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
                 ui.spacing_mut().item_spacing.y = 1.0;
-                let new = new_session_button(ui, t("hub.newSession"));
-                // Al pulsarlo se elige con qué agente empieza la sesión.
-                let mut picked = None;
-                egui::Popup::menu(&new)
+                let (new, more) = new_session_button(ui, t("hub.newSession"));
+                // El botón empieza con el agente actual; con la flecha se elige otro.
+                let mut picked = new.clicked().then_some(chat.conversation.agent);
+                egui::Popup::menu(&more.on_hover_text(t("chat.chooseAgent")))
+                    .align(egui::RectAlign::BOTTOM_END)
                     .gap(4.0)
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
                     .info(egui::UiStackInfo::new(egui::UiKind::Menu))

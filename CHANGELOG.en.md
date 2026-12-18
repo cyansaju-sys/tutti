@@ -2,6 +2,15 @@
 
 Each version has its own `## Name editions (x.y.z)` section (the name is optional) with sentences written for people who use the app. Tutti shows them once, the first time it opens after updating. This file is the English version of CHANGELOG.md.
 
+## Tutti Saxofón (1.6.8)
+
+### Chat mode
+
+- **Subagents bar:** when subagents are used, a collapsible bar above the text box shows what each one is doing; clicking one expands its details in the conversation.
+- **New session in one click:** the button starts a session with the current agent; the arrow next to it lets you choose another.
+- **Working indicator:** three animated dots replace the spinning circle.
+- **Cleaner chat list:** the active conversation no longer has the colored bar on its edge.
+
 ## Tutti Saxofón (1.6.7)
 
 ### Chat mode

@@ -120,3 +120,20 @@ pub fn icon_open_folder(p: &egui::Painter, c: Pos2, color: egui::Color32) {
     ];
     p.add(egui::Shape::closed_line(front, s(color)));
 }
+
+/// Tres puntos que se encienden por turnos: algo está trabajando. Caben en un icono de 12 px.
+pub fn typing_dots(ui: &egui::Ui, center: Pos2, color: egui::Color32) {
+    let time = ui.input(|i| i.time) as f32;
+    for n in 0..3 {
+        // Cada punto va un tercio de vuelta por detrás del anterior.
+        let phase = (time * 1.2 - n as f32 / 3.0).rem_euclid(1.0);
+        let lit = (phase * std::f32::consts::PI).sin().powi(2);
+        ui.painter().circle_filled(
+            center + egui::vec2((n - 1) as f32 * 4.5, 0.0),
+            1.6,
+            color.gamma_multiply(0.3 + 0.7 * lit),
+        );
+    }
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(50));
+}
