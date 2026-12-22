@@ -21,3 +21,4 @@ __pycache__/
 
 # Índice local de codegraph
 .codegraph/
+/docs
