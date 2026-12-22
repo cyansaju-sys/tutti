@@ -132,7 +132,7 @@ pub struct Message {
 
 /// La hora local («2:05 PM») de un instante en segundos Unix.
 pub fn clock(secs: u64) -> String {
-    let Some((hour24, min)) = local_hm(secs) else {
+    let Some((_, hour24, min)) = local_time(secs) else {
         return String::new();
     };
     let hour = match hour24 % 12 {
@@ -143,21 +143,26 @@ pub fn clock(secs: u64) -> String {
     format!("{hour}:{min:02} {half}")
 }
 
-/// Hora (0-23) y minuto locales de un instante Unix.
+/// Día de la semana (0 = lunes), hora (0-23) y minuto locales de un instante Unix.
 #[cfg(unix)]
-fn local_hm(secs: u64) -> Option<(u32, u32)> {
+pub fn local_time(secs: u64) -> Option<(u32, u32, u32)> {
     let time = secs as libc::time_t;
     // SAFETY: `tm` es un valor de solo números y `localtime_r` lo rellena sin guardar nada.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     if unsafe { libc::localtime_r(&time, &mut tm) }.is_null() {
         return None;
     }
-    Some((tm.tm_hour as u32, tm.tm_min as u32))
+    // `tm_wday` cuenta desde el domingo.
+    Some((
+        (tm.tm_wday as u32 + 6) % 7,
+        tm.tm_hour as u32,
+        tm.tm_min as u32,
+    ))
 }
 
-/// Hora (0-23) y minuto locales de un instante Unix.
+/// Día de la semana (0 = lunes), hora (0-23) y minuto locales de un instante Unix.
 #[cfg(windows)]
-fn local_hm(secs: u64) -> Option<(u32, u32)> {
+pub fn local_time(secs: u64) -> Option<(u32, u32, u32)> {
     use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
     use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 
@@ -176,7 +181,12 @@ fn local_hm(secs: u64) -> Option<(u32, u32)> {
         {
             return None;
         }
-        Some((local.wHour as u32, local.wMinute as u32))
+        // `wDayOfWeek` cuenta desde el domingo.
+        Some((
+            (local.wDayOfWeek as u32 + 6) % 7,
+            local.wHour as u32,
+            local.wMinute as u32,
+        ))
     }
 }
 

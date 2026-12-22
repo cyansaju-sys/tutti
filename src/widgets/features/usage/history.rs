@@ -39,12 +39,13 @@ pub struct History {
 enum Pick {
     Resume,
     Pin,
+    Done,
     Rename,
     Delete,
 }
 
 /// Las opciones de una sesión (el menú «⋯» y el del botón derecho).
-fn options(ui: &mut Ui, pinned: bool, pick: &mut Option<Pick>) {
+fn options(ui: &mut Ui, pinned: bool, done: bool, pick: &mut Option<Pick>) {
     ui.set_width(170.0);
     ui.spacing_mut().item_spacing.y = 0.0;
     let mut row = |ui: &mut Ui, label: &str, chosen: Pick| {
@@ -56,6 +57,11 @@ fn options(ui: &mut Ui, pinned: bool, pick: &mut Option<Pick>) {
     row(ui, t("us.resume"), Pick::Resume);
     let pin = if pinned { "us.unpin" } else { "us.pin" };
     row(ui, t(pin), Pick::Pin);
+    row(
+        ui,
+        t(if done { "us.reopen" } else { "us.markDone" }),
+        Pick::Done,
+    );
     row(ui, t("us.renameItem"), Pick::Rename);
     if !pinned {
         menu::separator(ui);
@@ -112,7 +118,14 @@ impl History {
 
     /// Las sesiones del proyecto (Claude y Codex), sin las de `open`, en filas seguidas
     /// y sin desplazamiento propio: para la columna de chats.
-    pub fn rows(&mut self, ui: &mut Ui, open: &[String], events: &mut Vec<Event>) {
+    pub fn rows(
+        &mut self,
+        ui: &mut Ui,
+        open: &[String],
+        filter: &str,
+        done: bool,
+        events: &mut Vec<Event>,
+    ) {
         let list = match &self.sessions {
             None => return note(ui, t("us.reading")),
             Some(Err(error)) => return note(ui, error),
@@ -123,6 +136,13 @@ impl History {
             .iter()
             .enumerate()
             .filter(|(at, s)| !open.contains(&s.id) && (*at < 50 || marks.pinned(s)))
+            .filter(|(_, s)| marks.done(s) == done)
+            .filter(|(_, s)| {
+                marks
+                    .title(s)
+                    .to_lowercase()
+                    .contains(&filter.to_lowercase())
+            })
             .map(|(_, s)| s)
             .collect();
         past.sort_by_key(|s| !marks.pinned(s));
@@ -136,6 +156,24 @@ impl History {
         if let Some((pick, session)) = chosen {
             self.act(pick, session, events);
         }
+    }
+
+    /// Da por terminada una conversación abierta (la de ese agente y esa sesión).
+    pub fn finish(&mut self, command: &str, id: &str) {
+        self.marks
+            .get_or_insert_with(Marks::load)
+            .mark_done(format!("{command}:{id}"));
+    }
+
+    /// Cuántas guardadas se dieron por terminadas (sin las abiertas).
+    pub fn done_count(&mut self, open: &[String]) -> usize {
+        let Some(Ok(list)) = &self.sessions else {
+            return 0;
+        };
+        let marks = self.marks.get_or_insert_with(Marks::load);
+        list.iter()
+            .filter(|s| marks.done(s) && !open.contains(&s.id))
+            .count()
     }
 
     /// Las guardadas que se pueden borrar: sin las fijadas ni las abiertas.
@@ -155,15 +193,11 @@ impl History {
         !self.removable(open).is_empty()
     }
 
-    /// El botón de «Borrar historial» de la columna de chats, como el de la vista de consumo. Al
-    /// pulsarlo pregunta si se borra lo guardado (menos lo fijado y lo abierto).
-    pub fn clear_row(&mut self, ui: &mut Ui, open: &[String]) {
+    /// «Borrar historial» de la columna de chats: pregunta si se borra lo guardado (menos lo fijado y
+    /// lo abierto).
+    pub fn clear(&mut self, open: &[String]) {
         let removable = self.removable(open);
-        if removable.is_empty() {
-            return;
-        }
-        ui.add_space(4.0);
-        if clear_button(ui) {
+        if !removable.is_empty() {
             self.ask(removable);
         }
     }
@@ -224,6 +258,7 @@ impl History {
         match pick {
             Pick::Resume => events.push(Event::Resume { session, title }),
             Pick::Pin => marks.toggle_pin(&session),
+            Pick::Done => marks.toggle_done(&session),
             Pick::Rename => self.renaming = Some((session, title, true)),
             Pick::Delete => {
                 let message = tv(
@@ -363,8 +398,9 @@ fn row(ui: &mut Ui, session: &Session, marks: &Marks, now: u64, icon: bool) -> O
         TEXT.get(),
     );
     let mut pick = None;
-    egui::Popup::menu(&button).show(|ui| options(ui, pinned, &mut pick));
-    response.context_menu(|ui| options(ui, pinned, &mut pick));
+    let done = marks.done(session);
+    egui::Popup::menu(&button).show(|ui| options(ui, pinned, done, &mut pick));
+    response.context_menu(|ui| options(ui, pinned, done, &mut pick));
     let tip = format!(
         "{} · {} — {}",
         session.agent(),

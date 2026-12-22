@@ -27,6 +27,7 @@ use crate::widgets::editor::quick_open::{self, QuickOpen};
 use crate::widgets::editor::search::{self, SearchPanel};
 use crate::widgets::editor::terminal::Terminals;
 use crate::widgets::features::agents::{self, AgentsPanel, picker as agent_picker};
+use crate::widgets::features::automations::AutomationsPanel;
 use crate::widgets::features::chat::{self as chat_view, ChatPanel};
 use crate::widgets::features::copilot as copilot_view;
 use crate::widgets::features::git::graph::Graph;
@@ -155,6 +156,9 @@ pub struct App {
     news_since: Option<String>,
     powers: PowersPanel,
     usage: UsagePanel,
+    automations: AutomationsPanel,
+    /// Cuándo se miró por última vez si toca lanzar alguna automatización.
+    automation_checked: Option<std::time::Instant>,
     /// Reparto de tareas entre agentes (servidor MCP «tutti»); `None` si está desactivado.
     hub: Option<Hub>,
     /// El proyecto cuya sesión está puesta y lo último que se guardó de ella.
@@ -257,6 +261,8 @@ impl Default for App {
             news_since: None,
             powers: PowersPanel::default(),
             usage: UsagePanel::default(),
+            automations: AutomationsPanel::default(),
+            automation_checked: None,
             hub: None,
             hooks: None,
             session: None,
@@ -665,7 +671,8 @@ impl App {
                     if alone || self.editor.is_empty() || self.panes.showing() {
                         self.editor.maximized = false;
                     }
-                    if !self.editor.maximized {
+                    // Las automatizaciones ocupan todo el ancho: el chat vuelve al cerrar su pestaña.
+                    if !self.editor.maximized && !self.editor.automations_front() {
                         self.chat_column(ui, &project, alone);
                     }
                     if alone {
@@ -707,6 +714,7 @@ impl App {
         self.toolbar(ui.ctx(), middle);
         self.customize_dialog(ui.ctx());
         self.chat_step(ui.ctx());
+        self.automation_tick(ui.ctx());
         self.copilot_step(ui.ctx());
         self.git_events(ui.ctx());
         resize::handles(ui);

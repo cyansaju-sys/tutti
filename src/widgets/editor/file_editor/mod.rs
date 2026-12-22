@@ -101,6 +101,8 @@ enum Content {
     Graph,
     /// Las novedades: igual, las dibuja la aplicación.
     News,
+    /// Las automatizaciones: igual.
+    Automations,
     /// Lo que no se puede editar, con el motivo.
     Unsupported(String),
     Image,
@@ -306,7 +308,11 @@ impl Doc {
     fn is_virtual(&self) -> bool {
         matches!(
             self.content,
-            Content::Diff { .. } | Content::FileLog { .. } | Content::Graph | Content::News
+            Content::Diff { .. }
+                | Content::FileLog { .. }
+                | Content::Graph
+                | Content::News
+                | Content::Automations
         )
     }
 
@@ -419,6 +425,8 @@ pub struct Shown {
     pub graph_active: bool,
     /// Delante están las novedades: igual.
     pub news_active: bool,
+    /// Delante están las automatizaciones: igual.
+    pub automations_active: bool,
 }
 
 impl FileEditor {
@@ -892,6 +900,32 @@ impl FileEditor {
         self.open_virtual(Doc::virtual_tab(path, title, Content::News));
     }
 
+    /// ¿Delante está la pestaña de automatizaciones? Ocupa todo el ancho: el chat se oculta.
+    pub fn automations_front(&self) -> bool {
+        !self.extra_active
+            && self
+                .docs
+                .get(self.active)
+                .is_some_and(|d| matches!(d.content, Content::Automations))
+    }
+
+    /// Cierra la pestaña de automatizaciones, si está abierta.
+    pub fn close_automations(&mut self) {
+        if let Some(at) = self
+            .docs
+            .iter()
+            .position(|d| matches!(d.content, Content::Automations))
+        {
+            self.remove(at);
+        }
+    }
+
+    pub fn open_automations(&mut self) {
+        let path = PathBuf::from("automations:list");
+        let title = t("auto.title").to_owned();
+        self.open_virtual(Doc::virtual_tab(path, title, Content::Automations));
+    }
+
     /// El archivo de texto que se está viendo.
     pub fn text_path(&self) -> Option<&Path> {
         let doc = self.docs.get(self.active)?;
@@ -1016,6 +1050,10 @@ impl FileEditor {
         }
         if matches!(doc.content, Content::News) {
             shown.news_active = true;
+            return shown;
+        }
+        if matches!(doc.content, Content::Automations) {
+            shown.automations_active = true;
             return shown;
         }
         Self::crumbs(ui, doc, root);

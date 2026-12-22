@@ -500,7 +500,7 @@ pub enum Sync {
     Differs,
     Disabled,
     Unsupported,
-    /// La app anterior se lo pasaba a OpenCode al abrirlo (no se escribe `opencode.json`); aquí aún no.
+    /// Tutti se lo pasa a OpenCode al abrirlo (no se escribe `opencode.json`).
     Launch,
 }
 

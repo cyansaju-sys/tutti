@@ -2,6 +2,22 @@
 
 Cada versión lleva su sección `## Nombre edicion (x.y.z)` (el nombre es opcional) con frases pensadas para quien usa la app. Tutti las muestra una vez, la primera vez que se abre tras actualizar.
 
+## Tutti Saxofón (1.6.9)
+
+### Modo chat
+
+- **Automatizaciones:** una pestaña nueva con tareas que Tutti lanza solas con el agente que elijas, a mano, cada día o un día de la semana a una hora. Se crean con un formulario, conversando con un agente, desde tres plantillas o importando un archivo `.automation.md`, y viven en la carpeta de Tutti del proyecto. La pestaña ocupa todo el ancho y el chat vuelve al lanzar una.
+- **Comando `/mcp`:** un diálogo con los servidores MCP y su estado (conectado, falló, conectando…). En Tutti Code, elegir uno lo conecta o desconecta; en los demás agentes lo reinicia.
+- **MCP en Tutti Code:** ahora ve los servidores del `.mcp.json` y los de `~/.claude.json`, tanto en el chat como al abrirlo en una terminal.
+- **Columna de chats renovada:** filas «Automatizaciones» y «Personalizaciones», cabecera «Sesiones» con filtro de abiertas, búsqueda y menú «⋯», el grupo plegable «Chats» con su «+» y el grupo «Listo» para las sesiones terminadas (clic derecho en una sesión → «Marcar como lista»).
+- **Nueva sesión:** el botón lleva borde y muestra su atajo, y `Ctrl+N` abre una sesión nueva con el agente actual.
+- **Menciones con @:** la lista incluye también las carpetas del proyecto.
+- **Personalizaciones rediseñadas:** cada apartado muestra cuántos elementos tiene y su contenido va en un panel con borde. Los apartados salen de la columna de chats y se abren desde «Personalizaciones».
+
+### Terminales
+
+- **Selección estable:** al desplazarse por el historial, el texto seleccionado se queda donde estaba.
+
 ## Tutti Saxofón (1.6.8)
 
 ### Modo chat

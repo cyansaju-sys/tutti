@@ -187,8 +187,8 @@ impl Panes {
         self.counter += 1;
         let id = self.counter;
         let launch = match &self.hub {
-            Some(hub) => hub.launch(&agent_id(id), agent, task),
-            None => launch::build(&agent.command, None, task, &agent.args, 0),
+            Some(hub) => hub.launch(&agent_id(id), agent, task, cwd),
+            None => launch::build(&agent.command, None, task, &agent.args, 0, Some(cwd)),
         };
         let terminal = Terminal::agent(ctx, cwd, format!("Agente {id}"), agent, &launch)?;
         if let Some(hub) = &self.hub {

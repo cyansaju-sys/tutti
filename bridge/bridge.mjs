@@ -6,8 +6,8 @@ import * as chat from './chat.mjs'
 import { history } from './history.mjs'
 import { usage } from './usage.mjs'
 
-const { chatSend, chatCancel, chatAnswer, chatReply, chatPlanReply, chatModels, chatCommands, chatHistory, chatBtw, chatBtwCancel } = chat
-const methods = { usage, history, chatSend, chatCancel, chatAnswer, chatReply, chatPlanReply, chatModels, chatCommands, chatHistory, chatBtw, chatBtwCancel }
+const { chatSend, chatCancel, chatAnswer, chatReply, chatPlanReply, chatModels, chatCommands, chatHistory, chatBtw, chatBtwCancel, chatMcp } = chat
+const methods = { usage, history, chatSend, chatCancel, chatAnswer, chatReply, chatPlanReply, chatModels, chatCommands, chatHistory, chatBtw, chatBtwCancel, chatMcp }
 const pending = new Set()
 
 const reply = (message) => process.stdout.write(`${JSON.stringify(message)}\n`)

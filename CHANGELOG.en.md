@@ -2,6 +2,22 @@
 
 Each version has its own `## Name editions (x.y.z)` section (the name is optional) with sentences written for people who use the app. Tutti shows them once, the first time it opens after updating. This file is the English version of CHANGELOG.md.
 
+## Tutti Saxofón (1.6.9)
+
+### Chat mode
+
+- **Automations:** a new tab with tasks Tutti launches by itself with the agent you choose, by hand, every day or one weekday at a time. Create them with a form, by chatting with an agent, from three templates or by importing an `.automation.md` file; they live in the project's Tutti folder. The tab takes the full width and the chat comes back when one is launched.
+- **`/mcp` command:** a dialog with the MCP servers and their status (connected, failed, connecting…). In Tutti Code, picking one connects or disconnects it; in the other agents it restarts it.
+- **MCP in Tutti Code:** it now sees the servers from `.mcp.json` and from `~/.claude.json`, both in the chat and when opened in a terminal.
+- **Revamped chat column:** «Automations» and «Customizations» rows, a «Sessions» header with an open-only filter, search and a «⋯» menu, the collapsible «Chats» group with its «+» and a «Done» group for finished sessions (right-click a session → «Mark as done»).
+- **New session:** the button has a border and shows its shortcut, and `Ctrl+N` starts a new session with the current agent.
+- **@ mentions:** the list now includes the project's folders too.
+- **Customizations redesigned:** each section shows how many items it has and its content sits in a bordered panel. The sections left the chat column and open from «Customizations».
+
+### Terminals
+
+- **Steady selection:** when scrolling through the history, the selected text stays where it was.
+
 ## Tutti Saxofón (1.6.8)
 
 ### Chat mode

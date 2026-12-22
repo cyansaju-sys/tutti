@@ -124,6 +124,30 @@ async function syncMcp(client, project, servers) {
   }
 }
 
+/**
+ * Los servidores MCP del servicio de OpenCode para esta carpeta. `action` es 'list', 'restart',
+ * 'connect' o 'disconnect'; con `server` solo toca ese y sin él, todos.
+ */
+export async function opencodeMcp({ executable, project, servers, action, server }) {
+  const client = await open(executable)
+  const location = { directory: project }
+  await syncMcp(client, project, servers)
+  const { data } = await client.mcp.list({ location })
+  const names = data.map((s) => s.name).filter((name) => !server || name === server)
+  const call = (verb, name) => client.experimental.mcp[verb]({ server: name, location }).catch(() => {})
+  for (const name of names) {
+    if (action === 'restart' || action === 'disconnect') await call('disconnect', name)
+    if (action === 'restart' || action === 'connect') await call('connect', name)
+  }
+  let now = data
+  for (let i = 0; i < 40; i++) {
+    now = (await client.mcp.list({ location })).data
+    if (!now.some((s) => s.status.status === 'pending')) break
+    await sleep(250)
+  }
+  return now.map((s) => ({ name: s.name, status: s.status.status, error: s.status.error ?? '' }))
+}
+
 /** Qué hacer cuando pide permiso: 'allow', 'reject' o 'ask'. Una lectura que pregunta es de un `.env`. */
 export const judge = (mode, action) => decide(mode, action === 'edit' ? 'edit' : 'other')
 

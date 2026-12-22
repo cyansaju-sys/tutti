@@ -110,6 +110,11 @@ impl App {
             self.graph.show(ui, &mut self.git);
         } else if shown.news_active {
             news::show(ui, self.news_since.as_deref());
+        } else if shown.automations_active
+            && let Some(project) = self.chat_project()
+        {
+            self.automations.show(ui, &project);
+            self.automation_events();
         }
     }
 }

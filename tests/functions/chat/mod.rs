@@ -186,3 +186,33 @@ fn side_questions_stay_out_of_the_conversation() {
     chat.clear_asides();
     assert!(chat.asides.is_empty());
 }
+
+#[test]
+fn mcp_request_asks_the_bridge_and_keeps_the_servers() {
+    let (mut chat, sent, answers) = connected();
+    chat.mcp_request("restart", Some("x"));
+    assert!(chat.mcp_busy());
+    let request = sent.try_recv().unwrap();
+    assert_eq!(request["method"], "chatMcp");
+    assert_eq!(request["params"]["project"], "/p");
+    assert_eq!(request["params"]["action"], "restart");
+    assert_eq!(request["params"]["server"], "x");
+    let id = request["id"].clone();
+    answers
+        .send(Some(json!({ "id": id, "result": { "servers": [
+            { "name": "g", "status": "connected", "error": "", "scope": "global" },
+            { "name": "x", "status": "failed", "error": "no está en PATH", "scope": "project" },
+        ] } })))
+        .unwrap();
+    sync(&mut chat);
+    assert!(!chat.mcp_busy());
+    let servers = chat.mcp_servers();
+    assert_eq!(servers.len(), 2);
+    // Primero los de esta carpeta, luego los globales.
+    assert_eq!(
+        (servers[0].name.as_str(), servers[0].status.as_str()),
+        ("x", "failed")
+    );
+    assert_eq!(servers[0].error, "no está en PATH");
+    assert_eq!(servers[1].scope, "global");
+}

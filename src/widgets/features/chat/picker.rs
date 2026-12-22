@@ -4,7 +4,7 @@ use eframe::egui::{self, Align2, FontId, RichText, Ui, pos2};
 
 use crate::i18n::t;
 use crate::ui::search_dialog::{self, Keys};
-use crate::ui::theme::{ACCENT, MUTED, TEXT};
+use crate::ui::theme::{ACCENT, DANGER, MUTED, OK, TEXT, WARNING};
 
 /// Lo escrito en el buscador y la fila marcada.
 #[derive(Default)]
@@ -18,6 +18,19 @@ pub struct Item<'a> {
     pub detail: &'a str,
     /// El título bajo el que va; vacío, ninguno.
     pub section: &'a str,
+    /// Alineado a la derecha de la fila (el estado); vacío, nada.
+    pub right: &'a str,
+    pub tone: Tone,
+}
+
+/// El color del texto de la derecha.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Tone {
+    #[default]
+    Muted,
+    Ok,
+    Bad,
+    Warn,
 }
 
 /// Las posiciones de los que contienen lo buscado, en su orden.
@@ -37,19 +50,59 @@ pub fn show(
     items: &[Item],
     pick: &mut Pick,
 ) -> Option<Option<usize>> {
+    match show_keys(ctx, id, hint, items, pick, false) {
+        Some(Pressed::Enter(at)) => Some(Some(at)),
+        Some(Pressed::Close) => Some(None),
+        _ => None,
+    }
+}
+
+/// Lo que pasó en una lista que sigue abierta tras elegir.
+#[derive(PartialEq, Eq, Debug)]
+pub enum Pressed {
+    /// Enter o un clic sobre esa posición.
+    Enter(usize),
+    /// La barra espaciadora sobre esa posición.
+    Space(usize),
+    Close,
+}
+
+/// Como `show`, pero la lista no se cierra al elegir: devuelve cada pulsación. Con `space` la barra
+/// espaciadora también actúa (y no escribe un espacio en el buscador).
+pub fn show_keys(
+    ctx: &egui::Context,
+    id: &str,
+    hint: &str,
+    items: &[Item],
+    pick: &mut Pick,
+    space: bool,
+) -> Option<Pressed> {
     let keys = Keys::take(ctx);
+    // El espacio se quita también como texto, para que el buscador no lo escriba.
+    let spaced = space
+        && ctx.input_mut(|i| {
+            let pressed = i.consume_key(egui::Modifiers::NONE, egui::Key::Space);
+            i.events
+                .retain(|e| !matches!(e, egui::Event::Text(text) if text == " "));
+            pressed
+        });
     let mut query = std::mem::take(&mut pick.query);
     let (chosen, closed) = search_dialog::show(ctx, id, hint, &mut query, |ui, query, field| {
         field.request_focus();
         if field.changed() {
             pick.index = 0;
         }
-        list(ui, items, &found(items, query), &mut pick.index, keys)
+        let found = found(items, query);
+        let chosen = list(ui, items, &found, &mut pick.index, keys);
+        match (chosen, spaced, found.is_empty()) {
+            (None, true, false) => Some(Pressed::Space(found[pick.index.min(found.len() - 1)])),
+            (chosen, _, _) => chosen.map(Pressed::Enter),
+        }
     });
     pick.query = query;
     match chosen {
-        Some(at) => Some(Some(at)),
-        None => closed.then_some(None),
+        Some(pressed) => Some(pressed),
+        None => closed.then_some(Pressed::Close),
     }
 }
 
@@ -105,6 +158,21 @@ fn list(
                 FontId::proportional(10.5),
                 MUTED.get(),
             );
+            if !item.right.is_empty() {
+                let color = match item.tone {
+                    Tone::Muted => MUTED.get(),
+                    Tone::Ok => OK.get(),
+                    Tone::Bad => DANGER.get(),
+                    Tone::Warn => WARNING.get(),
+                };
+                painter.text(
+                    pos2(rect.right() - 8.0, rect.center().y),
+                    Align2::RIGHT_CENTER,
+                    item.right,
+                    FontId::proportional(11.0),
+                    color,
+                );
+            }
             if response.clicked() {
                 chosen = Some(at);
             }

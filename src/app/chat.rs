@@ -35,6 +35,7 @@ impl App {
                 }
                 chat_view::Event::Error(text) => self.footer.notify(true, text),
                 chat_view::Event::Customize(item) => self.customize = Some(item),
+                chat_view::Event::Automations => self.editor.open_automations(),
             }
         }
     }
@@ -72,6 +73,60 @@ impl App {
         self.customize = (!shown.close).then_some(item);
         if let Some(file) = shown.open {
             self.open_file(file);
+        }
+    }
+
+    /// Atiende lo que pidió la vista de automatizaciones.
+    pub(super) fn automation_events(&mut self) {
+        use crate::widgets::features::automations::Event;
+        for event in self.automations.take_events() {
+            match event {
+                // Lanzarla a mano lleva al chat, donde corre: la pestaña de automatizaciones se cierra.
+                Event::Run(auto) => {
+                    self.editor.close_automations();
+                    self.run_automation(&auto.agent, &auto.prompt, &auto.name);
+                }
+                Event::AskAgent(agent, text) => {
+                    self.editor.close_automations();
+                    self.run_automation(&agent, &text, "");
+                }
+                Event::Notice(error, text) => self.footer.notify(error, text),
+            }
+        }
+    }
+
+    /// Abre una sesión nueva con ese agente y le da la tarea. Con `name`, avisa de que arrancó.
+    fn run_automation(&mut self, agent: &str, text: &str, name: &str) {
+        let agent = crate::functions::chat::conversation::AGENTS
+            .into_iter()
+            .find(|a| a.command() == agent)
+            .unwrap_or_default();
+        self.chat.new_session(agent);
+        self.chat.send(text);
+        if !name.is_empty() {
+            self.footer
+                .notify(false, crate::i18n::tv("auto.ran", &[("name", name)]));
+        }
+    }
+
+    /// Cada medio minuto mira si a alguna automatización activa del proyecto le toca ya.
+    pub(super) fn automation_tick(&mut self, ctx: &egui::Context) {
+        const EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+        ctx.request_repaint_after(EVERY);
+        if self
+            .automation_checked
+            .is_some_and(|at| at.elapsed() < EVERY)
+        {
+            return;
+        }
+        self.automation_checked = Some(std::time::Instant::now());
+        let Some(project) = self.chat_project() else {
+            return;
+        };
+        let now = crate::functions::automation::now();
+        for auto in crate::functions::automation::due(&project, now) {
+            crate::functions::automation::mark_run(&project, &auto.id, now);
+            self.run_automation(&auto.agent, &auto.prompt, &auto.name);
         }
     }
 

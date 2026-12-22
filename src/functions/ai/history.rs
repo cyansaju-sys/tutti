@@ -12,6 +12,7 @@ use crate::i18n::t;
 const TIMEOUT: Duration = Duration::from_secs(60);
 const NAMES: &str = "session_names";
 const PINNED: &str = "pinned_sessions";
+const DONE: &str = "done_sessions";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Session {
@@ -88,6 +89,8 @@ pub fn load(project: &Path) -> Result<Vec<Session>, String> {
 pub struct Marks {
     names: Map<String, Value>,
     pinned: Vec<String>,
+    /// Las que se dieron por terminadas: van al grupo «Listo» de la columna de chats.
+    done: Vec<String>,
 }
 
 impl Marks {
@@ -96,9 +99,13 @@ impl Marks {
         let pinned = storage::setting(PINNED)
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default();
+        let done = storage::setting(DONE)
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
         Self {
             names: names.unwrap_or_default(),
             pinned,
+            done,
         }
     }
 
@@ -111,6 +118,28 @@ impl Marks {
 
     pub fn pinned(&self, session: &Session) -> bool {
         self.pinned.contains(&session.key())
+    }
+
+    pub fn done(&self, session: &Session) -> bool {
+        self.done.contains(&session.key())
+    }
+
+    /// Da por terminada la sesión con esa clave (agente:id), sin tener su registro a mano.
+    pub fn mark_done(&mut self, key: String) {
+        if !self.done.contains(&key) {
+            self.done.push(key);
+            storage::set_setting(DONE, json!(self.done));
+        }
+    }
+
+    pub fn toggle_done(&mut self, session: &Session) {
+        let key = session.key();
+        if self.done(session) {
+            self.done.retain(|k| *k != key);
+        } else {
+            self.done.push(key);
+        }
+        storage::set_setting(DONE, json!(self.done));
     }
 
     /// Vacío vuelve al nombre original. No toca los archivos del agente.
