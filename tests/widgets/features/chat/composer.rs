@@ -3,7 +3,12 @@ use super::*;
 #[test]
 fn each_trigger_opens_its_list() {
     assert_eq!(query("/co"), Some(("", Query::Slash("co"))));
-    assert_eq!(query("/mcp:gi"), Some(("", Query::Group(Group::Mcp, "gi"))));
+    // «/mcp» es un comando, no una lista de menciones.
+    assert_eq!(query("/mcp:gi"), None);
+    assert_eq!(
+        query("/skill:gi"),
+        Some(("", Query::Group(Group::Skills, "gi")))
+    );
     assert_eq!(query("mira #sp"), Some(("mira ", Query::Hash("sp"))));
     assert_eq!(
         query("mira #spec:log"),

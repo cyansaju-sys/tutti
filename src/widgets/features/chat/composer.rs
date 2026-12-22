@@ -34,7 +34,7 @@ pub struct List {
     /// El botón «/» abrió la lista con la caja vacía, sin escribir nada.
     button: bool,
     /// Lo del grupo que se está viendo, para no releer el proyecto en cada fotograma.
-    items: Option<(Group, Vec<Item>)>,
+    items: Option<(Group, bool, Vec<Item>)>,
     /// Los grupos de «#» o «/» que tienen algo, mientras su lista está abierta.
     groups: Option<(char, Vec<Group>)>,
 }
@@ -297,6 +297,8 @@ fn models(ui: &Ui, chat: &mut Chat, view: &mut View) {
             label: &m.name,
             detail: &m.description,
             section: &m.description,
+            right: "",
+            tone: picker::Tone::Muted,
         })
         .collect();
     let hint = t("oc.searchModel");
@@ -306,6 +308,64 @@ fn models(ui: &Ui, chat: &mut Chat, view: &mut View) {
         }
         view.models = None;
     }
+}
+
+/// «/mcp»: los servidores MCP con su estado. Elegir uno (Enter, clic o espacio) lo desconecta si
+/// está conectado y lo conecta si no; donde el agente no los mantiene vivos, lo reinicia.
+fn mcp(ui: &Ui, chat: &mut Chat, view: &mut View) {
+    let Some(pick) = &mut view.mcp else {
+        return;
+    };
+    let servers = chat.mcp_servers().to_vec();
+    let toggle = chat.mcp_can_toggle();
+    let busy = chat.mcp_busy();
+    let rights: Vec<String> = servers
+        .iter()
+        .map(|s| match s.status.as_str() {
+            "" => String::new(),
+            "connected" => format!("{} ✓", t("chat.mcp.connected")),
+            status => match t(&format!("chat.mcp.{status}")) {
+                "" => status.to_owned(),
+                text => text.to_owned(),
+            },
+        })
+        .collect();
+    let items: Vec<_> = servers
+        .iter()
+        .zip(&rights)
+        .map(|(s, right)| picker::Item {
+            label: &s.name,
+            detail: &s.error,
+            section: "",
+            right,
+            tone: match s.status.as_str() {
+                "connected" => picker::Tone::Ok,
+                "failed" => picker::Tone::Bad,
+                "pending" | "needs-auth" => picker::Tone::Warn,
+                _ => picker::Tone::Muted,
+            },
+        })
+        .collect();
+    let hint = match (servers.is_empty(), busy) {
+        (true, true) => t("chat.mcpLoading"),
+        (true, false) => t("chat.mcpEmpty"),
+        _ => t("chat.mcpSearch"),
+    };
+    let pressed = picker::show_keys(ui.ctx(), "chat-mcp", hint, &items, pick, toggle);
+    let at = match pressed {
+        Some(picker::Pressed::Close) => {
+            view.mcp = None;
+            return;
+        }
+        Some(picker::Pressed::Enter(at) | picker::Pressed::Space(at)) if !busy => at,
+        _ => return,
+    };
+    let action = match (toggle, servers[at].status.as_str()) {
+        (false, _) => "restart",
+        (true, "disabled") => "connect",
+        (true, _) => "disconnect",
+    };
+    chat.mcp_request(action, Some(&servers[at].name));
 }
 
 impl ChatPanel {
@@ -345,15 +405,24 @@ impl ChatPanel {
             }
             Query::Group(group, filter) => {
                 let at = input[before.len()..].starts_with('@');
-                if list.items.as_ref().is_none_or(|(g, _)| *g != group) {
+                if list
+                    .items
+                    .as_ref()
+                    .is_none_or(|(g, a, _)| *g != group || *a != at)
+                {
                     let mut items = mentions::items(project, group);
-                    // «@» sí las ofrece; «#file» y «#dir» no.
+                    // «@» sí las ofrece, y con ellas las carpetas; «#file» y «#dir» no.
+                    if at && group == Group::File {
+                        let files = std::mem::take(&mut items);
+                        items = mentions::items(project, Group::Dir);
+                        items.extend(files);
+                    }
                     if !at && matches!(group, Group::File | Group::Dir) {
                         items.retain(|i| !mentions::is_agent_config(&i.name));
                     }
-                    list.items = Some((group, items));
+                    list.items = Some((group, at, items));
                 }
-                let items = list.items.as_ref().map_or(&[][..], |(_, i)| i);
+                let items = list.items.as_ref().map_or(&[][..], |(_, _, i)| i);
                 let prefix = if at {
                     format!("{before}@")
                 } else {
@@ -631,6 +700,15 @@ impl ChatPanel {
                     state.store(ui.ctx(), id);
                 }
                 focus = true;
+                // «/mcp» no necesita nada más: se abre al elegirlo, sin enviarlo.
+                if view.input == "/mcp " {
+                    view.input.clear();
+                    view.recall.reset();
+                    // Si se abrió con el botón «/», que no vuelva a mostrar la lista.
+                    view.list.button = false;
+                    view.mcp = Some(picker::Pick::default());
+                    chat.mcp_request("list", None);
+                }
             }
         }
         // Pedirlo teniéndolo borraría el filtro de teclas.
@@ -644,6 +722,7 @@ impl ChatPanel {
             }
         }
         models(ui, chat, view);
+        mcp(ui, chat, view);
     }
 
     /// Las frases que el dictado ya pasó a texto van a la caja de la conversación que dictaba.
@@ -762,6 +841,10 @@ impl ChatPanel {
                 view.models = Some(picker::Pick::default());
             }
             "/usage" => chat.show_usage(),
+            "/mcp" => {
+                view.mcp = Some(picker::Pick::default());
+                chat.mcp_request("list", None);
+            }
             "/clear" => chat.clear(),
             "/new" => chat.new_session(chat.conversation.agent),
             // Respondiendo, las imágenes no se pueden dejar en espera.

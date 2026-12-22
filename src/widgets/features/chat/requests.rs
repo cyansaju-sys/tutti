@@ -130,6 +130,8 @@ fn dialog_question(ui: &mut Ui, chat: &mut Chat, draft: &mut Draft, id: &str, qu
                 label,
                 detail,
                 section: section(at),
+                right: "",
+                tone: picker::Tone::Muted,
             })
             .collect();
         let pick = draft.pick.entry(id.to_owned()).or_default();

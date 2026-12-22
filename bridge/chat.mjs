@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { copilotCommands, copilotModels, sendCopilot } from './copilot.mjs'
 import { withoutPrompt } from './history.mjs'
-import { opencodeCommands, opencodeModels, sendOpencode } from './opencode.mjs'
+import { opencodeCommands, opencodeMcp, opencodeModels, sendOpencode } from './opencode.mjs'
 
 const runs = new Map()
 let nextAsk = 1
@@ -305,25 +305,40 @@ async function sendClaude(req, run, send) {
 
 const codexHome = () => process.env.CODEX_HOME || join(homedir(), '.codex')
 
-/** Los servidores MCP del `.mcp.json` del proyecto, en el formato de Codex. */
+/** Los servidores de un objeto `mcpServers` (el de `.mcp.json` o el de `~/.claude.json`), en el formato de Codex. */
+function mcpServers(servers, scope) {
+  const strings = (o) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([, v]) => typeof v === 'string'))
+  return Object.entries(servers && typeof servers === 'object' ? servers : {}).flatMap(([name, s]) => {
+    if (!/^[\w-]+$/.test(name) || !s || typeof s !== 'object' || s.disabled) return []
+    if (typeof s.url === 'string' && s.url) {
+      const headers = strings(s.headers)
+      return [{ name, scope, config: { url: s.url, ...(Object.keys(headers).length ? { http_headers: headers } : {}) } }]
+    }
+    if (typeof s.command === 'string' && s.command) {
+      const env = strings(s.env)
+      const args = Array.isArray(s.args) ? s.args.filter((a) => typeof a === 'string') : undefined
+      return [{ name, scope, config: { command: s.command, ...(args ? { args } : {}), ...(Object.keys(env).length ? { env } : {}) } }]
+    }
+    return []
+  })
+}
+
+const readJson = (file) => { try { return JSON.parse(readText(file)) } catch { return {} } }
+
+/**
+ * Los servidores MCP del proyecto, en el formato de Codex: los del `.mcp.json` y, como hace Claude
+ * Code, los que tiene el usuario en `~/.claude.json` (globales y de esta carpeta). Si un nombre se
+ * repite gana el del proyecto, luego el de la carpeta y por último el global.
+ */
 export function projectMcp(project) {
-  try {
-    const parsed = JSON.parse(readText(join(project, '.mcp.json')))
-    const strings = (o) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([, v]) => typeof v === 'string'))
-    return Object.entries(parsed.mcpServers ?? {}).flatMap(([name, s]) => {
-      if (!/^[\w-]+$/.test(name) || !s || typeof s !== 'object') return []
-      if (typeof s.url === 'string' && s.url) {
-        const headers = strings(s.headers)
-        return [{ name, config: { url: s.url, ...(Object.keys(headers).length ? { http_headers: headers } : {}) } }]
-      }
-      if (typeof s.command === 'string' && s.command) {
-        const env = strings(s.env)
-        const args = Array.isArray(s.args) ? s.args.filter((a) => typeof a === 'string') : undefined
-        return [{ name, config: { command: s.command, ...(args ? { args } : {}), ...(Object.keys(env).length ? { env } : {}) } }]
-      }
-      return []
-    })
-  } catch { return [] }
+  const claude = readJson(join(homedir(), '.claude.json'))
+  const byName = new Map()
+  // `scope` es el de la lista de Tutti: «global» (todos los proyectos), «project» (esta carpeta) y «shared» (.mcp.json).
+  const sources = [[claude.mcpServers, 'global'], [claude.projects?.[project]?.mcpServers, 'project'], [readJson(join(project, '.mcp.json')).mcpServers, 'shared']]
+  for (const [servers, scope] of sources) {
+    for (const server of mcpServers(servers, scope)) byName.set(server.name, server)
+  }
+  return [...byName.values()]
 }
 
 /** Los nombres de los servidores MCP de `config.toml` (usuario y proyecto). */
@@ -517,6 +532,45 @@ export async function chatCommands({ agent, executable, project }) {
   try {
     // El inicio y cierre de sesión son interactivos: van en una terminal.
     return (await q.supportedCommands()).filter((c) => !['login', 'logout'].includes(c.name)).map((c) => ({ name: c.name, description: c.description ?? '', hint: c.argumentHint ?? '' }))
+  } finally { q.close() }
+}
+
+/**
+ * «/mcp»: los servidores MCP y su estado. `action` es 'list', 'restart', 'connect' o 'disconnect' (con
+ * `server` solo uno). OpenCode los mantiene vivos y admite todo; Claude solo los comprueba y reconecta;
+ * Codex y Copilot los arrancan en cada mensaje y solo se listan (sin estado).
+ */
+export async function chatMcp({ agent, executable, project, action = 'list', server }) {
+  const known = projectMcp(project)
+  const scopeOf = (name, own) => known.find((s) => s.name === name)?.scope ?? own ?? ''
+  // Lo que Claude llama «user», «local» y «project» es global, esta carpeta y .mcp.json.
+  const fromClaude = { user: 'global', local: 'project', project: 'shared' }
+  if (agent === 'opencode') {
+    const list = await opencodeMcp({ executable, project, servers: known, action, server })
+    return { servers: list.map((s) => ({ ...s, scope: scopeOf(s.name, 'global') })) }
+  }
+  if (agent === 'codex' || agent === 'copilot') {
+    const names = new Set(known.map((s) => s.name))
+    if (agent === 'codex') for (const name of configuredMcp(project)) names.add(name)
+    return { servers: [...names].map((name) => ({ name, status: '', error: '', scope: scopeOf(name, 'global') })) }
+  }
+  const { query } = await import('@anthropic-ai/claude-agent-sdk')
+  const never = (async function* () { await new Promise(() => undefined) })()
+  const q = query({ prompt: never, options: { cwd: project, settingSources: ['user', 'project', 'local'], pathToClaudeCodeExecutable: executable } })
+  const wait = async () => {
+    let list = []
+    for (let i = 0; i < 40; i++) {
+      list = await q.mcpServerStatus()
+      if (!list.some((s) => s.status === 'pending')) break
+      await new Promise((resolve) => setTimeout(resolve, 250))
+    }
+    return list
+  }
+  try {
+    if (action === 'restart') {
+      for (const s of await wait()) if (!server || s.name === server) await q.reconnectMcpServer(s.name).catch(() => {})
+    }
+    return { servers: (await wait()).map((s) => ({ name: s.name, status: s.status, error: s.error ?? '', scope: scopeOf(s.name, fromClaude[s.scope]) })) }
   } finally { q.close() }
 }
 

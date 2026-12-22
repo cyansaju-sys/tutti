@@ -6,6 +6,8 @@ fn searches_label_and_detail_keeping_the_order() {
         label,
         detail,
         section: "",
+        right: "",
+        tone: Tone::Muted,
     };
     let items = [
         item("OpenAI", ""),

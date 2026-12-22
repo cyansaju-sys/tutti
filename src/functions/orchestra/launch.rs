@@ -41,13 +41,46 @@ pub fn prompt_args(command: &str, task: &str) -> Option<Vec<String>> {
     Some(args.iter().map(|a| (*a).to_owned()).collect())
 }
 
-/// `given` son los argumentos propios del agente (y el del modelo).
+/// Los servidores del `.mcp.json` del proyecto, como los declara OpenCode. Él no lee ese archivo:
+/// Tutti se los pasa al abrirlo (como hacía la app anterior) en lugar de escribir un `opencode.json`.
+fn opencode_servers(project: &Path) -> serde_json::Map<String, Value> {
+    let expand = |text: &str| mcp::probe::expand_vars(text, &|name| std::env::var(name).ok());
+    let expand_all = |map: &std::collections::BTreeMap<String, String>| {
+        map.iter()
+            .map(|(k, v)| (k.clone(), Value::from(expand(v))))
+            .collect::<serde_json::Map<_, _>>()
+    };
+    mcp::mirror::shared_servers(project)
+        .iter()
+        .filter(|(_, config)| config.get("disabled") != Some(&Value::Bool(true)))
+        .map(|(name, config)| {
+            let config = config.as_object().cloned().unwrap_or_default();
+            let spec = mcp::spec_from_config(name, &config, mcp::Agent::Claude);
+            let server = if spec.remote {
+                json!({ "type": "remote", "url": expand(&spec.url),
+                    "headers": expand_all(&spec.headers) })
+            } else {
+                let command: Vec<String> = std::iter::once(&spec.command)
+                    .chain(&spec.args)
+                    .map(|part| expand(part))
+                    .collect();
+                json!({ "type": "local", "command": command,
+                    "environment": expand_all(&spec.env) })
+            };
+            (name.clone(), server)
+        })
+        .collect()
+}
+
+/// `given` son los argumentos propios del agente (y el del modelo). `project` es la carpeta donde
+/// se abre: de su `.mcp.json` salen los servidores que se le pasan a OpenCode.
 pub fn build(
     command: &str,
     entry: Option<&Entry>,
     prompt: Option<&str>,
     given: &[String],
     opencode_major: u32,
+    project: Option<&Path>,
 ) -> Launch {
     // La tarea va primero: `--mcp-config` acepta varios valores y se la comería.
     let mut args = prompt
@@ -55,7 +88,20 @@ pub fn build(
         .unwrap_or_default();
     args.extend_from_slice(given);
     let mut env = Vec::new();
+    let mut shared = match project {
+        Some(project) if command == "opencode" => opencode_servers(project),
+        _ => serde_json::Map::new(),
+    };
     let Some(entry) = entry else {
+        if !shared.is_empty() {
+            let config = if opencode_major >= 2 {
+                args.insert(0, "--standalone".to_owned());
+                json!({ "mcp": { "servers": shared } })
+            } else {
+                json!({ "mcp": shared })
+            };
+            env.push(("OPENCODE_CONFIG_CONTENT".to_owned(), config.to_string()));
+        }
         return Launch { args, env };
     };
     let owned = |items: &[&str]| items.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
@@ -73,13 +119,14 @@ pub fn build(
         "opencode" => {
             let server = json!({ "type": "remote", "url": entry.url,
                 "headers": { "Authorization": entry.bearer() } });
+            shared.insert("tutti".to_owned(), server);
             let config = if opencode_major >= 2 {
                 // La 2.x comparte un servicio entre todos sus clientes: `--standalone` da a este
                 // panel uno propio y así su clave no llega a los demás.
                 args.insert(0, "--standalone".to_owned());
-                json!({ "mcp": { "servers": { "tutti": server } }, "permission": { "tutti_*": "allow" } })
+                json!({ "mcp": { "servers": shared }, "permission": { "tutti_*": "allow" } })
             } else {
-                json!({ "mcp": { "tutti": server } })
+                json!({ "mcp": shared })
             };
             env.push(("OPENCODE_CONFIG_CONTENT".to_owned(), config.to_string()));
         }

@@ -1,6 +1,7 @@
 //! Las vistas de cada funcionalidad: chat, git, agentes, ajustes y demás.
 
 pub mod agents;
+pub mod automations;
 pub mod chat;
 pub mod copilot;
 pub mod git;

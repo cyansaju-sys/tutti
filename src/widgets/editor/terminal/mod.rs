@@ -49,7 +49,11 @@ pub struct Terminal {
     /// Nombre del shell (zsh, bash…) o del agente, para las pestañas.
     pub shell: String,
     /// Selección con el ratón: (ancla, extremo) en coordenadas de la pantalla visible (fila, columna).
-    selection: Option<((u16, u16), (u16, u16))>,
+    /// Extremos de la selección como (línea, columna). La línea es absoluta: 0 es la primera fila de
+    /// la pantalla viva y el historial va en negativo, así sigue en su sitio al desplazarse.
+    selection: Option<((i64, u16), (i64, u16))>,
+    /// Líneas de historial vistas en el último dibujo: si crecen, el contenido subió y la selección con él.
+    history_len: usize,
     /// Sin margen: el texto y sus fondos llegan hasta los bordes (los agentes).
     edge: bool,
     /// Esquinas redondeadas del fondo cuando va sin margen.
@@ -148,6 +152,7 @@ impl Terminal {
             title,
             shell: name,
             selection: None,
+            history_len: 0,
             scroll_rest: 0.0,
             edge: false,
             corners: CornerRadius::ZERO,
@@ -200,13 +205,22 @@ impl Terminal {
     fn selected_text(&self) -> Option<String> {
         let (a, b) = self.selection?;
         let (start, end) = if a <= b { (a, b) } else { (b, a) };
-        let guard = self.session.parser.lock().ok()?;
-        let screen = guard.screen();
+        let mut guard = self.session.parser.lock().ok()?;
+        let screen = guard.screen_mut();
+        let saved = screen.scrollback();
         let (_, cols) = self.size;
         let mut lines = Vec::new();
-        for row in start.0..=end.0 {
-            let from = if row == start.0 { start.1 } else { 0 };
-            let to = if row == end.0 {
+        for line_no in start.0..=end.0 {
+            // Se muestra la línea en la fila 0 del historial (o en su fila, si es de la pantalla viva).
+            let (offset, row) = if line_no < 0 {
+                (line_no.unsigned_abs() as usize, 0)
+            } else {
+                (0, line_no as u16)
+            };
+            screen.set_scrollback(offset);
+            let row_is = line_no;
+            let from = if row_is == start.0 { start.1 } else { 0 };
+            let to = if row_is == end.0 {
                 end.1
             } else {
                 cols.saturating_sub(1)
@@ -221,13 +235,38 @@ impl Terminal {
             }
             lines.push(line.trim_end().to_owned());
         }
+        screen.set_scrollback(saved);
         let text = lines.join("\n");
         (!text.trim().is_empty()).then_some(text)
     }
 
+    /// La salida nueva empuja líneas al historial: cada línea absoluta sube otras tantas.
+    fn follow_output(&mut self, history: usize) {
+        if history > self.history_len {
+            let grown = (history - self.history_len) as i64;
+            if let Some(((a_line, a_col), (b_line, b_col))) = self.selection {
+                self.selection = Some(((a_line - grown, a_col), (b_line - grown, b_col)));
+            }
+        } else if history < self.history_len {
+            self.selection = None; // se limpió el historial
+        }
+        self.history_len = history;
+    }
+
     fn select_all(&mut self) {
         let (rows, cols) = self.size;
-        self.selection = Some(((0, 0), (rows.saturating_sub(1), cols.saturating_sub(1))));
+        let history = self.session.parser.lock().map_or(0, |mut p| {
+            let screen = p.screen_mut();
+            let saved = screen.scrollback();
+            screen.set_scrollback(usize::MAX);
+            let len = screen.scrollback();
+            screen.set_scrollback(saved);
+            len as i64
+        });
+        self.selection = Some((
+            (-history, 0),
+            (i64::from(rows.saturating_sub(1)), cols.saturating_sub(1)),
+        ));
     }
 
     fn resize(&mut self, rows: u16, cols: u16) {
@@ -283,6 +322,14 @@ impl Terminal {
             response.request_focus();
             self.focus_next = false;
         }
+        let (scrolled_by, history) = self
+            .session
+            .parser
+            .lock()
+            .map_or((0, self.history_len), |p| {
+                (p.screen().scrollback() as i64, p.screen().scrollback_len())
+            });
+        self.follow_output(history);
         let cell_at = |p: Pos2| -> (u16, u16) {
             let col = ((p.x - area.left()) / cell_w)
                 .floor()
@@ -294,7 +341,9 @@ impl Terminal {
         };
         if let Some(p) = response.interact_pointer_pos() {
             if response.drag_started_by(egui::PointerButton::Primary) {
-                self.selection = Some((cell_at(p), cell_at(p)));
+                let (row, col) = cell_at(p);
+                let at = (i64::from(row) - scrolled_by, col);
+                self.selection = Some((at, at));
             } else if response.dragged_by(egui::PointerButton::Primary) {
                 // Al arrastrar fuera del área, el historial avanza para seguir seleccionando.
                 let beyond = if p.y > area.bottom() {
@@ -310,9 +359,9 @@ impl Terminal {
                     self.drag_scroll(beyond, cell_h)
                 };
                 if let Some((anchor, _)) = self.selection {
-                    // El contenido se desplazó: el ancla lo acompaña para seguir en el mismo texto.
-                    let row = (i64::from(anchor.0) + shift).clamp(0, i64::from(rows) - 1) as u16;
-                    self.selection = Some(((row, anchor.1), cell_at(p)));
+                    // La selección usa líneas absolutas: el ancla no se mueve al desplazar.
+                    let (row, col) = cell_at(p);
+                    self.selection = Some((anchor, (i64::from(row) - scrolled_by - shift, col)));
                 }
                 if beyond != 0.0 {
                     ui.ctx().request_repaint();
@@ -394,7 +443,8 @@ impl Terminal {
             return;
         };
         let screen = guard.screen_mut();
-        let scrolled = screen.scrollback() > 0;
+        let scrolled_by = screen.scrollback() as i64;
+        let scrolled = scrolled_by > 0;
         let (cur_row, cur_col) = screen.cursor_position();
         let show_cursor = !screen.hide_cursor() && !scrolled;
         let painter = ui.painter_at(outer);
@@ -492,7 +542,9 @@ impl Terminal {
                 }
                 if let Some((a, b)) = selection {
                     let (start, end) = if a <= b { (a, b) } else { (b, a) };
-                    if (row, col) >= start && (row, col) <= end {
+                    if (i64::from(row) - scrolled_by, col) >= start
+                        && (i64::from(row) - scrolled_by, col) <= end
+                    {
                         bg = palette::current().selection;
                     }
                 }
@@ -566,9 +618,7 @@ impl Terminal {
             );
         }
         let bar = Id::unique(("term-scrollbar", self.title.as_str()));
-        if Self::scrollbar(ui, outer, screen, bar, self.size.0, response.hovered()) {
-            self.selection = None;
-        }
+        Self::scrollbar(ui, outer, screen, bar, self.size.0, response.hovered());
     }
 
     /// La barra vertical del historial: se ve el tramo que se está mirando y se arrastra.
@@ -647,7 +697,6 @@ impl Terminal {
         };
         let screen = p.screen_mut();
         if !screen.alternate_screen() {
-            self.selection = None;
             let now = screen.scrollback() as i64;
             screen.set_scrollback((now + lines).max(0) as usize);
             return;
@@ -738,7 +787,6 @@ impl Terminal {
             let now = screen.scrollback() as i64;
             screen.set_scrollback((now + if up { rows } else { -rows }).max(0) as usize);
         }
-        self.selection = None;
     }
 
     fn handle_input(&mut self, ui: &Ui) {

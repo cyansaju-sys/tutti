@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::functions::orchestra::{plan, powers};
 use crate::functions::tutti::{self, roadmap, steering};
 use crate::functions::{editor::files, git, mcp, system::storage};
+use crate::i18n::t;
 
 /// A partir de aquí el diff se recorta.
 const MAX_DIFF: usize = 20_000;
@@ -42,8 +43,8 @@ pub const HASH: [Group; 10] = [
     Group::Powers,
 ];
 
-/// Los de «/», delante de los comandos.
-pub const SLASH: [Group; 2] = [Group::Mcp, Group::Skills];
+/// Los de «/», delante de los comandos. Los MCP no van aquí: «/mcp» abre su propio diálogo.
+pub const SLASH: [Group; 1] = [Group::Skills];
 
 impl Group {
     /// Como se escribe para abrir su lista.
@@ -322,11 +323,24 @@ pub fn items(project: &Path, group: Group) -> Vec<Item> {
                 .collect()
         }
         Group::Mcp => {
+            // Primero los de esta carpeta, luego los compartidos y al final los globales: si un
+            // nombre está en dos, vale el más cercano al proyecto.
+            let rank = |scope: mcp::Scope| match scope {
+                mcp::Scope::Project => 0,
+                mcp::Scope::Shared => 1,
+                mcp::Scope::Global => 2,
+            };
+            let mut servers = mcp::list(Some(project));
+            servers.retain(|s| !s.disabled);
+            servers.sort_by_key(|s| rank(s.scope));
             let mut seen = HashSet::new();
-            mcp::list(Some(project))
+            servers
                 .into_iter()
-                .filter(|s| !s.disabled && seen.insert(s.name.clone()))
-                .map(|s| item(s.name, s.target))
+                .filter(|s| seen.insert(s.name.clone()))
+                .map(|s| {
+                    let scope = t(&format!("mcp.scope.{}", s.scope.id()));
+                    item(s.name, format!("{scope} · {}", s.target))
+                })
                 .collect()
         }
     }

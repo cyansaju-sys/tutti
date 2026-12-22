@@ -84,6 +84,18 @@ enum Waiting {
     Send(u64),
     /// Una pregunta al margen.
     Aside(u64),
+    /// «/mcp»: la conversación a la que se le cuenta cómo quedaron los servidores.
+    Mcp(u64),
+}
+
+/// Un servidor MCP y cómo está: `status` es el del agente («connected», «failed»…) o vacío si no lo dice.
+#[derive(Clone, Debug, Default)]
+pub struct McpServer {
+    pub name: String,
+    pub status: String,
+    pub error: String,
+    /// De dónde sale: «project» (esta carpeta), «shared» (`.mcp.json`) o «global»; vacío si no se sabe.
+    pub scope: String,
 }
 
 /// Una conversación abierta. Todas pueden estar respondiendo a la vez.
@@ -143,6 +155,8 @@ pub struct Chat {
     pending: HashMap<u64, Waiting>,
     /// Scripts de comandos «/» en marcha, con la conversación que los lanzó.
     scripts: Vec<Running>,
+    mcp: Vec<McpServer>,
+    mcp_busy: bool,
     /// El agente pudo cambiar archivos desde la última vez que se preguntó.
     touched: bool,
 }
@@ -163,6 +177,8 @@ impl Default for Chat {
             asked_commands: Vec::new(),
             pending: HashMap::new(),
             scripts: Vec::new(),
+            mcp: Vec::new(),
+            mcp_busy: false,
             touched: false,
         }
     }
@@ -227,6 +243,15 @@ fn usage_command() -> Slash {
     Slash {
         name: "usage".to_owned(),
         description: t("chat.usageDesc").to_owned(),
+        hint: String::new(),
+    }
+}
+
+/// «/mcp»: reinicia los servidores MCP, para todos los agentes. Lo resuelve Tutti.
+fn mcp_command() -> Slash {
+    Slash {
+        name: "mcp".to_owned(),
+        description: t("chat.mcpDesc").to_owned(),
         hint: String::new(),
     }
 }
@@ -515,15 +540,15 @@ impl Chat {
                     Agent::OpenCode => opencode_commands(),
                 };
                 list.push(usage_command());
+                list.push(mcp_command());
                 // Los propios del proyecto valen para todos; no pisan a los del agente.
                 if let Some(project) = &self.project {
                     list.extend(commands::list(project));
                 }
-                list.extend(
-                    result.map(slash).filter(|c| {
-                        c.name != "usage" && (agent != Agent::Claude || c.name != "btw")
-                    }),
-                );
+                list.extend(result.map(slash).filter(|c| {
+                    !matches!(c.name.as_str(), "usage" | "mcp")
+                        && (agent != Agent::Claude || c.name != "btw")
+                }));
                 let mut seen = std::collections::HashSet::new();
                 list.retain(|c| seen.insert(c.name.clone()));
                 self.commands.insert(agent, list);
@@ -535,6 +560,38 @@ impl Chat {
                             tab.conversation.add(Role::Error, failed(e));
                         }
                         None => tab.conversation.load(&message["result"]),
+                    }
+                }
+            }
+            Waiting::Mcp(id) => {
+                self.mcp_busy = false;
+                match error {
+                    Some(e) => {
+                        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
+                            tab.conversation.add(Role::Error, failed(e));
+                        }
+                    }
+                    None => {
+                        let text =
+                            |s: &Value, key: &str| s[key].as_str().unwrap_or_default().to_owned();
+                        let rank = |scope: &str| match scope {
+                            "project" => 0,
+                            "shared" => 1,
+                            "global" => 2,
+                            _ => 3,
+                        };
+                        self.mcp = message["result"]["servers"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(|s| McpServer {
+                                name: text(s, "name"),
+                                status: text(s, "status"),
+                                error: text(s, "error"),
+                                scope: text(s, "scope"),
+                            })
+                            .collect();
+                        self.mcp.sort_by_key(|s| rank(&s.scope));
                     }
                 }
             }
@@ -941,6 +998,43 @@ impl Chat {
             )
         };
         self.conversation.add(Role::Assistant, text);
+    }
+
+    /// Los servidores MCP que mostró la última consulta.
+    pub fn mcp_servers(&self) -> &[McpServer] {
+        &self.mcp
+    }
+
+    pub fn mcp_busy(&self) -> bool {
+        self.mcp_busy
+    }
+
+    /// Solo OpenCode mantiene vivos sus servidores: los demás los arrancan en cada mensaje.
+    pub fn mcp_can_toggle(&self) -> bool {
+        self.conversation.agent == Agent::OpenCode
+    }
+
+    /// Pide los servidores MCP del agente. `action` es `list`, `restart`, `connect` o `disconnect`;
+    /// con `server` solo toca ese.
+    pub fn mcp_request(&mut self, action: &str, server: Option<&str>) {
+        let agent = self.conversation.agent;
+        let params = json!({
+            "agent": agent.command(),
+            "executable": executable(agent),
+            "project": self.project,
+            "action": action,
+            "server": server,
+        });
+        match self.request("chatMcp", params) {
+            Ok(id) => {
+                let tab = self.id;
+                self.pending.insert(id, Waiting::Mcp(tab));
+                self.mcp_busy = true;
+            }
+            Err(e) => {
+                self.conversation.add(Role::Error, e);
+            }
+        }
     }
 
     /// Vacía la conversación de delante.

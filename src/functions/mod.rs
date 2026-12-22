@@ -1,4 +1,5 @@
 pub mod ai;
+pub mod automation;
 pub mod chat;
 pub mod editor;
 pub mod git;

@@ -13,7 +13,6 @@ pub mod toolbar;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
-use std::time::Instant;
 
 use eframe::egui::{self, Frame, Id, Margin, RichText, ScrollArea, Ui, vec2};
 
@@ -45,6 +44,8 @@ pub enum Event {
     Error(String),
     /// Abrir un apartado de «Personalización».
     Customize(Item),
+    /// Abrir la pestaña de automatizaciones.
+    Automations,
 }
 
 /// Lo que se sabe del proyecto donde trabaja el agente.
@@ -73,6 +74,8 @@ struct View {
     list: composer::List,
     /// El buscador de modelos de «/models», si está abierto.
     models: Option<picker::Pick>,
+    /// El de «/mcp», si está abierto.
+    mcp: Option<picker::Pick>,
     /// El tamaño de cada imagen adjunta.
     sizes: HashMap<PathBuf, String>,
     /// La selección del editor que se quitó del chat con la ×.
@@ -93,8 +96,14 @@ pub struct ChatPanel {
     focus: bool,
     /// Y a la de la pregunta al margen.
     focus_aside: bool,
-    /// Cuántos hay de cada apartado de «Personalización», y cuándo se contaron.
-    counted: Option<(PathBuf, Instant, HashMap<Item, usize>)>,
+    /// La lista de chats está plegada.
+    chats_folded: bool,
+    /// El grupo «Listo» está desplegado.
+    done_open: bool,
+    /// Solo las conversaciones abiertas, sin las guardadas.
+    only_open: bool,
+    /// El buscador de la lista de chats: `Some` mientras está abierto.
+    search: Option<String>,
     /// Las cajas que hay en pantalla.
     inputs: Vec<Id>,
     events: Vec<Event>,

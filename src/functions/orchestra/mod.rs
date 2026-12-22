@@ -336,7 +336,7 @@ impl Hub {
     }
 
     /// Cómo abrir el agente que tendrá ese id. `prompt` es su tarea inicial.
-    pub fn launch(&self, id: &str, agent: &Agent, prompt: Option<&str>) -> Launch {
+    pub fn launch(&self, id: &str, agent: &Agent, prompt: Option<&str>, cwd: &Path) -> Launch {
         let prepared = match agent.command.as_str() {
             "agy" => launch::ensure_agy_bridge(),
             "codex" => launch::drop_codex_bridge_copy(&mcp::codex_config()),
@@ -351,6 +351,7 @@ impl Hub {
             prompt,
             &agent.args,
             launch::opencode_major(),
+            Some(cwd),
         )
     }
 
