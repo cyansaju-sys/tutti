@@ -1,4 +1,4 @@
-//! El historial de sesiones de Claude Code, Codex y OpenCode en el proyecto, que lee el puente. Los nombres
+//! El historial de sesiones de los agentes en el proyecto, que lee el puente. Los nombres
 //! propios y las fijadas se guardan en `settings.json`, como en la app anterior.
 
 use std::path::{Path, PathBuf};
@@ -36,18 +36,37 @@ impl Session {
         match self.command.as_str() {
             "codex" => "Codex",
             "opencode" => "OpenCode",
+            "agy" => "Antigravity",
+            "copilot" => "Copilot CLI",
+            "kiro-cli" => "Kiro",
             _ => "Claude Code",
         }
     }
 
     /// Los argumentos con los que su CLI la retoma.
     pub fn resume_args(&self) -> Vec<String> {
-        let flag = match self.command.as_str() {
-            "codex" => "resume",
-            "opencode" => "--session",
-            _ => "--resume",
+        let flags: &[&str] = match self.command.as_str() {
+            "codex" => &["resume"],
+            "opencode" => &["--session"],
+            "agy" => &["--conversation"],
+            "kiro-cli" => &["chat", "--resume-id"],
+            // Copilot lo quiere pegado.
+            "copilot" => return vec![format!("--resume={}", self.id)],
+            _ => &["--resume"],
         };
-        vec![flag.to_owned(), self.id.clone()]
+        let mut args: Vec<String> = flags.iter().map(|f| (*f).to_owned()).collect();
+        args.push(self.id.clone());
+        args
+    }
+
+    /// Las de Antigravity y Copilot están dentro de una base de datos suya: no se borran desde aquí.
+    pub fn deletable(&self) -> bool {
+        !matches!(self.command.as_str(), "agy" | "copilot")
+    }
+
+    /// Si el chat de Tutti sabe mostrarla; si no, se retoma en una terminal.
+    pub fn in_chat(&self) -> bool {
+        matches!(self.command.as_str(), "claude" | "codex" | "opencode")
     }
 }
 
@@ -117,7 +136,31 @@ impl Marks {
     }
 
     pub fn pinned(&self, session: &Session) -> bool {
-        self.pinned.contains(&session.key())
+        self.pinned_key(&session.key())
+    }
+
+    /// Como `pinned`, para una conversación abierta: solo se tiene su clave (agente:id).
+    pub fn pinned_key(&self, key: &str) -> bool {
+        self.pinned.iter().any(|k| k == key)
+    }
+
+    /// Las guardadas de un grupo de la columna de chats: sin las de `open`, las terminadas o las que
+    /// no lo están según `done`, y las que tengan `filter` en el nombre. Las fijadas van primero.
+    pub fn select<'a>(
+        &self,
+        list: &'a [Session],
+        open: &[String],
+        filter: &str,
+        done: bool,
+    ) -> Vec<&'a Session> {
+        let filter = filter.to_lowercase();
+        let mut found: Vec<&Session> = list
+            .iter()
+            .filter(|s| !open.contains(&s.id) && self.done(s) == done)
+            .filter(|s| self.title(s).to_lowercase().contains(&filter))
+            .collect();
+        found.sort_by_key(|s| !self.pinned(s));
+        found
     }
 
     pub fn done(&self, session: &Session) -> bool {
@@ -152,9 +195,8 @@ impl Marks {
         storage::set_setting(NAMES, self.names.clone().into());
     }
 
-    pub fn toggle_pin(&mut self, session: &Session) {
-        let key = session.key();
-        if self.pinned(session) {
+    pub fn toggle_pin(&mut self, key: String) {
+        if self.pinned_key(&key) {
             self.pinned.retain(|k| *k != key);
         } else {
             self.pinned.push(key);
@@ -166,6 +208,10 @@ impl Marks {
 /// Borra la sesión: manda a la papelera su registro y, en Claude, su carpeta auxiliar. Las de OpenCode
 /// están dentro de su base de datos: se borran con su propia orden, nunca el archivo.
 pub fn delete(session: &Session) -> Result<(), String> {
+    // El archivo sería la base de datos entera.
+    if !session.deletable() {
+        return Ok(());
+    }
     if session.command == "opencode" {
         return delete_opencode(session);
     }

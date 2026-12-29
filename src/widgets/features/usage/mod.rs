@@ -14,6 +14,7 @@ use crate::functions::ai::usage::{self, Usage};
 use crate::functions::system::storage;
 use crate::i18n::{t, tv};
 use crate::ui::glyphs::chevron;
+use crate::ui::splitter;
 use crate::ui::theme::{ACCENT, DANGER, LINE, MUTED, TEXT, WARNING, overlay};
 use crate::widgets::features::agents::icon;
 
@@ -23,8 +24,20 @@ const REFRESH: Duration = Duration::from_secs(60);
 /// Las secciones plegadas, con la clave de la app anterior.
 const COLLAPSED: &str = "collapsed";
 const HEADER: f32 = 24.0;
-/// Aire entre las dos secciones.
-const BETWEEN: f32 = 4.0;
+/// El margen a los lados del contenido.
+const MARGIN: f32 = 10.0;
+/// La franja entre las dos secciones, que se arrastra para repartir el alto.
+const BETWEEN: f32 = 6.0;
+/// El alto de «Uso» que se ha elegido arrastrando.
+const HEIGHT: &str = "usage_height";
+/// Lo que como poco se ve de cada sección.
+const LEAST_USAGE: f32 = 60.0;
+const LEAST_HISTORY: f32 = 70.0;
+
+/// El alto de «Uso» dentro de `room`, lo que comparten las dos secciones.
+fn clamp_height(wanted: f32, room: f32) -> f32 {
+    wanted.min(room - LEAST_HISTORY).max(LEAST_USAGE)
+}
 
 pub enum Event {
     /// Retomar la sesión en una terminal.
@@ -89,6 +102,8 @@ pub struct UsagePanel {
     asked: Option<Instant>,
     history: history::History,
     events: Vec<Event>,
+    /// El alto de «Uso» mientras se arrastra.
+    dragging: Option<f32>,
 }
 
 fn muted(ui: &mut Ui, text: impl Into<String>, size: f32) {
@@ -129,6 +144,9 @@ fn card(ui: &mut Ui, agent: &Usage, now: u64) {
         icon::paint(ui, logo, &agent.name, &agent.command);
         muted(ui, agent.name.as_str(), 12.0);
     });
+    if !agent.email.is_empty() {
+        muted(ui, agent.email.as_str(), 10.0);
+    }
     for l in &agent.limits {
         limit(ui, l, now);
     }
@@ -177,27 +195,69 @@ impl UsagePanel {
         self.refresh(ui.ctx());
         self.history.refresh(ui.ctx(), project);
         egui::Frame::NONE
-            .inner_margin(egui::Margin::symmetric(10, 0))
+            .inner_margin(egui::Margin::symmetric(MARGIN as i8, 0))
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
+                // Sin aire entre las secciones: las separa solo la franja de la raya.
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let mut shown = None;
                 if section(ui, "usage", t("us.usage"), 0) {
-                    // Con el historial abierto se le deja la mitad; plegado, baja hasta el fondo.
-                    let fill = !is_open(&folded(), "history");
-                    let height = if fill {
-                        let below = HEADER + BETWEEN + 2.0 * ui.spacing().item_spacing.y;
-                        (ui.available_height() - below).max(0.0)
-                    } else {
-                        ui.available_height() * 0.5
+                    // Lo que comparten «Uso» y el historial; plegado este, «Uso» baja hasta el fondo.
+                    let below = HEADER + BETWEEN;
+                    let room = (ui.available_height() - below).max(0.0);
+                    let split = is_open(&folded(), "history");
+                    let chosen = self.dragging.or_else(|| {
+                        storage::setting(HEIGHT)
+                            .and_then(|v| v.as_f64())
+                            .map(|v| v as f32)
+                    });
+                    // Sin haberlo arrastrado, ocupa lo que necesite hasta la mitad.
+                    let (height, fill) = match chosen {
+                        _ if !split => (room, true),
+                        Some(wanted) => (clamp_height(wanted, room), true),
+                        None => (ui.available_height() * 0.5, false),
                     };
+                    let top = ui.cursor().top();
                     self.limits(ui, height, fill, copilot);
+                    shown = split.then(|| (ui.cursor().top() - top, room));
                 }
-                ui.add_space(BETWEEN);
+                match shown {
+                    Some((height, room)) => self.divider(ui, height, room),
+                    // Con alguna plegada no se arrastra, pero la raya sigue separándolas.
+                    None => {
+                        let (rect, _) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), BETWEEN),
+                            Sense::hover(),
+                        );
+                        splitter::line(ui, rect.expand2(vec2(MARGIN, 0.0)));
+                    }
+                }
                 if section(ui, "history", t("us.history"), self.history.count()) {
                     self.history.show(ui, &mut self.events);
                 }
             });
         self.history.dialogs(ui.ctx(), &mut self.events);
         ui.ctx().request_repaint_after(history_tick());
+    }
+
+    /// La raya entre «Uso» y el historial: se arrastra para repartir el alto y con doble clic
+    /// vuelve al de partida.
+    fn divider(&mut self, ui: &mut Ui, height: f32, room: f32) {
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), BETWEEN), Sense::hover());
+        // De lado a lado del panel, sin el margen del contenido.
+        let rect = rect.expand2(vec2(MARGIN, 0.0));
+        let response = splitter::handle(ui, rect, egui::Id::unique("usage-split"));
+        if response.dragged() {
+            let from = self.dragging.unwrap_or(height);
+            self.dragging = Some(clamp_height(from + response.drag_delta().y, room));
+        }
+        if response.drag_stopped()
+            && let Some(height) = self.dragging.take()
+        {
+            storage::set_setting(HEIGHT, f64::from(height).into());
+        }
+        if response.double_clicked() {
+            storage::set_setting(HEIGHT, serde_json::Value::Null);
+        }
     }
 
     fn limits(&self, ui: &mut Ui, height: f32, fill: bool, copilot: Option<&Usage>) {
@@ -246,3 +306,7 @@ impl UsagePanel {
 fn history_tick() -> Duration {
     Duration::from_secs(30)
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/widgets/features/usage/mod.rs"]
+mod tests;

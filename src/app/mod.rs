@@ -12,8 +12,10 @@ use crate::functions::editor::problems::{self, Problem};
 use crate::functions::orchestra::{Hub, View};
 use crate::functions::system::cli;
 use crate::functions::system::navigation;
+use crate::functions::system::scrollback::{self, Saved};
 use crate::functions::system::session::{self, Session};
 use crate::functions::system::update::{self, Updater};
+use crate::functions::system::window_title::window_title;
 use crate::functions::tutti::hook_run;
 use crate::i18n::{t, tv};
 use crate::ui::dialog::{self, Answer, Confirm, Kind};
@@ -29,7 +31,6 @@ use crate::widgets::editor::terminal::Terminals;
 use crate::widgets::features::agents::{self, AgentsPanel, picker as agent_picker};
 use crate::widgets::features::automations::AutomationsPanel;
 use crate::widgets::features::chat::{self as chat_view, ChatPanel};
-use crate::widgets::features::copilot as copilot_view;
 use crate::widgets::features::git::graph::Graph;
 use crate::widgets::features::git::picker::Picker;
 use crate::widgets::features::git::{self as git_view, Event, Git};
@@ -134,9 +135,8 @@ pub struct App {
     sessions_shown: bool,
     /// Cómo estaba la barra lateral antes de entrar en «Modo agentes».
     before_agents: Option<(Tab, bool)>,
-    /// Sugerencias de GitHub Copilot y si su diálogo está abierto.
+    /// Sugerencias de GitHub Copilot.
     copilot: Copilot,
-    copilot_dialog: bool,
     /// El formulario de Tutti estaba abierto en el fotograma anterior.
     form_tab: bool,
     /// Buscador de «Abrir archivo…».
@@ -163,6 +163,8 @@ pub struct App {
     hub: Option<Hub>,
     /// El proyecto cuya sesión está puesta y lo último que se guardó de ella.
     session: Option<(std::path::PathBuf, Session)>,
+    /// Cuándo se guardaron las terminales por última vez y qué se guardó.
+    terminals_saved: (std::time::Instant, Saved),
     /// Ejecuta los hooks del proyecto al guardarse un archivo.
     hooks: Option<hook_run::Watcher>,
     /// Cuándo se pulsó Ctrl+K, a la espera del Ctrl+O.
@@ -175,6 +177,8 @@ pub struct App {
     splash: Option<Splash>,
     /// Ya se contestó que se cierre la ventana.
     quitting: bool,
+    /// El último nombre que se le puso a la ventana.
+    window_title: String,
 }
 
 /// Lo que espera a que se decida qué hacer con los cambios sin guardar.
@@ -247,7 +251,6 @@ impl Default for App {
             before_agents: None,
             sessions_shown: false,
             copilot: Copilot::default(),
-            copilot_dialog: false,
             form_tab: false,
             quick_open: None,
             go_line: None,
@@ -266,11 +269,13 @@ impl Default for App {
             hub: None,
             hooks: None,
             session: None,
+            terminals_saved: (std::time::Instant::now(), Saved::default()),
             chord: None,
             discarding: None,
             splash: None,
             navigation,
             quitting: false,
+            window_title: String::new(),
         }
     }
 }
@@ -306,12 +311,33 @@ impl eframe::App for App {
         self.caret = ui.ctx().output(|o| o.ime.map(|i| i.cursor_rect.center()));
     }
 
+    fn on_exit(&mut self) {
+        self.save_terminals();
+    }
+
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         menu_key::apply(ctx, input, self.caret, self.tree.menu_point(ctx));
     }
 }
 
 impl App {
+    /// Pone en la ventana la conversación (en modo agente) o el archivo de delante, y el proyecto.
+    fn sync_window_title(&mut self, ctx: &egui::Context) {
+        let item = if self.agent_mode {
+            self.chat.title()
+        } else {
+            self.editor
+                .text_path()
+                .and_then(|path| path.file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+        };
+        let title = window_title(item.as_deref(), self.tree.root());
+        if title != self.window_title {
+            self.window_title.clone_from(&title);
+            ctx.send_viewport_cmd(ViewportCommand::Title(title));
+        }
+    }
+
     fn draw(&mut self, ui: &mut egui::Ui) {
         // Cerrar la ventana con cambios sin guardar: se pregunta antes.
         if ui.input(|i| i.viewport().close_requested()) && !self.quitting && self.editor.dirty() {
@@ -329,6 +355,7 @@ impl App {
             self.footer.notify(false, text.to_owned());
         }
         self.shortcuts(ui.ctx());
+        crate::ui::image_preview::show(ui.ctx());
         if let Some(project) = self.tree.root() {
             self.navigation.visit(project);
         }
@@ -348,7 +375,8 @@ impl App {
         }
 
         self.panes.sync();
-        self.sync_session();
+        self.sync_session(ui.ctx());
+        self.sync_window_title(ui.ctx());
         self.update_events(ui.ctx());
         // Tras actualizar, las novedades: después de reabrir los archivos, para quedar delante.
         if let Some(since) = self.updated_from.take() {
@@ -710,7 +738,7 @@ impl App {
         if self.splash.as_mut().is_some_and(|s| !s.show(ui.ctx())) {
             self.splash = None;
         }
-        self.settings.dialogs(ui.ctx());
+        self.settings.dialogs(ui.ctx(), &mut self.copilot);
         self.toolbar(ui.ctx(), middle);
         self.customize_dialog(ui.ctx());
         self.chat_step(ui.ctx());

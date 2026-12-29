@@ -3,6 +3,7 @@ use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 
 use eframe::egui::{
@@ -15,8 +16,9 @@ use crate::functions::ai::agents::Agent;
 use crate::functions::chat::mentions;
 use crate::functions::editor::problems::Problem;
 use crate::functions::orchestra::launch::Launch;
-use crate::functions::orchestra::session::Session;
+use crate::functions::orchestra::session::{Parser, Session};
 use crate::functions::system::processes;
+use crate::functions::system::scrollback::{Saved, Shell, capture};
 use crate::functions::{mcp, system::prefs};
 use crate::i18n::t;
 use crate::ui::palette;
@@ -60,6 +62,16 @@ pub struct Terminal {
     pub corners: CornerRadius,
     /// Lo que sobra del último desplazamiento: menos de una línea, se suma al siguiente.
     scroll_rest: f32,
+    /// Botón que el programa tiene por pulsado (0 izquierdo, 1 central, 2 derecho).
+    held: Option<u8>,
+    /// Última celda (fila, columna) que se le contó al programa.
+    pointed: Option<(u16, u16)>,
+    /// Historial de la vez anterior: se escribe en el primer dibujo, cuando ya se sabe el ancho.
+    restore: Option<String>,
+    /// Retiene la salida del shell hasta que el historial esté escrito.
+    gate: Option<Sender<()>>,
+    /// Lo último que se guardó: en pantalla completa (vim…) no se ve el historial.
+    kept: String,
 }
 
 impl Terminal {
@@ -69,7 +81,62 @@ impl Terminal {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| shell.clone());
-        Self::run(ctx, cwd, title, CommandBuilder::new(shell), name)
+        Self::run(ctx, cwd, title, CommandBuilder::new(shell), name, None)
+    }
+
+    /// Un shell que sigue donde lo dejó otro: en su carpeta y con su historial encima.
+    fn restored(
+        ctx: &egui::Context,
+        cwd: &Path,
+        title: String,
+        saved: Shell,
+    ) -> Result<Self, String> {
+        let shell = prefs::shell();
+        let name = Path::new(&shell)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| shell.clone());
+        let cwd = saved.cwd.as_deref().unwrap_or(cwd);
+        let cmd = CommandBuilder::new(shell);
+        let mut terminal = Self::run(ctx, cwd, title, cmd, name, Some(saved.history))?;
+        terminal.focus_next = false;
+        Ok(terminal)
+    }
+
+    /// Escribe el historial guardado, con su marca, y deja pasar la salida del shell.
+    fn replay(&mut self) {
+        let Some(history) = self.restore.take() else {
+            return;
+        };
+        if let Ok(mut p) = self.session.parser.lock() {
+            p.process(history.as_bytes());
+            let mark = format!(
+                "\x1b[m\r\n\r\n\x1b[30;47m * \x1b[30;104m {} \x1b[m\r\n",
+                t("term.restored")
+            );
+            p.process(mark.as_bytes());
+        }
+        self.kept = history;
+        self.gate = None;
+    }
+
+    /// Lo que se guarda de esta sesión.
+    fn snapshot(&mut self) -> Shell {
+        if self.restore.is_none()
+            && let Ok(mut p) = self.session.parser.lock()
+            && !p.screen().alternate_screen()
+        {
+            self.kept = capture(p.screen_mut());
+        }
+        // Solo Linux dice en qué carpeta está el shell; en los demás se vuelve al proyecto.
+        let cwd = self
+            .child
+            .process_id()
+            .and_then(|pid| std::fs::read_link(format!("/proc/{pid}/cwd")).ok());
+        Shell {
+            cwd,
+            history: self.restore.clone().unwrap_or_else(|| self.kept.clone()),
+        }
     }
 
     /// Una sesión con un agente, con los argumentos y el entorno de `launch`.
@@ -87,7 +154,7 @@ impl Terminal {
         }
         // Muchos se apoyan en programas de las carpetas del usuario (node, bun…).
         cmd.env("PATH", mcp::extended_path());
-        let mut session = Self::run(ctx, cwd, title, cmd, agent.name.clone())?;
+        let mut session = Self::run(ctx, cwd, title, cmd, agent.name.clone(), None)?;
         session.edge = true;
         Ok(session)
     }
@@ -99,6 +166,7 @@ impl Terminal {
         title: String,
         mut cmd: CommandBuilder,
         name: String,
+        restore: Option<String>,
     ) -> Result<Self, String> {
         let size = PtySize {
             rows: 24,
@@ -119,16 +187,20 @@ impl Terminal {
         let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
         let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
 
-        let parser = vt100::Parser::new(
+        let parser = Parser::new_with_callbacks(
             NonZeroU16::new(24).unwrap(),
             NonZeroU16::new(80).unwrap(),
             SCROLLBACK,
+            Default::default(),
         );
         let session = Session::new(parser, writer);
         let exited = Arc::new(AtomicBool::new(false));
+        let (gate, wait) = mpsc::channel::<()>();
         {
             let (session, exited, ctx) = (session.clone(), exited.clone(), ctx.clone());
             std::thread::spawn(move || {
+                // Termina cuando se suelta `gate`.
+                let _ = wait.recv();
                 let mut buf = [0u8; 8192];
                 while let Ok(n) = reader.read(&mut buf) {
                     if n == 0 {
@@ -143,6 +215,9 @@ impl Terminal {
         }
 
         Ok(Self {
+            gate: restore.is_some().then_some(gate),
+            restore,
+            kept: String::new(),
             session,
             master: pair.master,
             child,
@@ -154,6 +229,8 @@ impl Terminal {
             selection: None,
             history_len: 0,
             scroll_rest: 0.0,
+            held: None,
+            pointed: None,
             edge: false,
             corners: CornerRadius::ZERO,
         })
@@ -311,10 +388,12 @@ impl Terminal {
         let cols = (area.width() / cell_w).floor().max(2.0) as u16;
         let rows = (area.height() / cell_h).floor().max(1.0) as u16;
         self.resize(rows, cols);
+        self.replay();
 
         // Sin el borde superior ni el inferior: ahí está el tirador que ajusta la altura del panel.
+        let grip = if self.edge { 0.0 } else { 5.0 };
         let response = ui.interact(
-            outer.shrink2(vec2(0.0, 5.0)),
+            outer.shrink2(vec2(0.0, grip)),
             self.id(),
             Sense::click_and_drag(),
         );
@@ -339,7 +418,27 @@ impl Terminal {
                 .clamp(0.0, (rows - 1) as f32);
             (row as u16, col as u16)
         };
-        if let Some(p) = response.interact_pointer_pos() {
+        // Si el programa pide el ratón (OpenCode, vim…), es suyo; con Mayús se selecciona como siempre.
+        let (mode, encoding) = self.session.parser.lock().map_or_else(
+            |_| Default::default(),
+            |p| {
+                let screen = p.screen();
+                (
+                    screen.mouse_protocol_mode(),
+                    screen.mouse_protocol_encoding(),
+                )
+            },
+        );
+        let mouse = mode != vt100::MouseProtocolMode::None
+            && scrolled_by == 0
+            && (self.held.is_some() || !ui.input(|i| i.modifiers.shift));
+        if mouse {
+            self.selection = None;
+            self.handle_mouse(ui, &response, mode, encoding, &cell_at);
+        } else {
+            self.held = None;
+        }
+        if !mouse && let Some(p) = response.interact_pointer_pos() {
             if response.drag_started_by(egui::PointerButton::Primary) {
                 let (row, col) = cell_at(p);
                 let at = (i64::from(row) - scrolled_by, col);
@@ -372,7 +471,7 @@ impl Terminal {
         }
         // Menú del botón derecho: copiar, pegar y seleccionar todo (como la app anterior).
         let has_selection = self.selected_text().is_some();
-        response.context_menu(|ui| {
+        let menu = |ui: &mut Ui| {
             ui.set_width(170.0);
             if has_selection
                 && crate::widgets::layout::menu::item(ui, "Copiar", None, true).clicked()
@@ -392,7 +491,11 @@ impl Terminal {
                 self.select_all();
                 self.focus_next = true;
             }
-        });
+        };
+        // Con el ratón en manos del programa, el botón derecho también es suyo.
+        if !mouse {
+            response.context_menu(menu);
+        }
         let focused = response.has_focus();
         if focused {
             ui.memory_mut(|m| {
@@ -407,6 +510,16 @@ impl Terminal {
                 );
             });
             self.handle_input(ui);
+        }
+        // Lo que pide copiar el programa; solo se atiende al que tiene el teclado.
+        let copied = self
+            .session
+            .parser
+            .lock()
+            .ok()
+            .and_then(|mut p| p.callbacks_mut().0.take());
+        if let Some(text) = copied.filter(|_| focused) {
+            ui.ctx().copy_text(text);
         }
         let mut hover_link: Option<(u16, usize, usize)> = None;
         if response.hovered() {
@@ -677,6 +790,69 @@ impl Terminal {
         moved
     }
 
+    /// Cuenta al programa lo que hace el ratón: pulsar, soltar, arrastrar y pasar por encima.
+    fn handle_mouse(
+        &mut self,
+        ui: &Ui,
+        response: &egui::Response,
+        mode: vt100::MouseProtocolMode,
+        encoding: vt100::MouseProtocolEncoding,
+        cell_at: &dyn Fn(Pos2) -> (u16, u16),
+    ) {
+        use vt100::MouseProtocolMode as Mode;
+        for event in ui.input(|i| i.events.clone()) {
+            match event {
+                Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers,
+                } => {
+                    let code = match button {
+                        egui::PointerButton::Primary => 0,
+                        egui::PointerButton::Middle => 1,
+                        egui::PointerButton::Secondary => 2,
+                        _ => continue,
+                    };
+                    // Ctrl+clic sigue abriendo los enlaces.
+                    let (row, col) = cell_at(pos);
+                    if pressed {
+                        let link = modifiers.command && self.link_at(row, col).is_some();
+                        if !response.contains_pointer() || link {
+                            continue;
+                        }
+                        self.held = Some(code);
+                    } else if self.held.take_if(|held| *held == code).is_none()
+                        || mode == Mode::Press
+                    {
+                        // Soltar solo se avisa si se le contó la pulsación y lo quiere saber.
+                        continue;
+                    }
+                    self.pointed = Some((row, col));
+                    let button = code + held_keys(modifiers);
+                    self.session
+                        .report(&mouse_report(button, col, row, encoding, !pressed));
+                }
+                Event::PointerMoved(pos) => {
+                    let button = match (self.held, mode) {
+                        (Some(code), Mode::ButtonMotion | Mode::AnyMotion) => code,
+                        // Sin botón pulsado: es el «3» del protocolo.
+                        (None, Mode::AnyMotion) if response.contains_pointer() => 3,
+                        _ => continue,
+                    };
+                    let (row, col) = cell_at(pos);
+                    if self.pointed.replace((row, col)) == Some((row, col)) {
+                        continue;
+                    }
+                    let button = 32 + button + held_keys(ui.input(|i| i.modifiers));
+                    self.session
+                        .report(&mouse_report(button, col, row, encoding, false));
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// La rueda: por el historial; en una aplicación de pantalla completa, para ella (rueda del ratón
     /// si lo pidió y, si no, flechas, como hacen las terminales).
     fn handle_scroll(&mut self, ui: &Ui, cell_h: f32, at: Option<(u16, u16)>) {
@@ -803,8 +979,12 @@ impl Terminal {
             })
             .unwrap_or_default();
 
+        // Alt+letra llega como tecla y además como texto: ese texto sobra.
+        let mut skip_text = false;
+        let newline = self.edge;
         for event in events {
             match event {
+                Event::Text(_) if std::mem::take(&mut skip_text) => {}
                 Event::Text(text) => self.send(text.as_bytes()),
                 Event::Paste(text) => {
                     if bracketed {
@@ -847,6 +1027,12 @@ impl Terminal {
                             continue;
                         }
                     }
+                    skip_text = modifiers.alt && !modifiers.ctrl && letter(key).is_some();
+                    // En los agentes, Mayús+Enter es un salto de línea (como Alt+Enter).
+                    let mut modifiers = modifiers;
+                    if newline && key == Key::Enter && modifiers.shift {
+                        modifiers.alt = true;
+                    }
                     if let Some(bytes) = key_bytes(key, modifiers, app_cursor) {
                         self.send(&bytes);
                     }
@@ -868,13 +1054,38 @@ impl Drop for Terminal {
 
 /// El aviso de la rueda del ratón (`button` 64 arriba, 65 abajo) en la celda `col`, `row`.
 fn wheel(button: u8, col: u16, row: u16, encoding: vt100::MouseProtocolEncoding) -> Vec<u8> {
+    mouse_report(button, col, row, encoding, false)
+}
+
+/// Un aviso del ratón: botón (con sus modificadores y el arrastre sumados) y celda.
+fn mouse_report(
+    button: u8,
+    col: u16,
+    row: u16,
+    encoding: vt100::MouseProtocolEncoding,
+    released: bool,
+) -> Vec<u8> {
     let (x, y) = (u32::from(col) + 1, u32::from(row) + 1);
     if encoding == vt100::MouseProtocolEncoding::Sgr {
-        return format!("\x1b[<{button};{x};{y}M").into_bytes();
+        let end = if released { 'm' } else { 'M' };
+        return format!("\x1b[<{button};{x};{y}{end}").into_bytes();
     }
-    // El formato antiguo guarda cada número en un byte: no pasa de la columna 223.
+    // El formato antiguo no dice qué botón se soltó y guarda cada número en un byte.
+    let button = if released { button | 3 } else { button };
     let byte = |n: u32| (32 + n).min(255) as u8;
     vec![0x1b, b'[', b'M', 32 + button, byte(x), byte(y)]
+}
+
+/// Lo que suman al botón las teclas que van pulsadas.
+fn held_keys(m: Modifiers) -> u8 {
+    u8::from(m.shift) * 4 + u8::from(m.alt) * 8 + u8::from(m.ctrl) * 16
+}
+
+/// La letra de una tecla, si es una letra.
+fn letter(key: Key) -> Option<char> {
+    let mut name = key.name().chars();
+    let first = name.next().filter(char::is_ascii_alphabetic)?;
+    name.next().is_none().then_some(first)
 }
 
 /// De las esquinas de `outer`, las que `rect` cubre: así un fondo de color no las vuelve rectas.
@@ -894,15 +1105,8 @@ fn touching(rect: Rect, outer: Rect, corners: CornerRadius) -> CornerRadius {
 
 /// Teclas que no llegan como texto: control, edición y navegación.
 fn key_bytes(key: Key, m: Modifiers, app_cursor: bool) -> Option<Vec<u8>> {
-    let csi = |s: &str| Some(format!("\x1b[{s}").into_bytes());
-    let arrow = |c: char| {
-        let prefix = if app_cursor { "\x1bO" } else { "\x1b[" };
-        Some(format!("{prefix}{c}").into_bytes())
-    };
     if m.ctrl && !m.alt {
-        if let Some(letter) = key.name().chars().next().filter(|_| key.name().len() == 1)
-            && letter.is_ascii_alphabetic()
-        {
+        if let Some(letter) = letter(key) {
             return Some(vec![letter.to_ascii_uppercase() as u8 - b'A' + 1]);
         }
         match key {
@@ -910,42 +1114,75 @@ fn key_bytes(key: Key, m: Modifiers, app_cursor: bool) -> Option<Vec<u8>> {
             Key::OpenBracket => return Some(vec![0x1b]),
             Key::Backslash => return Some(vec![0x1c]),
             Key::CloseBracket => return Some(vec![0x1d]),
+            Key::Backspace => return Some(vec![0x08]),
             _ => {}
         }
     }
+    if m.alt
+        && !m.ctrl
+        && let Some(letter) = letter(key)
+    {
+        let letter = if m.shift {
+            letter.to_ascii_uppercase()
+        } else {
+            letter.to_ascii_lowercase()
+        };
+        return Some(vec![0x1b, letter as u8]);
+    }
+    // Con modificadores, navegación y edición llevan un número que dice cuáles.
+    let held = 1 + u8::from(m.shift) + u8::from(m.alt) * 2 + u8::from(m.ctrl) * 4;
+    let arrow = |c: char| {
+        Some(if held > 1 {
+            format!("\x1b[1;{held}{c}").into_bytes()
+        } else {
+            let prefix = if app_cursor { "\x1bO" } else { "\x1b[" };
+            format!("{prefix}{c}").into_bytes()
+        })
+    };
+    let edge = |c: char| {
+        Some(if held > 1 {
+            format!("\x1b[1;{held}{c}").into_bytes()
+        } else {
+            format!("\x1b[{c}").into_bytes()
+        })
+    };
+    let tilde = |n: u8| {
+        Some(if held > 1 {
+            format!("\x1b[{n};{held}~").into_bytes()
+        } else {
+            format!("\x1b[{n}~").into_bytes()
+        })
+    };
     match key {
+        Key::Enter if m.alt => Some(b"\x1b\r".to_vec()),
         Key::Enter => Some(b"\r".to_vec()),
+        Key::Backspace if m.alt => Some(vec![0x1b, 0x7f]),
         Key::Backspace => Some(vec![0x7f]),
-        Key::Tab => {
-            if m.shift {
-                csi("Z")
-            } else {
-                Some(b"\t".to_vec())
-            }
-        }
+        Key::Tab if m.shift => Some(b"\x1b[Z".to_vec()),
+        Key::Tab => Some(b"\t".to_vec()),
         Key::Escape => Some(vec![0x1b]),
         Key::ArrowUp => arrow('A'),
         Key::ArrowDown => arrow('B'),
         Key::ArrowRight => arrow('C'),
         Key::ArrowLeft => arrow('D'),
-        Key::Home => csi("H"),
-        Key::End => csi("F"),
-        Key::Insert => csi("2~"),
-        Key::Delete => csi("3~"),
-        Key::PageUp => csi("5~"),
-        Key::PageDown => csi("6~"),
+        Key::Home => edge('H'),
+        Key::End => edge('F'),
+        Key::Insert => tilde(2),
+        Key::Delete => tilde(3),
+        Key::PageUp => tilde(5),
+        Key::PageDown => tilde(6),
         Key::F1 => Some(b"\x1bOP".to_vec()),
         Key::F2 => Some(b"\x1bOQ".to_vec()),
         Key::F3 => Some(b"\x1bOR".to_vec()),
         Key::F4 => Some(b"\x1bOS".to_vec()),
-        Key::F5 => csi("15~"),
-        Key::F6 => csi("17~"),
-        Key::F7 => csi("18~"),
-        Key::F8 => csi("19~"),
-        Key::F9 => csi("20~"),
-        Key::F10 => csi("21~"),
-        Key::F11 => csi("23~"),
-        Key::F12 => csi("24~"),
+        Key::F5 => tilde(15),
+        Key::F6 => tilde(17),
+        Key::F7 => tilde(18),
+        Key::F8 => tilde(19),
+        Key::F9 => tilde(20),
+        Key::F10 => tilde(21),
+        Key::F11 => tilde(23),
+        Key::F12 => tilde(24),
         _ => None,
     }
 }
@@ -1138,6 +1375,36 @@ impl Terminals {
         self.open = false;
     }
 
+    /// Lo que se guarda del panel para la próxima vez.
+    pub fn snapshot(&mut self) -> Saved {
+        Saved {
+            terminals: self.items.iter_mut().map(Terminal::snapshot).collect(),
+            active: self.active,
+            open: self.open,
+        }
+    }
+
+    /// Vuelve a abrir lo guardado, si no hay ya alguna terminal.
+    pub fn restore(&mut self, ctx: &egui::Context, cwd: &Path, saved: Saved) {
+        if self.any() {
+            return;
+        }
+        for mut shell in saved.terminals {
+            shell.cwd = shell
+                .cwd
+                .filter(|d| d.is_dir())
+                .or_else(|| Some(cwd.to_path_buf()));
+            self.counter += 1;
+            let title = format!("Terminal {}", self.counter);
+            match Terminal::restored(ctx, cwd, title, shell) {
+                Ok(t) => self.items.push(t),
+                Err(e) => self.error = Some(format!("No se pudo abrir la terminal: {e}")),
+            }
+        }
+        self.active = saved.active.min(self.items.len().saturating_sub(1));
+        self.open = saved.open && self.any();
+    }
+
     /// ¿Hay alguna sesión abierta?
     pub fn any(&self) -> bool {
         !self.items.is_empty()
@@ -1242,10 +1509,6 @@ impl Terminals {
                 ui.painter().rect_filled(term_rect, 0.0, BG.get());
                 for card in [first, second] {
                     ui.painter().rect_filled(card, SPLIT_RADIUS, TERMINAL.get());
-                }
-                if let Ok([a, b]) = self.items.get_disjoint_mut([left, self.active]) {
-                    ui.scope_builder(UiBuilder::new().max_rect(first), |ui| a.ui(ui));
-                    ui.scope_builder(UiBuilder::new().max_rect(second), |ui| b.ui(ui));
                 }
                 // El hueco entre las dos se arrastra para repartir el ancho.
                 let grip = Rect::from_center_size(

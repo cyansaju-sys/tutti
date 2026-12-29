@@ -20,9 +20,44 @@ struct Activity {
     output: Option<Instant>,
 }
 
+/// Lo que el programa pide copiar (OSC 52): así copia OpenCode lo que se selecciona dentro.
+#[derive(Default)]
+pub struct Clipboard(pub Option<String>);
+
+impl vt100::Callbacks for Clipboard {
+    fn copy_to_clipboard(&mut self, _: &mut vt100::Screen, _ty: &[u8], data: &[u8]) {
+        self.0 = from_base64(data).and_then(|bytes| String::from_utf8(bytes).ok());
+    }
+}
+
+/// El emulador de una terminal.
+pub type Parser = vt100::Parser<Clipboard>;
+
+fn from_base64(data: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(data.len() / 4 * 3);
+    let (mut bits, mut held) = (0u32, 0);
+    for &c in data.iter().take_while(|c| **c != b'=') {
+        let value = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        bits = (bits << 6) | u32::from(value);
+        held += 6;
+        if held >= 8 {
+            held -= 8;
+            out.push((bits >> held) as u8);
+        }
+    }
+    Some(out)
+}
+
 #[derive(Clone)]
 pub struct Session {
-    pub parser: Arc<Mutex<vt100::Parser>>,
+    pub parser: Arc<Mutex<Parser>>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     activity: Arc<Mutex<Activity>>,
 }
@@ -32,7 +67,7 @@ fn seconds_since(at: Option<Instant>) -> f64 {
 }
 
 impl Session {
-    pub fn new(parser: vt100::Parser, writer: Box<dyn Write + Send>) -> Self {
+    pub fn new(parser: Parser, writer: Box<dyn Write + Send>) -> Self {
         Self {
             parser: Arc::new(Mutex::new(parser)),
             writer: Arc::new(Mutex::new(writer)),
@@ -57,6 +92,11 @@ impl Session {
                 a.submit = Some(now);
             }
         }
+        self.write(bytes);
+    }
+
+    /// Avisos del ratón: van al programa sin contar como tecleo.
+    pub fn report(&self, bytes: &[u8]) {
         self.write(bytes);
     }
 

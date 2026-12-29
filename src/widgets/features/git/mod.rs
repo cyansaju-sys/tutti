@@ -26,6 +26,7 @@ use crate::i18n::{t, tv};
 use crate::ui::dialog::{self, Answer, Confirm, Kind as ButtonKind};
 use crate::ui::glyphs::chevron;
 use crate::ui::icons;
+use crate::ui::splitter;
 use crate::ui::theme::{
     ACCENT, ACCENT_BG, BG, DANGER, GIT_ADDED, GIT_CONFLICT, GIT_DELETED, GIT_MODIFIED, GIT_STAGED,
     LINE, MUTED, TEXT, overlay,
@@ -743,22 +744,16 @@ impl Git {
         // Con las dos abiertas, el hueco entre ellas se arrastra para repartir el alto.
         if !changes_closed && !graph_closed {
             self.resize_graph(ui, area, split);
+        } else {
+            let rect = Rect::from_x_y_ranges(area.x_range(), split - GAP..=split);
+            splitter::line(ui, rect);
         }
         ui.allocate_rect(area, Sense::hover());
     }
 
     fn resize_graph(&mut self, ui: &mut Ui, area: Rect, split: f32) {
-        let handle = Rect::from_x_y_ranges(area.x_range(), split - GAP - 3.0..=split + 2.0);
-        let response = ui.interact(handle, Id::unique("git-graph-resize"), Sense::drag());
-        // La raya solo aparece al ir a cogerla.
-        if response.hovered() || response.dragged() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
-            ui.painter().hline(
-                area.x_range(),
-                split - GAP / 2.0,
-                Stroke::new(2.0, ACCENT.get()),
-            );
-        }
+        let handle = Rect::from_x_y_ranges(area.x_range(), split - GAP - 2.0..=split + 2.0);
+        let response = splitter::handle(ui, handle, Id::unique("git-graph-resize"));
         if response.dragged()
             && let Some(pointer) = response.interact_pointer_pos()
         {
@@ -768,6 +763,10 @@ impl Git {
             && let Some(height) = self.graph_height
         {
             storage::set(GRAPH_HEIGHT, &height.to_string());
+        }
+        if response.double_clicked() {
+            self.graph_height = None;
+            storage::set(GRAPH_HEIGHT, "");
         }
     }
 
@@ -810,7 +809,9 @@ impl Git {
         }
         if open
             && let Some(top) = self.top()
-            && self.graph.show(ui, &top, self.generation)
+            && self
+                .graph
+                .show(ui, &top, self.generation, status.files.len())
         {
             self.events.push(Event::ShowCommits);
         }
@@ -948,14 +949,18 @@ impl Git {
                 self.suggest_button(ui, boxed.response.rect);
 
                 let written = !self.message.trim().is_empty();
-                let can_push =
-                    status.ahead > 0 || (!status.has_upstream && status.files.is_empty());
+                // Una rama recién creada todavía no está en el remoto (con HEAD suelto no hay rama).
+                let unpublished =
+                    status.has_remote && !status.has_upstream && status.branch != "HEAD";
+                let can_push = status.ahead > 0;
                 let behind_hint = tv("git.behindHint", &[("n", &status.behind.to_string())]);
                 let behind_hint = behind_hint.as_str();
                 let (label, ready, hint) = if !status.has_remote {
                     ("Commit".to_owned(), written, t("git.noRemoteOnlyCommit"))
                 } else if written {
                     ("Commit".to_owned(), true, t("git.commitHint"))
+                } else if unpublished {
+                    (t("git.publish").to_owned(), true, t("git.publishHint"))
                 } else if status.has_upstream && status.behind > 0 {
                     (format!("Pull {}", status.behind), true, behind_hint)
                 } else if can_push {
@@ -1024,6 +1029,8 @@ impl Git {
                         self.commit(&ctx, Commit::Only);
                     } else if !status.has_remote {
                         self.notice(t("git.noRemote"));
+                    } else if unpublished {
+                        self.run(&ctx, t("git.publishing"), None, git::push);
                     } else if status.has_upstream && status.behind > 0 {
                         self.run(&ctx, t("git.pulling"), None, git::pull);
                     } else if can_push {

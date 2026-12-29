@@ -1,8 +1,9 @@
-// Las sesiones de Claude Code, Codex y OpenCode hechas en un proyecto (o en sus subcarpetas). Solo lee.
+// Las sesiones de los agentes hechas en un proyecto (o en sus subcarpetas). Solo lee.
 import { readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import { codexTitles } from './codex.mjs'
+import { agySessions, copilotSessions, kiroSessions } from './more-history.mjs'
 import { opencodeSessions } from './opencode-history.mjs'
 import { eachLine, recent } from './usage.mjs'
 
@@ -117,6 +118,9 @@ export async function history({ project: given, codex: executable } = {}) {
   if (!given) return []
   // Sin la barra final: de la ruta sale el nombre de la carpeta de Claude.
   const project = resolve(given)
-  const found = (await Promise.all([claude(project), codex(project, executable), opencodeSessions((cwd) => inProject(cwd, project), short)])).flat()
+  const keep = (cwd) => inProject(cwd, project)
+  const named = (text) => short(withoutPrompt(text))
+  const found = (await Promise.all([claude(project), codex(project, executable), opencodeSessions(keep, short),
+    agySessions(keep, short), copilotSessions(keep, named), kiroSessions(keep, short)])).flat()
   return found.sort((a, b) => b.end - a.end).slice(0, LIMIT)
 }

@@ -6,11 +6,13 @@ use eframe::egui::{
     self, Align2, FontId, Margin, RichText, ScrollArea, Sense, Stroke, Ui, UiBuilder, pos2, vec2,
 };
 
+use crate::functions::ai::copilot::Copilot;
 use crate::functions::system::prefs::{self, AutoSave, EditorPrefs};
 use crate::functions::system::storage;
 use crate::i18n::t;
 use crate::ui::theme::{self, ACCENT, LINE, MUTED, TEXT, overlay};
 use crate::ui::{dialog, input};
+use crate::widgets::features::copilot as copilot_view;
 use crate::widgets::layout::menu::{self, SelectStyle};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -43,12 +45,15 @@ struct Setting {
     control: Control,
 }
 
-const GROUPS: [&str; 5] = [
+const COPILOT: usize = 5;
+
+const GROUPS: [&str; 6] = [
     "ed.g.all",
     "ed.g.font",
     "ed.g.text",
     "ed.g.files",
     "ed.g.agents",
+    "cp.title",
 ];
 
 const SETTINGS: [Setting; 11] = [
@@ -163,7 +168,7 @@ impl Editor {
     }
 
     /// Devuelve si hay que cerrarlo.
-    pub fn show(&mut self, ctx: &egui::Context) -> bool {
+    pub fn show(&mut self, ctx: &egui::Context, copilot: &mut Copilot) -> bool {
         let screen = ctx.content_rect();
         let width = 820.0_f32.min(screen.width() - 40.0);
         let height = (screen.height() * 0.56).max(200.0);
@@ -190,7 +195,7 @@ impl Editor {
                     .auto_shrink([false, false])
                     .max_height(height)
                     .min_scrolled_height(height)
-                    .show(&mut list_ui, |ui| self.list(ui));
+                    .show(&mut list_ui, |ui| self.list(ui, copilot));
             },
         )
     }
@@ -219,7 +224,7 @@ impl Editor {
         }
     }
 
-    fn list(&mut self, ui: &mut Ui) {
+    fn list(&mut self, ui: &mut Ui, copilot: &mut Copilot) {
         let query = self.query.trim().to_lowercase();
         let mut any = false;
         for setting in &SETTINGS {
@@ -229,6 +234,17 @@ impl Editor {
                 any = true;
                 self.setting(ui, setting);
             }
+        }
+        let text = format!("{} {}", t("cp.title"), t("cp.help")).to_lowercase();
+        if (self.group == 0 || self.group == COPILOT) && text.contains(&query) {
+            any = true;
+            egui::Frame::NONE
+                .inner_margin(Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(t("cp.title")).size(13.0).color(TEXT.get()));
+                    copilot_view::section(ui, copilot);
+                });
         }
         if !any {
             dialog::text(ui, t("editor.none"));

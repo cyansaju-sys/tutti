@@ -31,6 +31,7 @@ use crate::i18n::{t, tv};
 use crate::ui::dialog::{self, Kind};
 use crate::ui::glyphs::chevron;
 use crate::ui::icons;
+use crate::ui::splitter;
 use crate::ui::theme::{ACCENT, ACCENT_BG, MUTED, TEXT};
 
 const HEAD: f32 = 28.0;
@@ -295,10 +296,16 @@ impl TuttiView {
                 HEAD
             };
             let rect = Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), height));
+            let first = y == area.top();
             y += height;
             ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
                 self.section(ui, s, rect, &mut opened);
             });
+            // La misma raya que entre las secciones de los otros paneles, de lado a lado.
+            if !first {
+                let line = Rect::from_x_y_ranges(area.x_range(), rect.top()..=rect.top());
+                splitter::line(ui, line.expand2(vec2(8.0, 0.0)));
+            }
         }
         self.popups(&ctx, &project, &mut opened);
         opened

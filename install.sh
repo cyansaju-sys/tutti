@@ -64,7 +64,7 @@ else
   fi
   [ -n "$TAG" ] || fail "no se encontró esa release en GitHub (${VERSION:-la última})"
   URL="https://github.com/$REPO/releases/download/$TAG/Tutti-${TAG#v}-x86_64.AppImage"
-  ICON_URL="https://raw.githubusercontent.com/$REPO/$TAG/resources/icon.png"
+  ICON_URL="https://raw.githubusercontent.com/$REPO/$TAG/assets/logo.svg"
   LAUNCHER_URL="https://raw.githubusercontent.com/$REPO/$TAG/resources/bin/tutti"
 fi
 
@@ -77,7 +77,7 @@ rm -rf "$DIR"; mkdir -p "$DIR" "$BIN" "$(dirname "$DESKTOP")"
 mv "$TMP/Tutti.AppImage" "$DIR/Tutti.AppImage"; remove_legacy       # la app se actualiza reemplazando este mismo archivo
 printf '%s\n' "$TAG" > "$DIR/VERSION"
 ICON="utilities-terminal"
-if [ -n "$ICON_URL" ] && curl -fsSL "$ICON_URL" -o "$DIR/icon.png" 2>/dev/null; then ICON="$DIR/icon.png"; fi
+if [ -n "$ICON_URL" ] && curl -fsSL "$ICON_URL" -o "$DIR/icon.svg" 2>/dev/null; then ICON="$DIR/icon.svg"; fi
 
 # Un AppImage necesita FUSE 2 para montarse; sin él se ejecuta extrayéndose a una carpeta temporal.
 EXTRACT=0
@@ -109,7 +109,7 @@ Exec=$BIN/tutti
 Icon=$ICON
 Terminal=false
 Categories=Development;
-StartupWMClass=Tutti
+StartupWMClass=tutti
 Actions=new-window;
 
 [Desktop Action new-window]

@@ -49,6 +49,7 @@ say "Montando la carpeta de la app"
 cp "$ROOT/target/release/tutti.exe" "$APP/"
 cp "$CACHE/$NODE/node.exe" "$APP/"
 cp "$CACHE/$NODE/LICENSE" "$APP/node.LICENSE"
+cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$APP/"
 cp "$ROOT/resources/bin/tutti.cmd" "$APP/bin/"
 cp "$ROOT"/bridge/*.mjs "$ROOT/bridge/package.json" "$ROOT/bridge/package-lock.json" "$APP/bridge/"
 (cd "$APP/bridge" && PATH="$CACHE/$NODE:$PATH" "$CACHE/$NODE/npm.cmd" ci --omit=optional --omit=dev --no-audit --no-fund)

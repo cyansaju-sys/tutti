@@ -156,6 +156,6 @@ Sale a internet para buscar actualizaciones en GitHub, consultar tus límites de
 
 ## Licencia
 
-MIT.
+[Apache 2.0](LICENSE). Las versiones publicadas antes del cambio siguen bajo la licencia MIT. Los SDK de los agentes, los iconos y los logos conservan sus propias licencias y marcas.
 
 Tutti Code usa [OpenCode](https://github.com/anomalyco/opencode) (licencia MIT, Copyright (c) 2025 opencode). Tutti no lo desarrolla el equipo de OpenCode ni está afiliado a él. OpenCode y su logo son marcas de Anomaly.

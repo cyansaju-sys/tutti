@@ -4,10 +4,11 @@ use super::*;
 
 /// Una sesión sin proceso, que descarta lo que se le escribe.
 pub fn fake(rows: u16) -> Session {
-    let parser = vt100::Parser::new(
+    let parser = Parser::new_with_callbacks(
         NonZeroU16::new(rows).unwrap(),
         NonZeroU16::new(40).unwrap(),
         100,
+        Default::default(),
     );
     Session::new(parser, Box::new(std::io::sink()))
 }
@@ -40,4 +41,12 @@ fn pasting_is_not_submitting() {
     assert!(!session.submitted_after(before));
     session.type_bytes(b"\r");
     assert!(session.submitted_after(before));
+}
+
+#[test]
+fn what_the_program_copies_is_decoded() {
+    let session = fake(4);
+    session.received(b"\x1b]52;c;aG9sYSBtdW5kbw==\x07");
+    let copied = session.parser.lock().unwrap().callbacks_mut().0.take();
+    assert_eq!(copied.as_deref(), Some("hola mundo"));
 }

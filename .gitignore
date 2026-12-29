@@ -6,8 +6,6 @@ release/
 target/
 *.log
 
-# Legacy (app Electron)
-/legacy/
 # Entornos / secretos
 .env
 .env.*
