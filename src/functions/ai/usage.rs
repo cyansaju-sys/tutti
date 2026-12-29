@@ -28,6 +28,8 @@ pub struct Usage {
     pub window: Option<(u64, u64)>,
     /// Por qué no hay límites; vacío si no hay nada que explicar.
     pub note: String,
+    /// El correo de la cuenta con la que se inició sesión; vacío si no se sabe.
+    pub email: String,
 }
 
 pub fn now_ms() -> u64 {
@@ -91,6 +93,7 @@ fn parse(name: &str, command: &str, data: &Value, now: u64) -> Usage {
         limits,
         window: window["tokens"].as_u64().zip(window["end"].as_u64()),
         note: note(data["error"].as_str().unwrap_or_default()).to_owned(),
+        email: data["email"].as_str().unwrap_or_default().to_owned(),
     }
 }
 

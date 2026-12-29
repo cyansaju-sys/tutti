@@ -4,7 +4,7 @@ use super::*;
 
 impl App {
     /// Al cambiar de proyecto reabre sus archivos; mientras, guarda los que haya abiertos.
-    pub(super) fn sync_session(&mut self) {
+    pub(super) fn sync_session(&mut self, ctx: &egui::Context) {
         // Las pruebas no tocan los ajustes del usuario.
         if cfg!(test) {
             return;
@@ -20,6 +20,13 @@ impl App {
                     session::save(root, &now);
                     *last = now;
                 }
+                // Las terminales, cada poco: así se conservan aunque la app se cierre de golpe.
+                const EVERY: std::time::Duration = std::time::Duration::from_secs(3);
+                match EVERY.checked_sub(self.terminals_saved.0.elapsed()) {
+                    None => self.save_terminals(),
+                    // Lo último que salió queda guardado aunque ya no se dibuje nada más.
+                    Some(left) => ctx.request_repaint_after(left),
+                }
             }
             _ => {
                 let saved = session::load(root);
@@ -30,8 +37,27 @@ impl App {
                     self.editor.open(file);
                 }
                 self.session = Some((root.to_path_buf(), self.editor.session()));
+                let kept = scrollback::load(root);
+                self.terminals_saved = (std::time::Instant::now(), kept.clone());
+                self.terminals.restore(ctx, root, kept);
             }
         }
+    }
+
+    /// Guarda las terminales del proyecto abierto, si cambiaron.
+    pub(super) fn save_terminals(&mut self) {
+        let Some((project, _)) = &self.session else {
+            return;
+        };
+        // Recién cambiado de proyecto, lo que hay en pantalla todavía no es suyo.
+        if self.tree.root() != Some(project) {
+            return;
+        }
+        let now = self.terminals.snapshot();
+        if self.terminals_saved.1 != now {
+            scrollback::save(project, &now);
+        }
+        self.terminals_saved = (std::time::Instant::now(), now);
     }
 
     /// Carpeta de trabajo de las terminales: el proyecto abierto o, si no hay, la carpeta personal.
@@ -101,6 +127,8 @@ impl App {
         let can_run = self.hub.is_some();
         self.agents
             .roles_section(&mut part(ui, bottom), &project, can_run);
+        let folded = self.tree.folded_height().is_some();
+        self.agents.roles_divider(ui, area, bottom.top(), folded);
     }
 
     pub(super) fn tree_events(&mut self, ctx: &egui::Context) {
@@ -121,6 +149,7 @@ impl App {
 
     /// Lo abierto en las terminales es del proyecto que se deja: se cierra y se termina.
     pub(super) fn leave_project(&mut self) {
+        self.save_terminals();
         self.terminals.close_all();
         self.panes.close_all();
     }

@@ -7,6 +7,7 @@ mod theme_picker;
 
 use eframe::egui::{self, Align2, FontId, Image, Rect, RectAlign, Sense, Ui, pos2, vec2};
 
+use crate::functions::ai::copilot::Copilot;
 use crate::functions::{system::appearance, system::prefs};
 use crate::i18n::{self, Pref, t, tv};
 use crate::ui::dialog::{self, Kind};
@@ -40,8 +41,6 @@ pub struct Settings {
     focused: Option<bool>,
     /// Un aviso para el pie.
     notice: Option<&'static str>,
-    /// Se pidió el diálogo de Copilot.
-    copilot: bool,
     /// Se pidió buscar una versión nueva.
     check_updates: bool,
 }
@@ -56,7 +55,6 @@ impl Default for Settings {
             color: None,
             focused: None,
             notice: None,
-            copilot: false,
             check_updates: false,
         }
     }
@@ -81,11 +79,6 @@ impl Settings {
     pub fn take_notice(&mut self) -> Option<&'static str> {
         self.notice.take()
     }
-
-    pub fn take_copilot(&mut self) -> bool {
-        std::mem::take(&mut self.copilot)
-    }
-
     pub fn take_check_updates(&mut self) -> bool {
         std::mem::take(&mut self.check_updates)
     }
@@ -194,9 +187,6 @@ impl Settings {
         if menu::item(ui, t("editor.title"), None, true).clicked() {
             self.dialog = Some(Dialog::Editor(editor::Editor::new()));
         }
-        if menu::item(ui, t("cp.menu"), None, true).clicked() {
-            self.copilot = true;
-        }
         if menu::item(ui, t("shell.title"), None, true).clicked() {
             self.dialog = Some(Dialog::Shell {
                 path: prefs::custom_shell(),
@@ -222,11 +212,11 @@ impl Settings {
         }
     }
 
-    pub fn dialogs(&mut self, ctx: &egui::Context) {
+    pub fn dialogs(&mut self, ctx: &egui::Context, copilot: &mut Copilot) {
         let close = match &mut self.dialog {
             None => return,
             Some(Dialog::Picker(picker)) => picker.show(ctx),
-            Some(Dialog::Editor(editor)) => editor.show(ctx),
+            Some(Dialog::Editor(editor)) => editor.show(ctx, copilot),
             Some(Dialog::Shell { path, error, fresh }) => {
                 shell(ctx, path, error, std::mem::take(fresh))
             }

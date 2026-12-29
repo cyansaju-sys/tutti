@@ -44,11 +44,12 @@ say "Montando la carpeta de la app"
 install -m 755 "$ROOT/target/release/tutti" "$APPDIR/usr/bin/tutti"
 install -m 755 "$CACHE/$NODE/bin/node" "$APPDIR/usr/bin/node"
 cp "$CACHE/$NODE/LICENSE" "$APPDIR/usr/bin/node.LICENSE"
+cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$APPDIR/usr/bin/"
 cp "$ROOT"/bridge/*.mjs "$ROOT/bridge/package.json" "$ROOT/bridge/package-lock.json" "$APPDIR/usr/bin/bridge/"
 (cd "$APPDIR/usr/bin/bridge" && PATH="$CACHE/$NODE/bin:$PATH" npm ci --omit=optional --omit=dev --no-audit --no-fund)
 
 ln -s usr/bin/tutti "$APPDIR/AppRun"
-cp "$ROOT/resources/icon.png" "$APPDIR/tutti.png"
+cp "$ROOT/assets/logo.svg" "$APPDIR/tutti.svg"
 cat > "$APPDIR/tutti.desktop" <<ENTRY
 [Desktop Entry]
 Type=Application
@@ -58,7 +59,7 @@ Exec=tutti
 Icon=tutti
 Terminal=false
 Categories=Development;
-StartupWMClass=Tutti
+StartupWMClass=tutti
 X-AppImage-Version=$VERSION
 ENTRY
 

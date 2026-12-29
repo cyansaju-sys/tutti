@@ -11,6 +11,7 @@ use super::Event;
 use crate::functions::chat::conversation::{Message, Role};
 use crate::functions::chat::mentions;
 use crate::i18n::{t, tv};
+use crate::ui::image_preview;
 use crate::ui::theme::{ACCENT, DANGER, LINE, MUTED, OK, TEXT, overlay};
 use crate::widgets::editor::markdown;
 
@@ -117,7 +118,7 @@ fn user(ui: &mut Ui, message: &Message) {
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            if let Some((path, (first, last))) = &message.snippet {
+            if let Some((path, range)) = &message.snippet {
                 // La selección del editor, como ficha encima del texto.
                 Frame::NONE
                     .fill(overlay(13))
@@ -136,12 +137,14 @@ fn user(ui: &mut Ui, message: &Message) {
                             );
                             let name = path.file_name().unwrap_or_default().to_string_lossy();
                             ui.label(RichText::new(name).size(11.0).color(TEXT.get()));
-                            let lines = if first == last {
-                                format!("{first}")
-                            } else {
-                                format!("{first}-{last}")
-                            };
-                            ui.label(RichText::new(lines).size(10.5).color(MUTED.get()));
+                            if let Some((first, last)) = range {
+                                let lines = if first == last {
+                                    format!("{first}")
+                                } else {
+                                    format!("{first}-{last}")
+                                };
+                                ui.label(RichText::new(lines).size(10.5).color(MUTED.get()));
+                            }
                         })
                         .response
                         .on_hover_text(path.display().to_string());
@@ -162,14 +165,17 @@ fn user(ui: &mut Ui, message: &Message) {
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 6.0;
-                                    ui.add(
+                                    let thumb = ui.add(
                                         egui::Image::new(format!("file://{}", path.display()))
                                             .fit_to_exact_size(egui::vec2(18.0, 14.0))
                                             .corner_radius(2.0),
                                     );
+                                    image_preview::on_click(thumb, path);
                                     let name =
                                         path.file_name().unwrap_or_default().to_string_lossy();
-                                    ui.label(RichText::new(name).size(11.0).color(TEXT.get()));
+                                    let name =
+                                        ui.label(RichText::new(name).size(11.0).color(TEXT.get()));
+                                    image_preview::on_click(name, path);
                                     ui.label(RichText::new(size).size(10.5).color(MUTED.get()));
                                 });
                             });

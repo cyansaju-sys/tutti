@@ -2,7 +2,7 @@
 //! arriba y, debajo, una lista de filas bajas.
 
 use eframe::egui::{
-    self, Id, Key, Margin, Modifiers, Rect, Response, ScrollArea, Sense, Ui,
+    self, Id, Key, Margin, Modifiers, Rect, Response, ScrollArea, Sense, Ui, pos2,
     scroll_area::ScrollBarVisibility, vec2,
 };
 
@@ -12,6 +12,8 @@ use crate::ui::{dialog, input};
 const WIDTH: f32 = 532.0;
 /// Alto de una opción: el de una rama, con su título y su detalle.
 const ROW: f32 = 36.0;
+/// Alto de una opción de una sola línea (un archivo).
+const SLIM: f32 = 28.0;
 /// Alto de una acción de las que van encima de la lista («+ Crear nueva rama…»).
 const ACTION: f32 = 24.0;
 /// Desde el borde izquierdo de la fila: el centro del icono y el comienzo del texto.
@@ -44,33 +46,30 @@ pub fn show_with_action<R>(
     let (result, closed) = dialog::frame(ctx, id, WIDTH, Margin::same(6), |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         let field_id = Id::unique((id, "query"));
-        let field = match action {
-            None => ui.add(input::single(query, hint).id(field_id)),
-            Some(label) => {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    const SIDE: f32 = 24.0;
-                    let field = ui.add_sized(
-                        vec2(ui.available_width() - SIDE - 6.0, 0.0),
-                        input::single(query, hint).id(field_id),
-                    );
-                    // Un botón de icono; el texto es su ayuda.
-                    let (rect, response) = ui.allocate_exact_size(vec2(SIDE, SIDE), Sense::click());
-                    let color = if response.hovered() {
-                        ui.painter().rect_filled(rect, 6.0, ACCENT_BG.get());
-                        TEXT.get()
-                    } else {
-                        MUTED.get()
-                    };
-                    egui::Image::new(egui::include_image!("../../assets/menu/delete.svg"))
-                        .tint(color)
-                        .paint_at(ui, Rect::from_center_size(rect.center(), vec2(15.0, 15.0)));
-                    pressed = response.on_hover_text(label).clicked();
-                    field
-                })
-                .inner
-            }
-        };
+        // El botón va al lado del campo sin meterlos en una fila: esta lo empujaría hacia abajo.
+        const SIDE: f32 = 24.0;
+        const GAP: f32 = 6.0;
+        let mut field = input::single(query, hint).id(field_id);
+        if action.is_some() {
+            field = field.desired_width(ui.available_width() - SIDE - GAP);
+        }
+        let field = ui.add(field);
+        if let Some(label) = action {
+            // Un botón de icono, a la altura del centro del campo; el texto es su ayuda.
+            let center = pos2(field.rect.right() + GAP + SIDE / 2.0, field.rect.center().y);
+            let rect = Rect::from_center_size(center, vec2(SIDE, SIDE));
+            let response = ui.interact(rect, field_id.with("action"), Sense::click());
+            let color = if response.hovered() {
+                ui.painter().rect_filled(rect, 6.0, ACCENT_BG.get());
+                TEXT.get()
+            } else {
+                MUTED.get()
+            };
+            egui::Image::new(egui::include_image!("../../assets/menu/delete.svg"))
+                .tint(color)
+                .paint_at(ui, Rect::from_center_size(center, vec2(15.0, 15.0)));
+            pressed = response.on_hover_text(label).clicked();
+        }
         add(ui, query, field)
     });
     (result, closed, pressed)
@@ -93,6 +92,11 @@ pub fn list<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 /// resalta al pasar el ratón; con él, manda la selección (la que mueven las flechas).
 pub fn row(ui: &mut Ui, selected: Option<bool>) -> (Rect, Response) {
     sized(ui, ROW, selected)
+}
+
+/// Como `row`, para lo que cabe en una línea.
+pub fn slim_row(ui: &mut Ui, selected: Option<bool>) -> (Rect, Response) {
+    sized(ui, SLIM, selected)
 }
 
 /// Una fila baja, para una acción: se resalta al pasar el ratón.

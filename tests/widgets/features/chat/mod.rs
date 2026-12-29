@@ -63,7 +63,8 @@ fn enter_queues_while_answering_and_escape_stops() {
         &mut chat,
         vec![press(Key::Enter, Modifiers::NONE)],
     );
-    assert_eq!(chat.queued(), ["hola"]);
+    // El archivo abierto va con el mensaje.
+    assert_eq!(chat.queued(), ["hola\n\n@a.rs"]);
     assert!(panel.views[&chat.id].input.is_empty());
     frame(
         &mut panel,
@@ -71,6 +72,13 @@ fn enter_queues_while_answering_and_escape_stops() {
         vec![press(Key::Escape, Modifiers::NONE)],
     );
     assert!(chat.queued().is_empty());
+    // Sin escribir nada se manda el archivo solo.
+    frame(
+        &mut panel,
+        &mut chat,
+        vec![press(Key::Enter, Modifiers::NONE)],
+    );
+    assert_eq!(chat.queued(), ["@a.rs"]);
 }
 
 /// Dibuja sin ventana la columna, la conversación y las listas, y devuelve lo escrito.

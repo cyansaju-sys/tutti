@@ -9,7 +9,7 @@ use crate::functions::{mcp, system::prefs, system::storage};
 use crate::i18n::{t, tv};
 
 /// Nombre visible y ejecutable. Los que no estén aquí se añaden como «agente propio».
-const KNOWN: [(&str, &str); 21] = [
+const KNOWN: [(&str, &str); 22] = [
     ("Claude Code", "claude"),
     ("OpenCode", "opencode"),
     ("Codex", "codex"),
@@ -31,6 +31,7 @@ const KNOWN: [(&str, &str); 21] = [
     ("Mistral Vibe", "vibe"),
     ("Warp Agent", "oz"),
     ("Kiro", "kiro-cli"),
+    ("Antigravity", "agy"),
 ];
 /// El mismo ajuste que usaba la app anterior.
 const CUSTOM_KEY: &str = "custom_agents";

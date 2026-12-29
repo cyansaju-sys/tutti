@@ -80,8 +80,10 @@ struct View {
     sizes: HashMap<PathBuf, String>,
     /// La selección del editor que se quitó del chat con la ×.
     dropped: Option<(usize, usize)>,
-    /// La selección que va con el próximo mensaje: archivo y líneas.
-    snippet: Option<(PathBuf, (usize, usize))>,
+    /// El archivo abierto que se quitó del chat con la ×.
+    dropped_file: Option<PathBuf>,
+    /// Lo que va con el próximo mensaje: el archivo abierto y, si hay selección, sus líneas.
+    snippet: Option<(PathBuf, Option<(usize, usize)>)>,
     /// Lo escrito en la pregunta al margen.
     aside: String,
     /// La imagen pegada que se está guardando.
@@ -96,8 +98,11 @@ pub struct ChatPanel {
     focus: bool,
     /// Y a la de la pregunta al margen.
     focus_aside: bool,
-    /// La lista de chats está plegada.
-    chats_folded: bool,
+    /// Los grupos «Fijados» y «Recientes» están plegados.
+    pinned_folded: bool,
+    recent_folded: bool,
+    /// «Recientes» enseña todas las guardadas, no solo las primeras.
+    show_all: bool,
     /// El grupo «Listo» está desplegado.
     done_open: bool,
     /// Solo las conversaciones abiertas, sin las guardadas.

@@ -2,6 +2,41 @@
 
 Each version has its own `## Name editions (x.y.z)` section (the name is optional) with sentences written for people who use the app. Tutti shows them once, the first time it opens after updating. This file is the English version of CHANGELOG.md.
 
+## Tutti Saxofón (1.6.10)
+
+### Chat mode
+
+- **Pinned and Recents:** the chat column splits conversations into two collapsible groups. You can pin open ones too (right-click → «Pin»), «Recents» shows the first ones with «View all», and a new chat does not show up until you send it something. Each session carries its agent's logo.
+- **The open file goes with your message:** you no longer need to select lines; the file you are viewing is attached, and you can send it without typing anything or remove it with the ×.
+- **Model picker:** it opens as a dialog with search and marks the model in use. In Tutti Code it groups by provider and includes the recently used ones.
+- **See images full size:** click an attached image, before or after sending it.
+
+### Agents and sessions
+
+- **More history:** sessions from Antigravity, Copilot CLI and Kiro show up too, and resume in a terminal. Antigravity and Copilot ones cannot be deleted from Tutti.
+- **Antigravity:** it is now among the agents Tutti recognizes.
+- **Account in «Usage»:** you can see which account you are signed in with for each agent.
+- **Adjustable height:** drag the line between «Usage» and the history, or between the explorer and the roles; double-click to reset it.
+
+### Terminals
+
+- **History restored:** reopening a project brings its terminals back with what was in them and, on Linux, in the same folder.
+- **Mouse in programs:** OpenCode, vim and others respond to clicks and drags; hold Shift to select text as usual. What they copy reaches your clipboard.
+- **More keyboard shortcuts:** Alt+letter, Ctrl+Backspace and arrows with Ctrl, Alt or Shift now work. In agents, Shift+Enter inserts a line break.
+
+### Git
+
+- **Publish branch:** a new branch is uploaded to the remote with one button.
+- **Uncommitted changes in the graph:** the small graph shows them in their own row, joined to the commit you are on.
+- **Clearer branches and tags:** each label has its icon and the color of its line in the graph.
+
+### Window and settings
+
+- **Window title:** it shows the file or conversation and the project, so you can tell it apart in the taskbar.
+- **Own icon:** the window and the installer use the Tutti logo.
+- **GitHub Copilot:** it is now set up inside the editor settings.
+- **New license:** Tutti moves from MIT to Apache 2.0.
+
 ## Tutti Saxofón (1.6.9)
 
 ### Chat mode

@@ -1,9 +1,9 @@
 [package]
 name = "tutti"
-version = "1.6.9"
+version = "1.6.10"
 edition = "2024"
 description = "Tutti"
-license = "MIT"
+license = "Apache-2.0"
 
 [features]
 # Recarga en caliente (`dx serve --hot-patch --features hot`): el código cambia sin reiniciar la app.

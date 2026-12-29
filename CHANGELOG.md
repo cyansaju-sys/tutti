@@ -2,6 +2,41 @@
 
 Cada versión lleva su sección `## Nombre edicion (x.y.z)` (el nombre es opcional) con frases pensadas para quien usa la app. Tutti las muestra una vez, la primera vez que se abre tras actualizar.
 
+## Tutti Saxofón (1.6.10)
+
+### Modo chat
+
+- **Fijados y Recientes:** la columna de chats separa las conversaciones en dos grupos plegables. Puedes fijar también las abiertas (clic derecho → «Fijar»), «Recientes» muestra las primeras con «Ver todo», y un chat nuevo no aparece hasta que le envías algo. Cada sesión lleva el logo de su agente.
+- **El archivo abierto va con tu mensaje:** ya no hace falta seleccionar líneas; el archivo que estás viendo se adjunta, y puedes enviarlo sin escribir nada o quitarlo con la ×.
+- **Selector de modelo:** se abre como un diálogo con buscador y marca el modelo en uso. En Tutti Code agrupa por proveedor e incluye los usados hace poco.
+- **Ver imágenes en grande:** pulsa una imagen adjunta, antes o después de enviarla.
+
+### Agentes y sesiones
+
+- **Más historial:** aparecen también las sesiones de Antigravity, Copilot CLI y Kiro, y se retoman en una terminal. Las de Antigravity y Copilot no se pueden borrar desde Tutti.
+- **Antigravity:** ahora está entre los agentes que Tutti reconoce.
+- **Cuenta en «Uso»:** se ve con qué cuenta has iniciado sesión en cada agente.
+- **Alto ajustable:** arrastra la raya entre «Uso» y el historial, o entre el explorador y los roles; con doble clic vuelve a su tamaño.
+
+### Terminales
+
+- **Historial restaurado:** al volver a abrir un proyecto, sus terminales regresan con lo que había en ellas y, en Linux, en la misma carpeta.
+- **Ratón en los programas:** OpenCode, vim y otros responden a clics y arrastres; con Mayús seleccionas texto como siempre. Lo que copian llega a tu portapapeles.
+- **Más atajos de teclado:** funcionan Alt+letra, Ctrl+Retroceso y las flechas con Ctrl, Alt o Mayús. En los agentes, Mayús+Enter inserta un salto de línea.
+
+### Git
+
+- **Publicar rama:** una rama nueva se sube al remoto con un botón.
+- **Cambios sin commit en el grafo:** el grafo pequeño los muestra en una fila propia, unida al commit en el que estás.
+- **Ramas y tags más claros:** cada etiqueta lleva su icono y el color de su línea en el grafo.
+
+### Ventana y ajustes
+
+- **Título de la ventana:** muestra el archivo o la conversación y el proyecto, para distinguirlo en la barra de tareas.
+- **Icono propio:** la ventana y el instalador usan el logo de Tutti.
+- **GitHub Copilot:** se configura ahora dentro de los ajustes del editor.
+- **Nueva licencia:** Tutti pasa de MIT a Apache 2.0.
+
 ## Tutti Saxofón (1.6.9)
 
 ### Modo chat

@@ -12,10 +12,12 @@ use eframe::egui::{
 use super::{ChatPanel, Event, View, message, picker, spent};
 use crate::functions::chat::images;
 use crate::functions::chat::mentions::{self, Group, HASH, Item, SLASH};
+use crate::functions::chat::models as chat_models;
 use crate::functions::chat::recall;
 use crate::functions::chat::{Agent, Chat, MODES, Mode, Role, aside_question};
 use crate::functions::system::voice::{self, Event as Dictated};
 use crate::i18n::{t, tv};
+use crate::ui::image_preview;
 use crate::ui::theme::{ACCENT, ACCENT_BG, BG, DANGER, LINE, MUTED, PANEL, TEXT, overlay};
 use crate::widgets::layout::menu;
 
@@ -285,26 +287,63 @@ fn two_lines(
     response
 }
 
-/// El buscador de «/models», agrupado por proveedor.
+/// El diálogo para elegir modelo (la píldora y «/models»). En Tutti Code va con «Recientes» y un
+/// apartado por proveedor; en los demás, la lista seguida con la explicación de cada uno.
 fn models(ui: &Ui, chat: &mut Chat, view: &mut View) {
     let Some(pick) = &mut view.models else {
         return;
     };
     let list = chat.models().to_vec();
-    let items: Vec<_> = list
+    let current = chat.model().cloned();
+    let effort = chat.effort();
+    let efforts = current.as_ref().map_or(&[][..], |m| m.efforts.as_slice());
+    let mut level = None;
+    let current = current.as_ref().map_or("", |m| m.value.as_str());
+    let grouped = chat.conversation.agent == Agent::OpenCode;
+    let providers: Vec<String> = list
         .iter()
-        .map(|m| picker::Item {
-            label: &m.name,
-            detail: &m.description,
-            section: &m.description,
+        .map(|m| chat_models::provider_name(&m.description))
+        .collect();
+    // Al buscar no se repiten los recientes.
+    let recent = if grouped && pick.query().trim().is_empty() {
+        chat.recent_models()
+    } else {
+        Vec::new()
+    };
+    let rows = chat_models::rows(&list, &recent);
+    let items: Vec<_> = rows
+        .iter()
+        .map(|&(is_recent, at)| picker::Item {
+            label: &list[at].name,
+            detail: match (grouped, is_recent) {
+                (false, _) => &list[at].description,
+                (true, true) => &providers[at],
+                (true, false) => "",
+            },
+            section: match (grouped, is_recent) {
+                (false, _) => "",
+                (true, true) => t("oc.recent"),
+                (true, false) => &providers[at],
+            },
             right: "",
             tone: picker::Tone::Muted,
+            checked: list[at].value == current,
         })
         .collect();
     let hint = t("oc.searchModel");
-    if let Some(chosen) = picker::show(ui.ctx(), "chat-models", hint, &items, pick) {
+    let chosen = picker::show_with_footer(ui.ctx(), "chat-models", hint, &items, pick, |ui| {
+        if let Some(effort) = &effort {
+            menu::separator(ui);
+            let at = efforts.iter().position(|e| e == effort);
+            level = effort_row(ui, effort, at.unwrap_or(0), efforts.len());
+        }
+    });
+    if let Some(level) = level {
+        chat.set_effort(&efforts[level]);
+    }
+    if let Some(chosen) = chosen {
         if let Some(at) = chosen {
-            chat.set_model(&list[at].value);
+            chat.set_model(&list[rows[at].1].value);
         }
         view.models = None;
     }
@@ -344,6 +383,7 @@ fn mcp(ui: &Ui, chat: &mut Chat, view: &mut View) {
                 "pending" | "needs-auth" => picker::Tone::Warn,
                 _ => picker::Tone::Muted,
             },
+            checked: false,
         })
         .collect();
     let hint = match (servers.is_empty(), busy) {
@@ -566,7 +606,7 @@ impl ChatPanel {
             .inner_margin(Margin::symmetric(8, 6))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                view.snippet = open_file(ui, place, &mut view.dropped);
+                view.snippet = open_file(ui, place, &mut view.dropped, &mut view.dropped_file);
                 attached(ui, chat, &mut view.sizes);
                 let hint = match &chat.conversation.suggestion {
                     _ if running => t("chat.queuePlaceholder").to_owned(),
@@ -658,9 +698,11 @@ impl ChatPanel {
                     }
                     ui.add_space(4.0);
                     spent(ui, chat);
-                    model_picker(ui, chat);
+                    model_picker(ui, chat, view);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let ready = !view.input.trim().is_empty() || !chat.attached.is_empty();
+                        let ready = !view.input.trim().is_empty()
+                            || !chat.attached.is_empty()
+                            || view.snippet.is_some();
                         if running && view.input.trim().is_empty() {
                             let stop = egui::include_image!("../../../../assets/menu/stop.svg");
                             if send_button(ui, stop, t("chat.stop"), true) {
@@ -849,9 +891,10 @@ impl ChatPanel {
             "/new" => chat.new_session(chat.conversation.agent),
             // Respondiendo, las imágenes no se pueden dejar en espera.
             _ if chat.conversation.running && !chat.attached.is_empty() => return,
-            "" if chat.attached.is_empty() => return,
+            "" if chat.attached.is_empty() && view.snippet.is_none() => return,
             _ => {
-                chat.snippet = view.snippet.take();
+                // Un comando «/…» va solo: añadirle el archivo lo tomaría como argumento.
+                chat.snippet = view.snippet.take().filter(|_| !text.starts_with('/'));
                 chat.send(text);
             }
         }
@@ -964,12 +1007,18 @@ fn open_file(
     ui: &mut Ui,
     place: &super::Place,
     dropped: &mut Option<(usize, usize)>,
-) -> Option<(PathBuf, (usize, usize))> {
+    dropped_file: &mut Option<PathBuf>,
+) -> Option<(PathBuf, Option<(usize, usize)>)> {
     let path = place.file?;
     // Con líneas seleccionadas, el chip dice cuántas; la × lo oculta hasta otra selección.
     let selected = place.selected.filter(|(_, range)| *dropped != Some(*range));
     if selected.is_none() {
         *dropped = None;
+        // Quitado el archivo, no vuelve hasta que se mire otro.
+        if dropped_file.as_deref() == Some(path) {
+            return None;
+        }
+        *dropped_file = None;
     }
     Frame::NONE
         .fill(overlay(13))
@@ -1000,6 +1049,11 @@ fn open_file(
                 } else {
                     let name = path.file_name().unwrap_or_default().to_string_lossy();
                     ui.label(RichText::new(name).size(11.0).color(TEXT.get()));
+                    let close =
+                        egui::Button::new(RichText::new("×").color(MUTED.get())).frame(false);
+                    if ui.add(close).on_hover_text(t("chat.dropFile")).clicked() {
+                        *dropped_file = Some(path.to_owned());
+                    }
                 }
             })
             .response
@@ -1008,7 +1062,7 @@ fn open_file(
     ui.add_space(4.0);
     divider(ui);
     ui.add_space(4.0);
-    selected.map(|(lines, _)| (path.to_owned(), lines))
+    Some((path.to_owned(), selected.map(|(lines, _)| lines)))
 }
 
 /// Las imágenes que irán con el mensaje: miniatura, nombre y tamaño.
@@ -1033,13 +1087,15 @@ fn attached(ui: &mut Ui, chat: &mut Chat, sizes: &mut HashMap<PathBuf, String>) 
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        ui.add(
+                        let thumb = ui.add(
                             egui::Image::new(format!("file://{}", path.display()))
                                 .fit_to_exact_size(vec2(18.0, 14.0))
                                 .corner_radius(2.0),
                         );
+                        image_preview::on_click(thumb, path);
                         let name = path.file_name().unwrap_or_default().to_string_lossy();
-                        ui.label(RichText::new(name).size(11.0).color(TEXT.get()));
+                        let name = ui.label(RichText::new(name).size(11.0).color(TEXT.get()));
+                        image_preview::on_click(name, path);
                         ui.label(RichText::new(size.as_str()).size(10.5).color(MUTED.get()));
                         let close =
                             egui::Button::new(RichText::new("×").color(MUTED.get())).frame(false);
@@ -1126,9 +1182,9 @@ fn suggestions(
     picked
 }
 
-/// El modelo (y su esfuerzo), en una píldora que abre la lista.
-fn model_picker(ui: &mut Ui, chat: &mut Chat) {
-    let models = chat.models().to_vec();
+/// El modelo (y su esfuerzo), en una píldora que abre el diálogo.
+fn model_picker(ui: &mut Ui, chat: &mut Chat, view: &mut View) {
+    chat.models();
     let current = chat.model().cloned();
     let effort = chat.effort();
     let name = current
@@ -1143,30 +1199,9 @@ fn model_picker(ui: &mut Ui, chat: &mut Chat) {
         .fill(overlay(15))
         .corner_radius(11.0);
     let button = ui.add(pill).on_hover_text(t("chat.mode"));
-    above(&button, 300.0, |ui| {
-        header(ui, t("chat.selectModel"));
-        let Some(current) = &current else {
-            header(ui, t("chat.loadingModels"));
-            return;
-        };
-        ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
-            for model in &models {
-                let checked = model.value == current.value;
-                if two_lines(ui, None, &model.name, &model.description, checked, checked).clicked()
-                {
-                    chat.set_model(&model.value);
-                }
-            }
-        });
-        if let Some(effort) = &effort {
-            menu::separator(ui);
-            let at = current.efforts.iter().position(|e| e == effort);
-            let count = current.efforts.len();
-            if let Some(picked) = effort_row(ui, effort, at.unwrap_or(0), count) {
-                chat.set_effort(&current.efforts[picked]);
-            }
-        }
-    });
+    if button.clicked() {
+        view.models = Some(picker::Pick::default());
+    }
 }
 
 /// El nivel más cercano a `x` en una barra de `count` niveles que va de `left` a `right`.

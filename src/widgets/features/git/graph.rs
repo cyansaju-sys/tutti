@@ -10,9 +10,7 @@ use crate::functions::git::history::{self, Changed, Commit, Operation, Row};
 use crate::functions::git::{self, ago, branches};
 use crate::i18n::{t, tv};
 use crate::ui::dialog::{self, Kind as ButtonKind};
-use crate::ui::theme::{
-    ACCENT, ACCENT_BG, DANGER, LINE, MUTED, OK, SURFACE, TEXT, WARNING, overlay,
-};
+use crate::ui::theme::{ACCENT_BG, DANGER, LINE, MUTED, OK, SURFACE, TEXT};
 use crate::widgets::layout::menu;
 
 const COLORS: [(u8, u8, u8); 8] = [
@@ -155,8 +153,7 @@ impl Graph {
                             rect.left() + lane as f32 * STEP + STEP / 2.0,
                             rect.center().y,
                         );
-                        ui.painter()
-                            .circle_stroke(c, 4.5, Stroke::new(1.8, UNCOMMITTED));
+                        uncommitted_dot(ui, c, (head == Some(0)).then_some(rect.bottom()));
                         ui.painter().text(
                             pos2(
                                 rect.left() + self.log.lanes as f32 * STEP + 8.0,
@@ -165,11 +162,16 @@ impl Graph {
                             Align2::LEFT_CENTER,
                             tv("gg.uncommitted", &[("n", &changes.to_string())]),
                             FontId::proportional(12.0),
-                            MUTED.get(),
+                            TEXT.get(),
                         );
                         continue;
                     }
                     self.row(ui, git, status, i - extra, rect, response);
+                    // El hilo que baja desde los cambios sin commit hasta el commit en el que se está.
+                    if extra == 1 && i == 1 && head == Some(0) {
+                        let x = rect.left() + self.log.rows[0].lane as f32 * STEP + STEP / 2.0;
+                        uncommitted_thread(ui, x, rect.top(), rect.center().y - 7.0);
+                    }
                 }
             });
         if self.log.commits.len() >= history::LIMIT {
@@ -230,28 +232,11 @@ impl Graph {
         let pointer = response.hover_pos().filter(|p| area.contains(*p));
         // Rama bajo el puntero a la que se puede cambiar, y si es remota.
         let mut target: Option<(String, bool)> = None;
+        let lane = color(self.log.rows[index].color);
         for badge in badges(&commit.refs) {
-            let (text, fill) = match badge.kind {
-                Kind::Head => (ACCENT.get(), ACCENT.get().gamma_multiply(0.25)),
-                Kind::Branch => (OK.get(), OK.get().gamma_multiply(0.15)),
-                Kind::Remote => (MUTED.get(), overlay(18)),
-                Kind::Tag => (WARNING.get(), WARNING.get().gamma_multiply(0.15)),
-            };
-            let mut label = badge.label.clone();
-            if let Some(remote) = &badge.remote {
-                label = format!("{label} | {remote}");
-            }
-            let g = painter.layout_no_wrap(label, FontId::proportional(10.0), text);
-            let r = Rect::from_min_size(
-                pos2(x, rect.center().y - 8.0),
-                vec2(g.size().x + 10.0, 16.0),
-            );
-            painter.rect_filled(r, 4.0, fill);
-            if badge.kind == Kind::Head {
-                painter.rect_stroke(r, 4.0, Stroke::new(1.0, ACCENT.get()), StrokeKind::Inside);
-            }
-            painter.galley(r.center() - g.size() / 2.0, g, text);
-            let switchable = matches!(badge.kind, Kind::Branch | Kind::Remote);
+            let r = chip(&painter, pos2(x, rect.center().y), &badge, lane);
+            let switchable = matches!(badge.kind, Kind::Branch | Kind::Remote)
+                && !badge.label.ends_with("/HEAD");
             if switchable && pointer.is_some_and(|p| r.contains(p)) {
                 target = Some((badge.label, badge.kind == Kind::Remote));
             }
@@ -338,7 +323,8 @@ impl Graph {
         // Ramas remotas aquí que aún no tienen copia local.
         let remote: Vec<&str> = all
             .iter()
-            .filter(|b| b.kind == Kind::Remote)
+            // `origin/HEAD` solo señala la rama por defecto: no es una rama a la que cambiar.
+            .filter(|b| b.kind == Kind::Remote && !b.label.ends_with("/HEAD"))
             .map(|b| b.label.as_str())
             .collect();
         let mut switches = 0;
@@ -749,28 +735,118 @@ fn lines(ui: &Ui, rect: Rect, row: &Row, commit: &Commit) {
     }
 }
 
+/// El punto hueco de los cambios sin commit y, si el commit actual va justo debajo, el hilo que
+/// los une.
+pub(super) fn uncommitted_dot(ui: &Ui, center: egui::Pos2, down_to: Option<f32>) {
+    ui.painter()
+        .circle_stroke(center, 4.5, Stroke::new(1.8, UNCOMMITTED));
+    if let Some(bottom) = down_to {
+        uncommitted_thread(ui, center.x, center.y + 4.5, bottom);
+    }
+}
+
+pub(super) fn uncommitted_thread(ui: &Ui, x: f32, from: f32, to: f32) {
+    ui.painter()
+        .line_segment([pos2(x, from), pos2(x, to)], Stroke::new(1.6, UNCOMMITTED));
+}
+
+/// Una etiqueta de rama o tag: un cuadro del color de su carril con el icono, el nombre y, si la
+/// copia remota está en el mismo commit, su remoto. `at` es su borde izquierdo, a media altura.
+pub(super) fn chip(painter: &egui::Painter, at: egui::Pos2, badge: &Badge, lane: Color32) -> Rect {
+    const ICON: f32 = 17.0;
+    let font = FontId::proportional(10.0);
+    let name = painter.layout_no_wrap(badge.label.clone(), font.clone(), TEXT.get());
+    let remote = badge.remote.as_ref().map(|remote| {
+        let mut job = egui::text::LayoutJob::default();
+        job.append(
+            remote,
+            0.0,
+            egui::TextFormat {
+                font_id: font,
+                color: MUTED.get(),
+                italics: true,
+                ..Default::default()
+            },
+        );
+        painter.layout_job(job)
+    });
+    let width = ICON + name.size().x + 12.0 + remote.as_ref().map_or(0.0, |g| g.size().x + 11.0);
+    let r = Rect::from_min_size(pos2(at.x, at.y - 8.0), vec2(width, 16.0));
+    painter.rect_filled(r, 4.0, lane.gamma_multiply(0.14));
+    let square = Rect::from_min_size(r.min, vec2(ICON, r.height()));
+    let corners = egui::CornerRadius {
+        nw: 4,
+        sw: 4,
+        ne: 0,
+        se: 0,
+    };
+    painter.rect_filled(square, corners, lane);
+    icon(painter, square.center(), badge.kind == Kind::Tag);
+    let strength = if badge.kind == Kind::Head { 1.0 } else { 0.55 };
+    let border = Stroke::new(1.0, lane.gamma_multiply(strength));
+    painter.rect_stroke(r, 4.0, border, StrokeKind::Inside);
+
+    let mut x = square.right() + 6.0;
+    let y = r.center().y - name.size().y / 2.0;
+    // La rama en la que se está va más gruesa: se dibuja dos veces.
+    if badge.kind == Kind::Head {
+        painter.galley(pos2(x + 0.4, y), name.clone(), TEXT.get());
+    }
+    painter.galley(pos2(x, y), name.clone(), TEXT.get());
+    x += name.size().x + 5.0;
+    if let Some(remote) = remote {
+        painter.vline(x, r.y_range(), border);
+        painter.galley(pos2(x + 6.0, y), remote, MUTED.get());
+    }
+    r
+}
+
+/// El icono de una rama o de un tag, en el color del fondo para que se lea sobre el del carril.
+fn icon(painter: &egui::Painter, c: egui::Pos2, tag: bool) {
+    let ink = SURFACE.get();
+    let s = Stroke::new(1.2, ink);
+    if tag {
+        let points = [
+            (-4.5, -4.5),
+            (0.5, -4.5),
+            (5.0, 0.0),
+            (0.0, 5.0),
+            (-4.5, 0.5),
+        ];
+        let points = points.map(|(x, y)| c + vec2(x, y)).to_vec();
+        painter.add(Shape::closed_line(points, s));
+        painter.circle_filled(c + vec2(-2.0, -2.0), 1.1, ink);
+        return;
+    }
+    painter.line_segment([c + vec2(-2.5, -3.0), c + vec2(-2.5, 3.0)], s);
+    painter.line_segment([c + vec2(3.0, -2.0), c + vec2(-2.5, 2.0)], s);
+    for at in [vec2(-2.5, -4.0), vec2(-2.5, 4.0), vec2(3.0, -3.0)] {
+        painter.circle_filled(c + at, 1.6, ink);
+    }
+}
+
 #[derive(PartialEq, Clone, Copy)]
-enum Kind {
+pub(super) enum Kind {
     Head,
     Branch,
     Remote,
     Tag,
 }
 
-struct Badge {
-    label: String,
-    kind: Kind,
+pub(super) struct Badge {
+    pub label: String,
+    pub kind: Kind,
     /// Remoto que tiene la misma rama aquí.
-    remote: Option<String>,
+    pub remote: Option<String>,
 }
 
 /// La rama local y su copia remota van en una sola etiqueta; la actual se resalta.
-fn badges(refs: &[String]) -> Vec<Badge> {
+pub(super) fn badges(refs: &[String]) -> Vec<Badge> {
     let head = refs.iter().find_map(|r| r.strip_prefix("HEAD -> "));
     let plain: Vec<&str> = refs
         .iter()
         .map(String::as_str)
-        .filter(|r| !r.starts_with("HEAD") && !r.starts_with("tag: ") && !r.ends_with("/HEAD"))
+        .filter(|r| !r.starts_with("HEAD") && !r.starts_with("tag: "))
         .collect();
     let locals = head
         .into_iter()

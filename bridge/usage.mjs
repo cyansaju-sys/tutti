@@ -1,6 +1,6 @@
 // Consumo de Claude Code y Codex. Los tokens salen de sus registros locales (solo se leen); los
 // límites del plan de Claude los da su SDK, sin enviar ningún mensaje.
-import { createReadStream, readdirSync, statSync } from 'node:fs'
+import { createReadStream, readdirSync, statSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -65,13 +65,14 @@ async function claudeLimits(executable) {
   const query = sdk.query({ prompt: never, options: { settingSources: [], pathToClaudeCodeExecutable: executable || undefined } })
   let timer
   try {
+    const email = await query.accountInfo().then((a) => a.email ?? '', () => '')
     const asked = query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })
     const late = new Promise((_, fail) => { timer = setTimeout(() => fail(new Error('timeout')), 20_000) })
     const answer = await Promise.race([asked, late])
-    if (!answer.rate_limits_available || !answer.rate_limits) return { limits: [], error: 'login' }
+    if (!answer.rate_limits_available || !answer.rate_limits) return { limits: [], error: 'login', email }
     const limits = Object.entries(answer.rate_limits).flatMap(([key, v]) =>
       v && v.utilization != null && v.resets_at ? [{ key, percent: Number(v.utilization), resetsAt: Date.parse(v.resets_at) }] : [])
-    return { limits, error: limits.length ? '' : 'none' }
+    return { limits, error: limits.length ? '' : 'none', email }
   } catch {
     return { limits: [], error: 'offline' }
   } finally {
@@ -109,6 +110,16 @@ async function codexLimits(executable, now) {
   return loggedCodexLimits(now)
 }
 
+/** El correo de la cuenta de Codex: va en el `id_token` (un JWT) de su `auth.json`; vacío sin sesión
+ * o con clave de API. */
+export function codexEmail(home = process.env.CODEX_HOME || join(homedir(), '.codex')) {
+  try {
+    const token = JSON.parse(readFileSync(join(home, 'auth.json'), 'utf8')).tokens?.id_token
+    const { email } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'))
+    return typeof email === 'string' ? email : ''
+  } catch { return '' }
+}
+
 /** `agents`: cuáles consultar; `claude` y `codex`: las rutas de los ejecutables instalados. */
 export async function usage({ agents = [], claude, codex } = {}) {
   const now = Date.now()
@@ -117,6 +128,6 @@ export async function usage({ agents = [], claude, codex } = {}) {
     const [window, plan] = await Promise.all([claudeWindow(now), claudeLimits(claude)])
     result.claude = { window, ...plan }
   }
-  if (agents.includes('codex')) result.codex = { window: null, ...(await codexLimits(codex, now)) }
+  if (agents.includes('codex')) result.codex = { window: null, email: codexEmail(), ...(await codexLimits(codex, now)) }
   return result
 }

@@ -6,7 +6,7 @@
 
 ## Español
 
-¡Gracias por querer ayudar! Tutti es de código abierto (MIT) y cualquier aporte suma: un error bien descrito, una traducción, una mejora de la documentación o código.
+¡Gracias por querer ayudar! Tutti es de código abierto (Apache 2.0) y cualquier aporte suma: un error bien descrito, una traducción, una mejora de la documentación o código.
 
 ### Antes de empezar
 
@@ -54,13 +54,13 @@ Se aplica el [código de conducta](CODE_OF_CONDUCT.md). En corto: respeto, crít
 
 ### Licencia
 
-Al contribuir aceptas que tu aporte se publique bajo la licencia [MIT](LICENSE) del proyecto.
+Al contribuir aceptas que tu aporte se publique bajo la licencia [Apache 2.0](LICENSE) del proyecto.
 
 ---
 
 ## English
 
-Thanks for wanting to help! Tutti is open source (MIT) and every contribution counts: a well-described bug, a translation, a documentation fix or code.
+Thanks for wanting to help! Tutti is open source (Apache 2.0) and every contribution counts: a well-described bug, a translation, a documentation fix or code.
 
 ### Before you start
 
@@ -108,4 +108,4 @@ The [code of conduct](CODE_OF_CONDUCT.md) applies. In short: respect, criticize 
 
 ### License
 
-By contributing you agree that your work is published under the project's [MIT](LICENSE) license.
+By contributing you agree that your work is published under the project's [Apache 2.0](LICENSE) license.

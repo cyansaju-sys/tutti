@@ -14,10 +14,14 @@ use crate::functions::{editor::files, system::storage};
 use crate::i18n::{t, tv};
 use crate::ui::dialog::{Answer, Confirm};
 use crate::ui::glyphs::chevron;
+use crate::ui::splitter;
 use crate::ui::theme::{ACCENT, ACCENT_BG, DANGER, MUTED, OK, TEXT};
 
 /// La misma clave que en la app anterior.
 const COLLAPSED_KEY: &str = "tutti.files.rolesCollapsed";
+const HEIGHT_KEY: &str = "tutti.files.rolesHeight";
+/// Lo que como poco queda del árbol al agrandar los roles.
+const LEAST_TREE: f32 = 100.0;
 const REFRESH: Duration = Duration::from_secs(5);
 const HEADER: f32 = 28.0;
 const ROW: f32 = 22.0;
@@ -30,12 +34,19 @@ macro_rules! menu_icon {
     };
 }
 
+/// El alto elegido, sin tapar el árbol ni quedarse sin ver nada.
+fn clamp_height(wanted: f32, available: f32) -> f32 {
+    wanted.min(available - LEAST_TREE).max(HEADER + ROW * 2.0)
+}
+
 #[derive(Default)]
 pub struct Section {
     /// Los del proyecto y cuándo se leyeron.
     listed: Option<(PathBuf, Instant)>,
     roles: Vec<Role>,
     collapsed: Option<bool>,
+    /// El alto elegido arrastrando.
+    height: Option<f32>,
     removing: Option<(PathBuf, Confirm)>,
 }
 
@@ -105,9 +116,39 @@ impl AgentsPanel {
     /// Lo que ocupa la sección en un explorador de ese alto.
     pub fn roles_height(&mut self, available: f32) -> f32 {
         if self.section.collapsed() {
-            HEADER
-        } else {
-            (available * SHARE).max(HEADER + ROW * 2.0)
+            return HEADER;
+        }
+        let chosen = self
+            .section
+            .height
+            .or_else(|| storage::get(HEIGHT_KEY)?.parse().ok());
+        match chosen {
+            Some(wanted) => clamp_height(wanted, available),
+            None => (available * SHARE).max(HEADER + ROW * 2.0),
+        }
+    }
+
+    /// La raya entre el árbol y los roles, a la altura `y`. Con el árbol o los roles plegados no
+    /// hay qué repartir.
+    pub fn roles_divider(&mut self, ui: &mut Ui, area: Rect, y: f32, tree_folded: bool) {
+        let rect = Rect::from_x_y_ranges(area.x_range(), y - 3.0..=y + 3.0);
+        if tree_folded || self.section.collapsed() {
+            return splitter::line(ui, rect);
+        }
+        let response = splitter::handle(ui, rect, Id::unique("roles-split"));
+        if response.dragged()
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            self.section.height = Some(clamp_height(area.bottom() - pointer.y, area.height()));
+        }
+        if response.drag_stopped()
+            && let Some(height) = self.section.height
+        {
+            storage::set(HEIGHT_KEY, &height.to_string());
+        }
+        if response.double_clicked() {
+            self.section.height = None;
+            storage::set(HEIGHT_KEY, "");
         }
     }
 

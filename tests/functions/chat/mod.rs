@@ -126,6 +126,20 @@ fn each_conversation_keeps_receiving_its_own_events() {
 }
 
 #[test]
+fn a_blank_conversation_left_behind_is_reused() {
+    let mut chat = Chat::default();
+    chat.conversation.add(Role::User, "uno");
+    let first = chat.id;
+    chat.new_session(Agent::Claude);
+    let blank = chat.id;
+    chat.switch(first);
+    chat.new_session(Agent::Codex);
+    assert_eq!(chat.id, blank);
+    assert_eq!(chat.tabs().len(), 2);
+    assert_eq!(chat.conversation.agent, Agent::Codex);
+}
+
+#[test]
 fn a_blank_conversation_is_reused() {
     let mut chat = Chat::default();
     chat.new_session(Agent::Copilot);

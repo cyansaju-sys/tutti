@@ -1,4 +1,4 @@
-//! El diálogo de GitHub Copilot: encenderlo, iniciar y cerrar sesión.
+//! El apartado de GitHub Copilot de los ajustes del editor.
 
 use eframe::egui::{self, RichText, Stroke};
 
@@ -7,37 +7,30 @@ use crate::i18n::{t, tv};
 use crate::ui::dialog::{self, Kind};
 use crate::ui::theme::{DANGER, LINE, TEXT, overlay};
 
-/// Devuelve si hay que cerrarlo.
-pub fn show(ctx: &egui::Context, copilot: &mut Copilot) -> bool {
-    let mut done = false;
-    let closed = dialog::show(ctx, "copilot", 460.0, Some(t("cp.title")), |ui| {
-        dialog::text(ui, t("cp.help"));
-        let mut enabled = copilot.enabled();
-        let toggle = ui.scope(|ui| {
-            // El tema deja los controles sin fondo: la casilla necesita que se le vea.
-            let widgets = &mut ui.visuals_mut().widgets;
-            for state in [
-                &mut widgets.inactive,
-                &mut widgets.hovered,
-                &mut widgets.active,
-            ] {
-                state.bg_fill = overlay(20);
-                state.bg_stroke = Stroke::new(1.0, LINE.get());
-            }
-            ui.checkbox(&mut enabled, t("cp.enable"))
-        });
-        if toggle.inner.changed() {
-            copilot.set_enabled(enabled);
-            ui.ctx().request_repaint();
+/// Encenderlo, iniciar y cerrar sesión: va dentro de los ajustes del editor.
+pub fn section(ui: &mut egui::Ui, copilot: &mut Copilot) {
+    dialog::text(ui, t("cp.help"));
+    let mut enabled = copilot.enabled();
+    let toggle = ui.scope(|ui| {
+        // El tema deja los controles sin fondo: la casilla necesita que se le vea.
+        let widgets = &mut ui.visuals_mut().widgets;
+        for state in [
+            &mut widgets.inactive,
+            &mut widgets.hovered,
+            &mut widgets.active,
+        ] {
+            state.bg_fill = overlay(20);
+            state.bg_stroke = Stroke::new(1.0, LINE.get());
         }
-        if copilot.enabled() {
-            session(ui, copilot);
-        }
-        dialog::actions(ui, |ui| {
-            done = dialog::button(ui, t("title.close"), Kind::Ghost, true).clicked();
-        });
+        ui.checkbox(&mut enabled, t("cp.enable"))
     });
-    closed || done
+    if toggle.inner.changed() {
+        copilot.set_enabled(enabled);
+        ui.ctx().request_repaint();
+    }
+    if copilot.enabled() {
+        session(ui, copilot);
+    }
 }
 
 fn session(ui: &mut egui::Ui, copilot: &mut Copilot) {

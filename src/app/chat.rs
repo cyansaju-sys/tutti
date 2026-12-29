@@ -168,7 +168,7 @@ impl App {
             .show(ui, |ui| self.chat_card(ui, project));
     }
 
-    /// Lleva a Copilot lo que se escribe y al editor lo que propone; y su diálogo.
+    /// Lleva a Copilot lo que se escribe y al editor lo que propone.
     pub(super) fn copilot_step(&mut self, ctx: &egui::Context) {
         let wake: Wake = {
             let ctx = ctx.clone();
@@ -195,15 +195,11 @@ impl App {
         if let Some(text) = self.copilot.take_notice() {
             self.footer.notify(false, text);
         }
-        self.copilot_dialog |= self.settings.take_copilot();
-        if self.copilot_dialog && copilot_view::show(ctx, &mut self.copilot) {
-            self.copilot_dialog = false;
-        }
     }
 
     /// Abre en un panel de agente una sesión del historial, en la carpeta donde se hizo.
     pub(super) fn resume(&mut self, ctx: &egui::Context, session: &AgentSession, title: &str) {
-        if self.chatting() {
+        if self.chatting() && session.in_chat() {
             let agent = match session.command.as_str() {
                 "codex" => Agent::Codex,
                 "opencode" => Agent::OpenCode,
@@ -219,6 +215,8 @@ impl App {
             self.footer.notify(true, t("us.cannotResume").to_owned());
             return;
         };
+        // El chat no la sabe mostrar: se sale de él para que se vea la terminal.
+        self.agent_mode = false;
         agent.args.extend(session.resume_args());
         agent.name = format!("{} · {title}", agent.name);
         let cwd = if session.cwd.is_dir() {

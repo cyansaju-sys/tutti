@@ -125,7 +125,7 @@ pub struct Message {
     /// Solo mensajes del usuario: las imágenes enviadas, con su tamaño («238×44»).
     pub images: Vec<(std::path::PathBuf, String)>,
     /// Solo mensajes del usuario: la selección del editor que iba con él (archivo y líneas).
-    pub snippet: Option<(std::path::PathBuf, (usize, usize))>,
+    pub snippet: Option<(std::path::PathBuf, Option<(usize, usize)>)>,
     /// Cuándo se escribió (segundos Unix); vacío en los que vienen del historial.
     pub sent: Option<u64>,
 }

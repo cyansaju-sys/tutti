@@ -140,7 +140,7 @@ impl QuickOpen {
         let mut chosen = keys.enter.then(|| found[index].clone());
         search_dialog::list(ui, |ui| {
             for (i, file) in found.iter().enumerate() {
-                let (rect, response) = search_dialog::row(ui, Some(i == index));
+                let (rect, response) = search_dialog::slim_row(ui, Some(i == index));
                 if i == index && keys.moved() {
                     response.scroll_to_me(None);
                 }

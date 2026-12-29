@@ -6,6 +6,7 @@ pub mod commands;
 pub mod conversation;
 pub mod images;
 pub mod mentions;
+pub mod models;
 pub mod mods;
 pub mod recall;
 pub mod times;
@@ -107,7 +108,8 @@ pub struct Tab {
     /// Imágenes que irán con el próximo mensaje.
     pub attached: Vec<PathBuf>,
     /// La selección del editor que irá con el próximo mensaje: archivo y líneas.
-    pub snippet: Option<(PathBuf, (usize, usize))>,
+    /// El archivo que va con el próximo mensaje y, si hay selección, sus líneas.
+    pub snippet: Option<(PathBuf, Option<(usize, usize)>)>,
     /// Los mensajes escritos mientras respondía.
     queue: Vec<String>,
     /// El hilo de preguntas al margen («/btw») y si su panel está abierto.
@@ -134,6 +136,12 @@ impl Tab {
             .messages
             .iter()
             .find(|m| m.role == Role::User)?;
+        // Mandado solo un archivo, se llama como él.
+        if first.text.is_empty()
+            && let Some((path, _)) = &first.snippet
+        {
+            return Some(path.file_name()?.to_string_lossy().into_owned());
+        }
         Some(first.text.split_whitespace().collect::<Vec<_>>().join(" "))
     }
 }
@@ -667,8 +675,21 @@ impl Chat {
     }
 
     pub fn set_model(&self, value: &str) {
-        let key = format!("chat.model.{}", self.conversation.agent.command());
+        let agent = self.conversation.agent;
+        let before = self.model().map(|m| m.value.clone()).unwrap_or_default();
+        let recent = models::remember(&self.recent_models(), &before, value);
+        let key = format!("chat.recent.{}", agent.command());
+        storage::set_setting(&key, recent.into());
+        let key = format!("chat.model.{}", agent.command());
         storage::set_setting(&key, value.into());
+    }
+
+    /// Los últimos modelos elegidos con el agente de la conversación.
+    pub fn recent_models(&self) -> Vec<String> {
+        let key = format!("chat.recent.{}", self.conversation.agent.command());
+        storage::setting(&key)
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default()
     }
 
     /// El esfuerzo elegido, si el modelo lo admite.
@@ -709,27 +730,28 @@ impl Chat {
         let Some(project) = self.project.clone() else {
             return;
         };
-        if text.is_empty() && self.attached.is_empty() {
+        if text.is_empty() && self.attached.is_empty() && self.snippet.is_none() {
             return;
         }
         let agent = self.conversation.agent;
         let snippet = self.snippet.take();
         // El agente recibe «ruta:líneas» tras el texto; la burbuja solo lo muestra aparte.
-        let reference = snippet
-            .as_ref()
-            .map(|(path, lines)| agent_ref::selection(agent.command(), &project, path, *lines, ""));
+        let reference = snippet.as_ref().map(|(path, lines)| match lines {
+            Some(lines) => agent_ref::selection(agent.command(), &project, path, *lines, ""),
+            None => agent_ref::reference(agent.command(), &project, path),
+        });
+        // Se puede mandar el archivo solo, sin escribir nada.
+        let join = |reference: &String| {
+            format!("{text}\n\n{}", reference.trim_end())
+                .trim_start()
+                .to_owned()
+        };
         if self.conversation.running {
-            let queued = match &reference {
-                Some(reference) => format!("{text}\n\n{}", reference.trim_end()),
-                None => text.to_owned(),
-            };
-            self.queue.push(queued);
+            self.queue
+                .push(reference.as_ref().map_or_else(|| text.to_owned(), join));
             return;
         }
-        let to_agent = match &reference {
-            Some(reference) => format!("{text}\n\n{}", reference.trim_end()),
-            None => text.to_owned(),
-        };
+        let to_agent = reference.as_ref().map_or_else(|| text.to_owned(), join);
         if show && let Some(script) = commands::script(&project, text) {
             self.conversation.suggestion = None;
             self.conversation.add(Role::User, text);
@@ -923,8 +945,14 @@ impl Chat {
         }
     }
 
-    /// Otra conversación; las demás siguen abiertas. Si la de delante está vacía, se aprovecha.
+    /// Otra conversación; las demás siguen abiertas. Si hay una vacía, se aprovecha: no salen en la
+    /// lista, así que no puede quedar ninguna suelta.
     pub fn new_session(&mut self, agent: Agent) {
+        if !self.blank()
+            && let Some(id) = self.tabs.iter().find(|t| t.blank()).map(|t| t.id)
+        {
+            self.switch(id);
+        }
         if self.blank() {
             self.clear_asides();
             self.aside_open = false;

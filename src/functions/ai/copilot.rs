@@ -425,6 +425,11 @@ impl Copilot {
             limits,
             window: None,
             note,
+            // La cuenta de GitHub con la que se inició sesión.
+            email: match &self.auth {
+                Auth::SignedIn(user) | Auth::NoAccess(user) => user.clone(),
+                _ => String::new(),
+            },
         })
     }
 

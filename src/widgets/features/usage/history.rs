@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align2, Context, FontId, Id, Key, Rect, ScrollArea, Sense, Stroke, Ui, pos2, vec2,
+    self, Align2, Context, FontId, Key, Rect, ScrollArea, Sense, Stroke, Ui, pos2, vec2,
 };
 
 use super::Event;
@@ -15,6 +15,7 @@ use crate::functions::ai::usage;
 use crate::i18n::{t, tv};
 use crate::ui::dialog::{self, Answer, Confirm, Kind};
 use crate::ui::theme::{ACCENT, ACCENT_BG, DANGER, LINE, MUTED, TEXT};
+use crate::widgets::features::agents::icon;
 use crate::widgets::layout::menu;
 
 const REFRESH: Duration = Duration::from_secs(30);
@@ -45,7 +46,7 @@ enum Pick {
 }
 
 /// Las opciones de una sesión (el menú «⋯» y el del botón derecho).
-fn options(ui: &mut Ui, pinned: bool, done: bool, pick: &mut Option<Pick>) {
+fn options(ui: &mut Ui, pinned: bool, done: bool, deletable: bool, pick: &mut Option<Pick>) {
     ui.set_width(170.0);
     ui.spacing_mut().item_spacing.y = 0.0;
     let mut row = |ui: &mut Ui, label: &str, chosen: Pick| {
@@ -63,7 +64,7 @@ fn options(ui: &mut Ui, pinned: bool, done: bool, pick: &mut Option<Pick>) {
         Pick::Done,
     );
     row(ui, t("us.renameItem"), Pick::Rename);
-    if !pinned {
+    if !pinned && deletable {
         menu::separator(ui);
         row(ui, t("us.deleteItem"), Pick::Delete);
     }
@@ -116,46 +117,58 @@ impl History {
         }
     }
 
-    /// Las sesiones del proyecto (Claude y Codex), sin las de `open`, en filas seguidas
-    /// y sin desplazamiento propio: para la columna de chats.
-    pub fn rows(
+    /// Las guardadas del proyecto sin las de `open`, repartidas en fijadas y las demás. Si aún se
+    /// están leyendo, o no se pudo, devuelve el aviso.
+    pub fn saved(
         &mut self,
-        ui: &mut Ui,
         open: &[String],
         filter: &str,
         done: bool,
-        events: &mut Vec<Event>,
-    ) {
+    ) -> Result<(Vec<Session>, Vec<Session>), String> {
         let list = match &self.sessions {
-            None => return note(ui, t("us.reading")),
-            Some(Err(error)) => return note(ui, error),
-            Some(Ok(list)) => list.clone(),
+            None => return Err(t("us.reading").to_owned()),
+            Some(Err(error)) => return Err(error.clone()),
+            Some(Ok(list)) => list,
         };
         let marks = self.marks.get_or_insert_with(Marks::load);
-        let mut past: Vec<&Session> = list
-            .iter()
-            .enumerate()
-            .filter(|(at, s)| !open.contains(&s.id) && (*at < 50 || marks.pinned(s)))
-            .filter(|(_, s)| marks.done(s) == done)
-            .filter(|(_, s)| {
-                marks
-                    .title(s)
-                    .to_lowercase()
-                    .contains(&filter.to_lowercase())
-            })
-            .map(|(_, s)| s)
-            .collect();
-        past.sort_by_key(|s| !marks.pinned(s));
+        Ok(marks
+            .select(list, open, filter, done)
+            .into_iter()
+            .cloned()
+            .partition(|s| marks.pinned(s)))
+    }
+
+    /// Esas sesiones en filas seguidas y sin desplazamiento propio: para la columna de chats.
+    pub fn rows(&mut self, ui: &mut Ui, list: &[Session], events: &mut Vec<Event>) {
+        let marks = self.marks.get_or_insert_with(Marks::load);
         let mut chosen = None;
         let now = usage::now_ms();
-        for session in past {
-            if let Some(pick) = row(ui, session, marks, now, true) {
+        for session in list {
+            if let Some(pick) = row(ui, session, marks, now, false) {
                 chosen = Some((pick, session.clone()));
             }
         }
         if let Some((pick, session)) = chosen {
             self.act(pick, session, events);
         }
+    }
+
+    pub fn notice(&self, ui: &mut Ui, text: &str) {
+        note(ui, text);
+    }
+
+    /// Si la conversación abierta de ese agente y esa sesión está fijada.
+    pub fn pinned(&mut self, command: &str, id: &str) -> bool {
+        self.marks
+            .get_or_insert_with(Marks::load)
+            .pinned_key(&format!("{command}:{id}"))
+    }
+
+    /// La fija o la desfija.
+    pub fn toggle_pin(&mut self, command: &str, id: &str) {
+        self.marks
+            .get_or_insert_with(Marks::load)
+            .toggle_pin(format!("{command}:{id}"));
     }
 
     /// Da por terminada una conversación abierta (la de ese agente y esa sesión).
@@ -183,7 +196,7 @@ impl History {
         };
         let marks = self.marks.get_or_insert_with(Marks::load);
         list.iter()
-            .filter(|s| !marks.pinned(s) && !open.contains(&s.id))
+            .filter(|s| s.deletable() && !marks.pinned(s) && !open.contains(&s.id))
             .cloned()
             .collect()
     }
@@ -224,7 +237,11 @@ impl History {
         let mut ordered: Vec<&Session> = list.iter().collect();
         // Las fijadas primero; el resto conserva su orden.
         ordered.sort_by_key(|s| !marks.pinned(s));
-        let removable: Vec<Session> = list.iter().filter(|s| !marks.pinned(s)).cloned().collect();
+        let removable: Vec<Session> = list
+            .iter()
+            .filter(|s| s.deletable() && !marks.pinned(s))
+            .cloned()
+            .collect();
 
         let height = (ui.available_height() - FOOTER).max(ROW);
         let mut chosen = None;
@@ -236,7 +253,7 @@ impl History {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for session in ordered {
-                    if let Some(pick) = row(ui, session, marks, now, false) {
+                    if let Some(pick) = row(ui, session, marks, now, true) {
                         chosen = Some((pick, session.clone()));
                     }
                 }
@@ -257,7 +274,7 @@ impl History {
         let title = marks.title(&session).to_owned();
         match pick {
             Pick::Resume => events.push(Event::Resume { session, title }),
-            Pick::Pin => marks.toggle_pin(&session),
+            Pick::Pin => marks.toggle_pin(session.key()),
             Pick::Done => marks.toggle_done(&session),
             Pick::Rename => self.renaming = Some((session, title, true)),
             Pick::Delete => {
@@ -336,12 +353,14 @@ impl History {
     }
 }
 
-/// Con `icon`, como en la columna de chats: el icono de conversación delante.
-fn row(ui: &mut Ui, session: &Session, marks: &Marks, now: u64, icon: bool) -> Option<Pick> {
+/// Con el logo del agente delante. Con `dot`, las fijadas llevan además un punto: en la columna de
+/// chats no hace falta porque van en su propio grupo.
+fn row(ui: &mut Ui, session: &Session, marks: &Marks, now: u64, dot: bool) -> Option<Pick> {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
     let pinned = marks.pinned(session);
     let more = Rect::from_center_size(pos2(rect.right() - 14.0, rect.center().y), vec2(20.0, 20.0));
-    let id = Id::unique(("session-more", session.key()));
+    // Propio de cada lista: la misma sesión puede estar a la vez en la columna de chats y en «Consumo».
+    let id = ui.scope_id().with(("session-more", session.key()));
     let button = ui.interact(more, id, Sense::click());
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&button));
     let hot = ui.rect_contains_pointer(rect) || open;
@@ -350,22 +369,14 @@ fn row(ui: &mut Ui, session: &Session, marks: &Marks, now: u64, icon: bool) -> O
     }
     let y = rect.center().y;
     let mut x = rect.left() + 8.0;
-    if icon {
-        let color = if pinned { ACCENT.get() } else { MUTED.get() };
-        let at = Rect::from_center_size(pos2(rect.left() + 15.0, y), vec2(12.0, 12.0));
-        // El mismo que llevan las abiertas de ese agente.
-        let source = match session.command.as_str() {
-            "codex" => egui::include_image!("../../../../assets/menu/code.svg"),
-            "opencode" => egui::include_image!("../../../../assets/menu/terminal.svg"),
-            _ => egui::include_image!("../../../../assets/menu/chat.svg"),
-        };
-        egui::Image::new(source).tint(color).paint_at(ui, at);
-        x = rect.left() + 29.0;
-    } else if pinned {
+    if dot && pinned {
         ui.painter()
             .circle_filled(pos2(x + 2.0, y), 3.0, ACCENT.get());
         x += 12.0;
     }
+    let logo = Rect::from_center_size(pos2(x + 7.0, y), vec2(13.0, 13.0));
+    icon::paint(ui, logo, session.agent(), &session.command);
+    x += 21.0;
     let right = if hot {
         ui.painter().text(
             more.center(),
@@ -399,8 +410,8 @@ fn row(ui: &mut Ui, session: &Session, marks: &Marks, now: u64, icon: bool) -> O
     );
     let mut pick = None;
     let done = marks.done(session);
-    egui::Popup::menu(&button).show(|ui| options(ui, pinned, done, &mut pick));
-    response.context_menu(|ui| options(ui, pinned, done, &mut pick));
+    egui::Popup::menu(&button).show(|ui| options(ui, pinned, done, session.deletable(), &mut pick));
+    response.context_menu(|ui| options(ui, pinned, done, session.deletable(), &mut pick));
     let tip = format!(
         "{} · {} — {}",
         session.agent(),
